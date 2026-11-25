@@ -183,37 +183,155 @@ GROUPS = {"crypto": ("BTCUSD", "ETHUSD", "SOLUSD"), "metals": ("XAUUSD", "XAGUSD
           "indices": ("GER40", "UK100", "US30", "NAS100")}
 
 
-def replay_live_trade(t, pol):
+def replay_live_trade(t, pol, layer=None):
     """One closed live trade replayed on its real M1 path through evaluate_exit (None = fixed stop/target).
-    Pessimistic intrabar order: the adverse extreme is checked before the favourable one."""
+    Pessimistic intrabar order: the adverse extreme is checked before the favourable one. A gap through
+    the stop fills at the bar's open when the path carries opens. `layer(t, j, hi, cl, peak)` is a
+    position-monitor layer run at each bar after the core: None, ("stop", r) or ("close", r)."""
     sg, e, r, tp_r = t["side"], t["entry"], t["risk"], t["tp_r"]
     stop_r, banked, size, taken, peak = -1.0, 0.0, 1.0, False, 0.0
-    for hi, lo, cl in t["path"]:                       # path in R: favourable, adverse, close
+    opens = t.get("opens")
+    for j, (hi, lo, cl) in enumerate(t["path"]):       # path in R: favourable, adverse, close
         if lo <= stop_r:
-            return banked + size * stop_r
+            return banked + size * (min(opens[j], stop_r) if opens else stop_r)
         if hi >= tp_r:
             return banked + size * tp_r
-        if pol is None:
-            continue
         peak = max(peak, hi)
-        dec = evaluate_exit(side="BUY" if sg == 1 else "SELL", entry=e, initial_sl=e - sg * r,
-                            current_sl=e + sg * stop_r * r, tp=e + sg * tp_r * r, price=e + sg * cl * r,
-                            favorable_dist=max(0.0, cl * r), atr=r, policy=pol, partial_already_taken=taken,
-                            partial_executable=t["splittable"], peak_favorable_dist=max(0.0, peak * r))
-        if dec.partial_close_pct and not taken:
-            banked += dec.partial_close_pct * cl
-            size -= dec.partial_close_pct
-            taken = True
-        if dec.new_sl:
-            stop_r = max(stop_r, sg * (dec.new_sl - e) / r)
-        if dec.close_position:
-            return banked + size * cl
+        if pol is not None:
+            dec = evaluate_exit(side="BUY" if sg == 1 else "SELL", entry=e, initial_sl=e - sg * r,
+                                current_sl=e + sg * stop_r * r, tp=e + sg * tp_r * r, price=e + sg * cl * r,
+                                favorable_dist=max(0.0, cl * r), atr=r, policy=pol, partial_already_taken=taken,
+                                partial_executable=t["splittable"], peak_favorable_dist=max(0.0, peak * r))
+            if dec.partial_close_pct and not taken:
+                banked += dec.partial_close_pct * cl
+                size -= dec.partial_close_pct
+                taken = True
+            if dec.new_sl:
+                stop_r = max(stop_r, sg * (dec.new_sl - e) / r)
+            if dec.close_position:
+                return banked + size * cl
+        act = layer(t, j, hi, cl, peak) if layer else None
+        if act and act[0] == "close":
+            return banked + size * act[1]
+        if act and act[0] == "stop":
+            stop_r = max(stop_r, act[1])
     return banked + size * t["path"][-1][2]
 
 
-def load_live_trades():
-    """Closed live demo trades (data/jarvis_history.db) with their real MT5 M1 path (48 h), in R.
-    Read-only; MT5 history only."""
+# ---- position-monitor layers (jarvis/execution/position_monitor.py), in R at each M1 bar's close ----
+# Constants mirror the monitor's; copied, not imported, so the replay keeps measuring the layer as
+# specified even if the monitor's shadow-mode work renames them.
+NEWS_PRE_S, NEWS_POST_S, NEWS_BANK_R, NEWS_BANK_NOW_R, NEWS_FLOOR_R = 600, 900, 0.60, 0.20, -0.25
+WEEKEND_HOUR, WEEKEND_BANK_R, WEEKEND_FLOOR_MIN_R = 20, 0.90, 0.05
+SCALP_STAGNATION_S = 2700
+
+
+def _bar_close(t, j):
+    return t["times"][j] + 60
+
+
+def _event(t, j, post_only=False):
+    """The recorded HIGH-impact release whose -10/+15 min window contains bar j's close, if any."""
+    tc = _bar_close(t, j)
+    return next((ev for ev in t["news"] if (ev if post_only else ev - NEWS_PRE_S) <= tc <= ev + NEWS_POST_S), None)
+
+
+def layer_news_floor(t, j, hi, cl, peak):
+    """Pre/post-release SL floor at -0.25R (+buffer), not on trades < 15 min old, kept >= 0.35R from price."""
+    if _event(t, j) is None or _bar_close(t, j) - t["t0"] < 900 or cl < NEWS_FLOOR_R:
+        return None
+    floor = NEWS_FLOOR_R + max(2.5 * t["pip_r"], 0.05)
+    return ("stop", floor) if cl - floor >= max(10 * t["pip_r"], 0.35) else None
+
+
+def layer_news_bank(t, j, hi, cl, peak):
+    """After the release (inside +15 min): close if the peak reached 0.6R and the trade is still >= 0.2R."""
+    if _event(t, j, post_only=True) is not None and peak >= NEWS_BANK_R and cl >= NEWS_BANK_NOW_R:
+        return ("close", cl)
+    return None
+
+
+def _friday_evening(t, j):
+    from datetime import datetime, timezone
+    d = datetime.fromtimestamp(_bar_close(t, j), timezone.utc)
+    return t["cls"] != "CRYPTO" and d.weekday() == 4 and d.hour >= WEEKEND_HOUR   # crypto trades weekends
+
+
+def layer_weekend_floor(t, j, hi, cl, peak):
+    """Friday >= 20:00 UTC and >= 0.05R: SL to entry + buffer (only below price, as the broker requires)."""
+    if not _friday_evening(t, j) or cl < WEEKEND_FLOOR_MIN_R:
+        return None
+    floor = max(2.5 * t["pip_r"], 0.05)
+    return ("stop", floor) if floor < cl else None
+
+
+def layer_weekend_bank(t, j, hi, cl, peak):
+    """Friday >= 20:00 UTC and >= 0.9R: close before the weekend gap."""
+    return ("close", cl) if _friday_evening(t, j) and cl >= WEEKEND_BANK_R else None
+
+
+def layer_tp_zone_harvest(t, j, hi, cl, peak):
+    """Price inside the broker's min stop distance of TP: market close. Intrabar, so it fills at the zone
+    edge (TP - min stop distance) on the first bar whose high reaches it."""
+    edge = t["tp_r"] - t["msd"][j]
+    return ("close", edge) if hi >= edge else None
+
+
+def layer_scalp_stagnation(t, j, hi, cl, peak):
+    """SCALP held 45 min at <= 0R: close."""
+    if t["style"] == "SCALP" and _bar_close(t, j) - t["t0"] >= SCALP_STAGNATION_S and cl <= 0.0:
+        return ("close", cl)
+    return None
+
+
+LAYERS = {"news_floor": layer_news_floor, "news_bank": layer_news_bank,
+          "weekend_floor": layer_weekend_floor, "weekend_bank": layer_weekend_bank,
+          "tp_zone_harvest": layer_tp_zone_harvest, "scalp_stagnation": layer_scalp_stagnation}
+
+
+def max_dd(rs):
+    eq = np.cumsum(rs)
+    return float((np.maximum.accumulate(np.concatenate([[0.0], eq]))[1:] - eq).max()) if len(rs) else 0.0
+
+
+def top_decile_share(rs):
+    """Share of gross winning R made by the best 10% of trades (concentration of the profit)."""
+    rs = np.sort(np.asarray(rs, float))[::-1]
+    gross = rs[rs > 0].sum()
+    return float(rs[:max(1, len(rs) // 10)].clip(min=0).sum() / gross) if gross > 0 else 0.0
+
+
+def improvement_sr(base, var):
+    from jarvis.learning.deflated_sharpe import sharpe_stats
+    d = np.asarray(var, float) - np.asarray(base, float)
+    return sharpe_stats(d[np.abs(d) > 1e-9])
+
+
+def layer_stats(base, var, n_trials, trial_srs):
+    """Variant vs baseline on the same trades (chronological). PROMOTE needs Delta > 0 in both halves,
+    >= 30 affected trades and DSR > 0.95 on the per-trade improvement over the affected trades."""
+    from jarvis.learning.deflated_sharpe import deflated_sharpe_ratio
+    base, var = np.asarray(base, float), np.asarray(var, float)
+    d = var - base
+    aff = np.abs(d) > 1e-9
+    h = len(d) // 2
+    st = improvement_sr(base, var)
+    var_srs = float(np.var(trial_srs, ddof=1)) if len(trial_srs) > 1 else 0.0
+    dsr = deflated_sharpe_ratio(st["sr"], st["n"], st["skew"], st["kurt"], n_trials, var_srs) if st["n"] >= 3 else float("nan")
+    out = dict(n=len(d), affected=int(aff.sum()), exp_base=float(base.mean()), exp_var=float(var.mean()),
+               delta=float(d.sum()), delta_h1=float(d[:h].sum()), delta_h2=float(d[h:].sum()),
+               delta_per_aff=float(d[aff].mean()) if aff.any() else 0.0,
+               top10=top_decile_share(var), dd_base=max_dd(base), dd_var=max_dd(var), sr=st["sr"], dsr=dsr)
+    ok = out["delta_h1"] > 0 and out["delta_h2"] > 0 and out["affected"] >= 30 and dsr == dsr and dsr > 0.95
+    out["verdict"] = "PROMOTE" if ok else "KEEP SHADOW"
+    return out
+
+
+def load_live_trades(db="data/jarvis_history.db", monitor=False):
+    """Closed live demo trades with their real MT5 M1 path (48 h), in R. Read-only; MT5 history only.
+    monitor=True (layer replay): 48 h of TRADING bars (so a Friday entry reaches the Monday open), SELL
+    paths at the ask (bar spread), bar opens for gap fills, bar times, the broker's min stop distance
+    per bar, recorded USD HIGH release times, and the H1 ATR(14) at entry."""
     import sqlite3
     from datetime import datetime, timezone
     import MetaTrader5 as mt5
@@ -221,7 +339,13 @@ def load_live_trades():
     from jarvis.data.broker_time import broker_utc_offset
     mt5.initialize()
     off = broker_utc_offset(mt5_module=mt5, symbols=["EURUSD"]) or 0
-    rows = sqlite3.connect("file:data/jarvis_history.db?mode=ro", uri=True).execute(
+    if monitor:
+        from jarvis.data.symbol_registry import resolve as reg
+        from jarvis.market.news import USD_AFFECTED, _USD_HISTORY_PATH
+        news = sorted(datetime.fromisoformat(ev["utc_iso"]).timestamp() for ev in
+                      json.load(open(_USD_HISTORY_PATH, encoding="utf-8"))["events"] if ev.get("impact") == "HIGH")
+        spec = {}
+    rows = sqlite3.connect(f"file:{db}?mode=ro", uri=True).execute(
         "SELECT symbol, action, entry_price, sl, tp, exit_price, timestamp, volume, "
         "COALESCE(trade_style,''), COALESCE(strategy,''), COALESCE(session_name,''), closed_at FROM executed_trades "
         "WHERE closed_at IS NOT NULL AND realized_pnl IS NOT NULL AND exit_price IS NOT NULL AND sl > 0 "
@@ -230,18 +354,42 @@ def load_live_trades():
     trades = []
     for sym, side, e, s_, tp, x, ts, vol, style, strat, sess, closed in rows:
         t0 = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() + off
-        bars = mt5.copy_rates_range(resolve_broker_symbol(sym, mt5_module=mt5) or sym, mt5.TIMEFRAME_M1,
-                                    datetime.fromtimestamp(t0 + 60, timezone.utc),
-                                    datetime.fromtimestamp(t0 + 48 * 3600, timezone.utc))
+        bsym = resolve_broker_symbol(sym, mt5_module=mt5) or sym
+        bars = mt5.copy_rates_range(bsym, mt5.TIMEFRAME_M1, datetime.fromtimestamp(t0 + 60, timezone.utc),
+                                    datetime.fromtimestamp(t0 + (120 if monitor else 48) * 3600, timezone.utc))
         if bars is None or not len(bars):
             continue
+        bars = bars[:2880] if monitor else bars
         sg, r = (1 if side == "BUY" else -1), abs(e - s_)
         hi_k, lo_k = ("high", "low") if sg == 1 else ("low", "high")
-        trades.append(dict(sym=sym, side=sg, entry=e, risk=r, actual=sg * (x - e) / r,
-                           tp_r=sg * (tp - e) / r if tp and sg * (tp - e) > 0 else 2.0,
-                           splittable=(vol or 0) >= 0.02, ts=ts, style=style.upper(), strategy=strat,
-                           session=sess, closed_at=closed, hour=datetime.fromisoformat(ts.replace("Z", "+00:00")).hour,
-                           path=[(sg * (b[hi_k] - e) / r, sg * (b[lo_k] - e) / r, sg * (b["close"] - e) / r) for b in bars]))
+        t = dict(sym=sym, side=sg, entry=e, risk=r, actual=sg * (x - e) / r,
+                 tp_r=sg * (tp - e) / r if tp and sg * (tp - e) > 0 else 2.0,
+                 splittable=(vol or 0) >= 0.02, ts=ts, style=style.upper(), strategy=strat,
+                 session=sess, closed_at=closed, hour=datetime.fromisoformat(ts.replace("Z", "+00:00")).hour,
+                 path=[(sg * (b[hi_k] - e) / r, sg * (b[lo_k] - e) / r, sg * (b["close"] - e) / r) for b in bars])
+        if monitor:
+            if bsym not in spec:
+                si = mt5.symbol_info(bsym)
+                spec[bsym] = (si.point, max(si.trade_stops_level, si.trade_freeze_level)) if si else (0.0, 0)
+            point, lvl = spec[bsym]
+            if not point:
+                continue
+            ask = [b["spread"] * point / r if sg == -1 else 0.0 for b in bars]   # a SELL closes at the ask
+            t["path"] = [(a - s, b - s, c - s) for (a, b, c), s in zip(t["path"], ask)]
+            t["opens"] = [sg * (b["open"] - e) / r - s for b, s in zip(bars, ask)]
+            t["times"] = [int(b["time"]) - off for b in bars]
+            t["t0"] = t0 - off
+            t["msd"] = [max(lvl, 2 * int(b["spread"]), 10) * point / r for b in bars]   # monitor's min_stop_pts
+            canon = reg(sym)
+            t["pip_r"], t["cls"] = canon.pip_size / r, str(canon.asset_class).split(".")[-1].upper()
+            t["news"] = [ev for ev in news if t["times"][0] - 3600 <= ev <= t["times"][-1] + 3600] \
+                if canon.canonical.upper() in USD_AFFECTED else []
+            h1 = mt5.copy_rates_from(bsym, mt5.TIMEFRAME_H1, datetime.fromtimestamp(t0, timezone.utc), 15)
+            if h1 is None or len(h1) < 15:
+                continue
+            tr = np.maximum(h1["high"][1:], h1["close"][:-1]) - np.minimum(h1["low"][1:], h1["close"][:-1])
+            t["atr_r"] = float(tr.mean()) / r
+        trades.append(t)
     mt5.shutdown()
     # A stop a fraction of a pip from entry (corrupt or mis-recorded sl) turns ordinary moves into
     # 50-400R and swamps every total: keep risk >= 25% of the symbol's median and a planned target <= 10R.
@@ -339,7 +487,114 @@ def auto_tune_main(out_md):
     print("\n".join(lines))
 
 
+def edge_rows(trades, key, ks=(15, 60, 240)):
+    """Entry quality (Faith): mean MFE and mean MAE over the first k M1 bars in ATR(14,H1) units, and the
+    edge ratio mean MFE / mean MAE, per group. Independent of the exits."""
+    out = []
+    for g in sorted({key(t) for t in trades}):
+        ts = [t for t in trades if key(t) == g]
+        row = [g, str(len(ts))]
+        for k in ks:
+            mfe = np.mean([max(0.0, max(p[0] for p in t["path"][:k])) / t["atr_r"] for t in ts])
+            mae = np.mean([max(0.0, -min(p[1] for p in t["path"][:k])) / t["atr_r"] for t in ts])
+            row.append(f"{mfe:.2f} / {mae:.2f} / {mfe / mae:.2f}" if mae > 0 else f"{mfe:.2f} / 0 / -")
+        out.append("| " + " | ".join(row) + " |")
+    return out
+
+
+def monitor_layers_main(out_md, db):
+    """Each position-monitor layer as a counterfactual: baseline = the live core (institutional lock +
+    trading.exit_hold_symbols) without the layer, variant = baseline + the layer, same trades and bars."""
+    from datetime import datetime, timezone
+    from jarvis.execution.exit_policy import institutional_lock
+    from jarvis.config.settings import SETTINGS
+    trades = load_live_trades(db, monitor=True)
+    # The first bar after entry already opening beyond the stop means the recorded entry/time does not
+    # match the broker's bars (the old replay filled these at the stop, the open would invent a gap loss).
+    misaligned = [t for t in trades if t["opens"][0] <= -1.0]
+    trades = sorted((t for t in trades if t["opens"][0] > -1.0), key=lambda t: t["t0"])
+    mis_days = (min(t["ts"] for t in misaligned)[:10], max(t["ts"] for t in misaligned)[:10]) if misaligned else ("", "")
+    hold = {str(s).upper() for s in (SETTINGS.trading.exit_hold_symbols or [])}
+    legacy = ExitPolicy()
+    pol = lambda t: institutional_lock(legacy, hold=t["sym"] in hold)
+    base = [replay_live_trade(t, pol(t)) for t in trades]
+    var = {name: [replay_live_trade(t, pol(t), fn) for t in trades] for name, fn in LAYERS.items()}
+    srs = [improvement_sr(base, v)["sr"] for v in var.values()]
+    stats = {name: layer_stats(base, v, len(LAYERS), srs) for name, v in var.items()}
+    n, h = len(trades), len(trades) // 2
+    day = lambda s: datetime.fromtimestamp(s, timezone.utc).strftime("%Y-%m-%d")
+    style = lambda t: t["style"] or "UNTAGGED"
+    nw_ev = sorted({ev for t in trades for ev in t["news"]})
+    nw_hit = {name: sum(1 for t, b, v in zip(trades, base, var[name]) if abs(v - b) > 1e-9) for name in ("news_floor", "news_bank")}
+    L = [f"# Position-monitor layer replay {datetime.now(timezone.utc):%Y-%m-%d}", "",
+         f"{n} closed live demo trades ({day(trades[0]['t0'])} to {day(trades[-1]['t0'])}, `{db}` read-only), each "
+         "replayed on its real MT5 M1 bars: 48 h of trading bars from entry (so Friday entries carry through the "
+         "real Friday-close to Monday-open gap), adverse extreme before favourable inside a bar, a gap through the "
+         "stop fills at the bar open, SELL paths at the ask (bar spread), layer market closes at the bar close "
+         "(TP-zone harvest at the zone edge). Costs are spread and gaps only: no commission or extra slippage, "
+         "and the broker min stop distance uses today's `trade_stops_level`/`trade_freeze_level`. "
+         f"{len(misaligned)} more trades ({mis_days[0]} to {mis_days[1]}) are excluded: the first M1 bar after "
+         "the recorded entry already opens beyond the stop, so the recorded entry/time does not match the broker's "
+         "bars (the earlier live-trade report scored these at exactly -1R).", "",
+         f"**Baseline** = live core: `institutional_lock`, hold list {sorted(hold)} to the original stop/target. "
+         "**Variant** = baseline + one layer. Halves are chronological by entry "
+         f"(H1 = first {h} trades). Affected = trades whose R changes.", "",
+         f"Baseline: total {sum(base):+.1f}R, expectancy {np.mean(base):+.3f}R, H1 {sum(base[:h]):+.1f} / H2 "
+         f"{sum(base[h:]):+.1f}, top-decile share {top_decile_share(base):.0%}, MaxDD {max_dd(base):.1f}R. "
+         f"(Recorded actual exits on the same trades: {sum(t['actual'] for t in trades):+.1f}R.)", "",
+         "| Layer | Affected | Exp R base -> variant | Delta R | Delta H1 | Delta H2 | Delta / affected | "
+         "Top-decile share | MaxDD base -> variant | DSR | Verdict |", "|" + "---|" * 11]
+    for name, s in stats.items():
+        verdict = s["verdict"]
+        if name.startswith("news") and verdict == "PROMOTE":
+            verdict = "PROMOTE (USD subset only)"
+        L.append(f"| {name} | {s['affected']} | {s['exp_base']:+.3f} -> {s['exp_var']:+.3f} | {s['delta']:+.1f} | "
+                 f"{s['delta_h1']:+.1f} | {s['delta_h2']:+.1f} | {s['delta_per_aff']:+.3f} | {s['top10']:.0%} | "
+                 f"{s['dd_base']:.1f} -> {s['dd_var']:.1f} | {s['dsr']:.2f} | **{verdict}** |")
+    L += ["", "PROMOTE needs Delta > 0 in both halves, >= 30 affected trades and DSR > 0.95. DSR is the deflated "
+          "Sharpe (`jarvis/learning/deflated_sharpe.py`) of the per-trade improvement (variant - baseline) over the "
+          f"affected trades, against the expected best of {len(LAYERS)} trials (the layers tested here) with the "
+          "variance of their improvement Sharpes. Top-decile share = share of the variant's gross winning R made by "
+          "its best 10% of trades.", ""]
+    for title, key in (("style", style), ("asset class", lambda t: t["cls"])):
+        groups = sorted({key(t) for t in trades})
+        L += [f"## Delta R by {title} (affected trades in brackets)", "",
+              f"| Layer | " + " | ".join(f"{g} (n={sum(key(t) == g for t in trades)})" for g in groups) + " |",
+              "|---|" + "---|" * len(groups)]
+        for name, v in var.items():
+            cells = []
+            for g in groups:
+                d = [x - b for t, x, b in zip(trades, v, base) if key(t) == g]
+                cells.append(f"{sum(d):+.1f} ({sum(abs(x) > 1e-9 for x in d)})")
+            L.append(f"| {name} | " + " | ".join(cells) + " |")
+        L.append("")
+    head = "| {} | n | MFE / MAE / edge @15 bars | @60 bars | @240 bars |"
+    L += ["## Entry quality: MFE / MAE (ATR(14, H1) units) and edge ratio at fixed M1 bar counts", "",
+          "Mean MFE / mean MAE over the first k bars after entry; edge ratio > 1 means entries move further "
+          "for than against. Exits do not affect it.", "", head.format("Symbol"), "|---|---|---|---|---|"]
+    L += edge_rows(trades, lambda t: t["sym"])
+    L += ["", head.format("Style"), "|---|---|---|---|---|"] + edge_rows(trades, style)
+    L += ["", "## Data limits", "",
+          f"- News layers: the only recorded calendar with exact historical release times is `data/news_history_usd.json` "
+          f"(USD NFP / CPI / FOMC, built from BLS and Fed schedules). {len(nw_ev)} of those releases fall inside the "
+          f"replayed trades' windows; news_floor changed {nw_hit['news_floor']} trades and news_bank {nw_hit['news_bank']}. "
+          "The live feed also de-risks on other HIGH events (EUR, GBP, JPY, ... and other USD releases) whose historical "
+          "times were not recorded, so that part of both news layers is UNTESTABLE and no time was invented for it.",
+          "- Weekend layers exclude crypto (it trades through the weekend); the live `_weekend_verdict` does not.",
+          "- weekend_floor is replayed for any trade >= 0.05R on Friday evening, including those >= 0.9R that the live "
+          "code would hand to weekend_bank instead.",
+          "- Trades are scored over their first 48 trading hours, as in the earlier live-trade exit research; a "
+          "trade still open then is marked at that bar's close.", "",
+          "Re-run: `python tools/exit_research.py --monitor-layers <out.md> [db]`."]
+    open(out_md, "w", encoding="utf-8").write("\n".join(L) + "\n")
+    print("\n".join(L))
+    return stats
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--monitor-layers":
+        return monitor_layers_main(sys.argv[2] if len(sys.argv) > 2 else "reports/MONITOR_LAYER_REPLAY.md",
+                                   sys.argv[3] if len(sys.argv) > 3 else "data/jarvis_history.db")
     if len(sys.argv) > 1 and sys.argv[1] == "--auto-tune":
         return auto_tune_main(sys.argv[2] if len(sys.argv) > 2 else "reports/AUTO_TUNE_RESEARCH.md")
     if len(sys.argv) > 1 and sys.argv[1] == "--live-trades":
