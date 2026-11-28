@@ -5,9 +5,23 @@ Runtime inputs that must stay at their paths: `trade_quality_audit_365d.json` (h
 
 | Date | Report | Title | Status |
 |---|---|---|---|
+| 2026-11-29 | [PRODUCTION_READINESS_AUDIT_2026-11-29.md](PRODUCTION_READINESS_AUDIT_2026-11-29.md) | Production readiness audit: safety, measurement parity and per-cell edge (2026-11-29) |  |
+| 2026-11-28 | [EXIT_AUDIT_2026-11-27_selection.md](EXIT_AUDIT_2026-11-27_selection.md) | Exit audit selection (2026-11-28) |  |
+| 2026-11-27 | [EXIT_AUDIT_2026-11-27.md](EXIT_AUDIT_2026-11-27.md) | Exit audit: profit given back on reversals (2026-11-27, grid finished 2026-11-28) |  |
 | 2026-11-27 | [LOSS_ROOT_CAUSE_AUDIT_2026-11-27.md](LOSS_ROOT_CAUSE_AUDIT_2026-11-27.md) | Loss root-cause audit: JARVIS MT5 (2026-11-27) |  |
+| 2026-11-26 | [SESSION_LEADS_RESEARCH_2026-11-26.md](SESSION_LEADS_RESEARCH_2026-11-26.md) | Session leads research 2026-11-26 |  |
+| 2026-11-26 | [gold_audit_holdout_2026-11-26.md](gold_audit_holdout_2026-11-26.md) | HM Algo — Backtest on Real MT5 Data (730d cache, scored from 2026-05-24) |  |
 | 2026-11-26 | [GOLD_AUDIT_2026-11-26.md](GOLD_AUDIT_2026-11-26.md) | Gold (XAUUSD) end-to-end audit — 2026-11-26 |  |
+| 2026-11-25 | [MT5_DATA_AUDIT_2026-11-25.md](MT5_DATA_AUDIT_2026-11-25.md) | MT5 data audit — 2026-11-24 21:33 UTC |  |
+| 2026-11-25 | [backtest_6month_holdout_calibrator_2026-11-25.md](backtest_6month_holdout_calibrator_2026-11-25.md) | HM Algo — Backtest on Real MT5 Data (730d cache, scored from 2026-05-24) |  |
 | 2026-11-25 | [ENGINE_SELECT_AUDIT_2026-11-25.md](ENGINE_SELECT_AUDIT_2026-11-25.md) | Audit + engine-in-the-loop per-symbol calibration, 6-month blind holdout — 2026-11-25 |  |
+| 2026-11-24 | [AUDIT_2026-11-24_full_system_and_6m_backtest.md](AUDIT_2026-11-24_full_system_and_6m_backtest.md) | Full-system audit + 6-month per-symbol backtest — 2026-11-24 |  |
+| 2026-11-24 | [AUTO_TUNE_RESEARCH_2026-11-24.md](AUTO_TUNE_RESEARCH_2026-11-24.md) | Dynamic auto-tune walk-forward on live trades 2026-11-24 |  |
+| 2026-11-24 | [EXIT_LOCK_RESEARCH_2026-11-24.md](EXIT_LOCK_RESEARCH_2026-11-24.md) | Exit research on live trades 2026-11-24 |  |
+| 2026-11-24 | [KN_ADAPTIVE_RESEARCH_2026-11-24.md](KN_ADAPTIVE_RESEARCH_2026-11-24.md) | KN Smart TP/SL → KN-Adaptive research (2026-11-24) |  |
+| 2026-11-24 | [backtest_6month_holdout_2026-11-24.md](backtest_6month_holdout_2026-11-24.md) | HM Algo — Backtest on Real MT5 Data (730d cache, scored from 2026-05-19) |  |
+| 2026-11-24 | [backtest_6month_production_profiles_2026-11-24.md](backtest_6month_production_profiles_2026-11-24.md) | HM Algo — Backtest on Real MT5 Data (730d cache, scored from 2026-05-19) |  |
+| 2026-11-23 | [calibration_live_takeable_2026-11-23.md](calibration_live_takeable_2026-11-23.md) | Live-takeable calibration 2026-11-23 |  |
 | 2026-11-17 | [TRADE_STARVATION_ROOT_CAUSE_2026-11-17.md](TRADE_STARVATION_ROOT_CAUSE_2026-11-17.md) | Why so few trades, and would more trades make money? (2026-11-17) |  |
 | 2026-11-17 | [SMC_ENTRY_EXIT_RESEARCH_2026-11-17.md](SMC_ENTRY_EXIT_RESEARCH_2026-11-17.md) | SMC/ICT entry, multi-timeframe bias and regime-switched exits: research (2026-11-17) |  |
 | 2026-11-17 | [RANGE_AND_TRAILING_RESEARCH_2026-11-17.md](RANGE_AND_TRAILING_RESEARCH_2026-11-17.md) | Range S/R trading and the institutional trailing stop: research (2026-11-17) |  |

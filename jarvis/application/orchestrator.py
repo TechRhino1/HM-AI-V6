@@ -327,6 +327,7 @@ class JarvisOrchestrator:
         self.order_manager = OrderManager(self.mt5_client)
         self.execution_engine = ExecutionEngine(self.mt5_client, self.state_manager)
         self.trade_memory = TradeMemory()
+        self._refit_confidence_curve()
         # Trade Style AUTO: per-symbol style/strategy pick + news verdict, refreshed each sweep.
         from jarvis.intelligence.auto_style import AutoStyleSelector
         self.auto_selector = AutoStyleSelector(self.trade_memory, execution_mode=self.mode)
@@ -3054,6 +3055,20 @@ class JarvisOrchestrator:
         # 2. Rank candidates by Utility score & select best actionable opportunity across styles
         best_opportunity, ranked_candidates = self.opportunity_arbiter.rank_and_select_best(candidates)
         return best_opportunity, ranked_candidates, raw_results
+
+    def _refit_confidence_curve(self) -> None:
+        """Refit the win-probability reliability curve from the closed journal (raw_win_prob vs
+        outcome). Time-split check 2026-11-29 on 341 rows: Brier 0.237 refit vs 0.266 hand-set vs
+        0.255 base rate. Live only: a backtest must not see outcomes from after its own bars."""
+        try:
+            from jarvis.config.runtime import is_offline
+            if is_offline():
+                return
+            n = self.decision_engine.calibrator.update_calibration_from_history(self.trade_memory.fetch_all_trades())
+            logger.info(f"Confidence curve refit from the trade journal: {n} bins updated "
+                        f"({self.decision_engine.calibrator.calibration_curve}).")
+        except Exception as e:
+            logger.warning(f"Confidence curve refit skipped (hand-set curve stays): {e}")
 
     def _apply_auto_style(self, ranked: List[Any]) -> List[Any]:
         """Trade Style AUTO over one sweep: per symbol, pick the style/strategy with the best

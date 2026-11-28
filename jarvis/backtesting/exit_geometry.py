@@ -748,3 +748,21 @@ def live_target_r(symbol: str) -> Optional[float]:
         return getattr(get_symbol_profile_config(symbol), "fixed_target_r", None)
     except Exception:  # noqa: BLE001
         return None
+
+
+def primary_style(symbol: str) -> Optional[str]:
+    """The one style AUTO may trade for `symbol`: among the styles the gate allows, the one with the
+    best TRAIN expectancy (never chosen on the holdout). None when no engine evidence exists.
+    Five styles are five bar sizes of one signal, not five strategies (2026-11-29 audit)."""
+    ev = _engine_evidence(symbol)
+    if not ev:
+        return None
+    best, best_te = None, -float("inf")
+    for st, row in ev.items():
+        if deployment_refusal(symbol, st) is not None:
+            continue
+        te = row.get("train_expectancy_r")
+        te = float(te) if te is not None else -float("inf")
+        if best is None or te > best_te:
+            best, best_te = st, te
+    return best

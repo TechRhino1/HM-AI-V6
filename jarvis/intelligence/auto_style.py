@@ -112,6 +112,11 @@ def live_allowed(c: Any, equity: float = 0.0) -> Optional[str]:
     why = deployment_refusal(c.symbol, style)
     if why:
         return "refused_by_gate"
+    from jarvis.backtesting.exit_geometry import primary_style
+    from jarvis.market.data_feed import normalise_style
+    primary = primary_style(c.symbol)
+    if primary is not None and normalise_style(style) != normalise_style(primary):
+        return "not_primary_style"
     d = getattr(c, "decision_obj", None)
     bal = float(equity or 0.0)
     entry, sl = float(getattr(d, "entry_price", 0.0) or 0.0), float(getattr(d, "stop_loss", 0.0) or 0.0)
