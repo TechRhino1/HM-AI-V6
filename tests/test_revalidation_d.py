@@ -202,6 +202,9 @@ def test_runner_replays_the_live_exit_reuses_cells_and_promotes(ev_env, monkeypa
 
     argv = ["--symbols", "EURUSD", "--styles", "SCALP,DAY_TRADING", "--end", str(END)]
     assert rv.main(argv, run=fake) == 0
+    fetch = calls[0]                                                         # every timeframe, 365 d
+    assert "fetch_multiframe_data.py" in fetch[1] and fetch[fetch.index("--days") + 1] == "365"
+    assert fetch[fetch.index("--tf") + 1].split(",") == list(rv.TIMEFRAMES)
     grids = [c for c in calls if "run_mode_backtest.py" in c[1]]
     assert [c[c.index("--styles") + 1] for c in grids] == ["SCALP,DAY_TRADING", "DAY_TRADING"]   # no SCALP train
     assert all(c[c.index("--exit-mode") + 1] == "live" for c in grids)       # what live resolves per cell
@@ -228,3 +231,18 @@ def test_evidence_rows_carry_the_lower_bound():
     from tools.loss_audit_eval import lcb80
     assert lcb80([1.0]) is None
     assert lcb80([0.5, -0.5, 0.5, -0.5]) < 0 < lcb80([1.0, 1.1, 0.9, 1.0])
+
+
+def test_data_gaps_checks_every_timeframe(tmp_path):
+    """The 2026-11-28 run had fresh H1 bars only: each missing or stale timeframe is a gap."""
+    import pandas as pd
+    import tools.revalidate as rv
+    d = tmp_path / "EURUSD"
+    d.mkdir()
+    for tf in rv.TIMEFRAMES:
+        last = "2026-11-10" if tf == "H4" else "2026-11-26"
+        if tf != "M1":
+            pd.DataFrame({"time": pd.to_datetime(["2026-01-01", last], utc=True)}).to_parquet(
+                d / f"EURUSD_{tf}_{rv.CACHE_DAYS}d.parquet")
+    assert rv.data_gaps(["EURUSD"], END, data_dir=str(tmp_path)) == [
+        "EURUSD: no 365d M1 bars", "EURUSD H4: bars end 2026-11-10"]
