@@ -131,7 +131,8 @@ def test_gate_judges_engine_holdout_per_style_when_calibrated_policy_off(monkeyp
     monkeypatch.setattr(runtime, "is_offline", lambda: False)
     monkeypatch.setattr(SETTINGS.trading, "use_calibrated_entry_policy", False, raising=False)
     monkeypatch.setattr(SETTINGS.gates, "deployment_overrides", [], raising=False)  # evidence alone
-    ev = {"DAY_TRADING": {"trades": 120, "expectancy_r": 0.08}, "SCALP": {"trades": 300, "expectancy_r": -0.05}}
+    ev = {"DAY_TRADING": {"trades": 120, "expectancy_r": 0.08, "train_trades": 60, "train_expectancy_r": 0.05},
+          "SCALP": {"trades": 300, "expectancy_r": -0.05}}
     monkeypatch.setattr(exit_geometry, "_engine_evidence", lambda s: ev if s == "XAUUSD" else ({} if s == "NZDUSD" else None))
     assert exit_geometry.deployment_refusal("XAUUSD", "DAY_TRADING") is None
     assert exit_geometry.deployment_refusal("XAUUSD", "DAY") is None  # alias
@@ -141,8 +142,10 @@ def test_gate_judges_engine_holdout_per_style_when_calibrated_policy_off(monkeyp
     assert exit_geometry.deployment_refusal("NZDUSD").startswith("STYLE_HOLDOUT_GATE")  # evidence: none for it
     monkeypatch.setattr(exit_geometry, "_stamped_profile", lambda s: None)
     assert exit_geometry.deployment_refusal("EURUSD").startswith("NO_VALIDATED_PROFILE")  # no report -> stamps
-    # A cell that lost on train is refused despite its holdout; too few train trades or none -> holdout alone.
+    # A cell that lost on train is refused despite its holdout; too few train trades or none -> refused too.
     ev["DAY_TRADING"].update(train_trades=60, train_expectancy_r=-0.10)
     assert exit_geometry.deployment_refusal("XAUUSD", "DAY_TRADING").startswith("STYLE_TRAIN_GATE")
-    ev["DAY_TRADING"].update(train_trades=5)
-    assert exit_geometry.deployment_refusal("XAUUSD", "DAY_TRADING") is None
+    ev["DAY_TRADING"].update(train_trades=5, train_expectancy_r=0.30)
+    assert "insufficient train evidence" in exit_geometry.deployment_refusal("XAUUSD", "DAY_TRADING")
+    ev["DAY_TRADING"].pop("train_trades"); ev["DAY_TRADING"].pop("train_expectancy_r")
+    assert "insufficient train evidence" in exit_geometry.deployment_refusal("XAUUSD", "DAY_TRADING")

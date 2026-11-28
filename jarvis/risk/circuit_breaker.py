@@ -167,15 +167,17 @@ class CircuitBreaker:
                         self.symbol_paused_until = json.loads(r2[0])
                     if r2 and r2[1]:
                         self.regime_paused_until = json.loads(r2[1])
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.error("Could not read symbol/regime pauses from %s: %s", self.db_path, exc)
                 try:
                     c3 = conn.execute('SELECT operator_halt FROM circuit_state WHERE id = 1')
                     r3 = c3.fetchone()
                     if r3 is not None:
                         self.operator_halt = bool(r3[0])
-                except Exception:
-                    pass
+                except Exception as exc:
+                    # Fail closed: an operator halt that cannot be read back must not silently lift.
+                    logger.error("Could not read operator_halt from %s (%s); halting until reset.", self.db_path, exc)
+                    self.operator_halt = True
         finally:
             conn.close()
 

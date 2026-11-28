@@ -403,8 +403,9 @@ class RiskEngine:
                     from jarvis.execution.strategy_quarantine import is_quarantined, ledger_modes
                     if any(is_quarantined(canon, strategy, execution_mode=m) for m in ledger_modes(self.mode)):
                         q = [f"STRATEGY_QUARANTINE: {canon} {strategy}"]
-                except Exception:
-                    pass
+                except Exception as exc:  # fail closed: an unreadable quarantine ledger is not a pass
+                    logger.error("Strategy quarantine check failed for %s %s: %s", canon, strategy, exc)
+                    q = [f"STRATEGY_QUARANTINE_UNAVAILABLE: {canon} {strategy} ({type(exc).__name__})"]
             _gate("STRATEGY_QUARANTINE", q)
         return {"authorized": not reasons, "lots": float(lots) if not reasons else 0.0, "reasons": reasons}
 

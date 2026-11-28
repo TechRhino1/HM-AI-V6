@@ -133,6 +133,7 @@ NEWS_MAX_WAIT_SEC      = 2.0    # bounded call; calendar is TTL-cached upstream
 WEEKEND_DE_RISK_HOUR   = 20     # Friday, from this UTC hour
 WEEKEND_BANK_R         = 0.90   # deep winner: close outright
 WEEKEND_FLOOR_MIN_R    = 0.05   # protect via breakeven floor
+WEEKEND_FLATTEN_MIN    = 30.0   # close every non-crypto algo position this close to the Friday NY close
 
 MARGIN_LEVEL_TIGHTEN   = 250.0
 MARGIN_LEVEL_FLATTEN   = 150.0
@@ -424,8 +425,9 @@ class PositionMonitorEngine:
 
     # Exit reasons owned by a registry layer (jarvis.config.settings.MonitorLayerSettings).
     LAYER_OF_REASON = {"NEWS_EVENT_BANK": "news_bank", "WEEKEND_BANK": "weekend_bank",
+                       "WEEKEND_FLATTEN": "weekend_flatten",
                        "TP_ZONE_HARVEST": "tp_zone_harvest", "SCALP_STAGNATION": "scalp_stagnation"}
-    WEEKEND_LAYERS = ("weekend_floor", "weekend_bank")
+    WEEKEND_LAYERS = ("weekend_floor", "weekend_bank", "weekend_flatten")
 
     def _layer_gate(self, pos: PositionSnapshot, layer: str, action: str, detail: str = "") -> bool:
         """True when ``layer`` may act on ``pos`` now; records the verdict either way.
@@ -479,7 +481,8 @@ class PositionMonitorEngine:
             eff_mode = self.get_manual_mode(pos.ticket)
             if eff_mode in ("AUTO_PILOT", "FULL"):
                 pass  # Full AI lifecycle management permits institutional exits
-            elif eff_mode == "TRAIL" and reason in ("PROXIMITY_TP_HARVEST", "NEWS_EVENT_BANK", "WEEKEND_BANK"):
+            elif eff_mode == "TRAIL" and reason in ("PROXIMITY_TP_HARVEST", "NEWS_EVENT_BANK", "WEEKEND_BANK",
+                                                    "WEEKEND_FLATTEN"):
                 pass  # Institutional profit banking near TP or risk windows is allowed
             else:
                 logger.debug(f"🛡️ Discretionary exit '{reason}' suppressed for manual trade #{pos.ticket} (mode={eff_mode})")
@@ -491,7 +494,7 @@ class PositionMonitorEngine:
         open_dur_sec = self._get_position_duration_sec(pos)
         upper_reason = str(reason or "").upper()
         grace_exempt_reason = (
-            reason in ("PROXIMITY_TP_HARVEST", "NEWS_EVENT_BANK")
+            reason in ("PROXIMITY_TP_HARVEST", "NEWS_EVENT_BANK", "WEEKEND_FLATTEN")
             or "REVERSAL" in upper_reason
             or "STRUCTURAL" in upper_reason
             or "DIRECTION" in upper_reason
@@ -547,6 +550,15 @@ class PositionMonitorEngine:
                     if eff_m not in ("AUTO_PILOT", "FULL", "TRAIL"):
                         continue
                 symbol = pos.symbol
+                # 0. Weekend flatten (highest priority, forward tests included): no algo position
+                # carries a Sunday gap. Retried every tick until the broker confirms the close.
+                from jarvis.market.sessions import SessionEngine
+                to_close = SessionEngine.minutes_to_week_close(symbol, now)
+                if to_close is not None and to_close <= WEEKEND_FLATTEN_MIN:
+                    if not self._execute_exit(pos, reason="WEEKEND_FLATTEN") and to_close <= 0.0:
+                        self._alert_weekend_carry(pos)
+                    continue
+
                 digits = 5
                 pip_size = 0.0001
                 try:
@@ -575,7 +587,7 @@ class PositionMonitorEngine:
                 is_buy = str(pos.type).upper() == "BUY"
                 new_sl = pos.sl
 
-                # 1. Event-window de-risk (highest priority)
+                # 1. Event-window de-risk
                 # Forward tests keep their pre-registered exits: no event/weekend edits (margin ladder still applies).
                 _is_ft = str(getattr(pos, "comment", "") or "").startswith("FT_")
                 verdict = None if _is_ft else self._event_window_verdict(symbol, calendar, now)
@@ -664,6 +676,21 @@ class PositionMonitorEngine:
 
         # 3. Margin ladder (dataset-level guard; evaluated once per tick)
         self._apply_margin_ladder(positions, margin_level)
+
+    def _alert_weekend_carry(self, pos):
+        """A non-crypto algo position is still open after the weekend close: tell the operator."""
+        try:
+            from jarvis.config.settings import SETTINGS
+            if str(getattr(SETTINGS.monitor_layers, "weekend_flatten", "enforce")).lower() != "enforce":
+                return  # shadow/off chose not to act; the layer verdict is already recorded
+            from jarvis.observability.alerting import AlertSeverity, dispatch_alert
+            dispatch_alert(title="Position open over the weekend",
+                           message=f"#{pos.ticket} {pos.symbol} {pos.type} could not be flattened before the close.",
+                           severity=AlertSeverity.CRITICAL, source="PositionMonitor",
+                           details={"ticket": pos.ticket, "symbol": pos.symbol},
+                           event_key=f"weekend_carry_{pos.ticket}", debounce_seconds=3600.0)
+        except Exception as e:
+            logger.error(f"Weekend carry alert failed for #{pos.ticket}: {e}")
 
     def _get_news_calendar_cached(self, now):
         cached = getattr(self, "_news_calendar_cache", None)
@@ -911,7 +938,11 @@ class PositionMonitorEngine:
                     allowed_age = 2400.0
 
                 cancel_reason = None
-                if age > allowed_age:
+                from jarvis.market.sessions import SessionEngine
+                _to_close = SessionEngine.minutes_to_week_close(sym)
+                if _to_close is not None and _to_close <= WEEKEND_FLATTEN_MIN:
+                    cancel_reason = f"Weekend flatten ({_to_close:.0f} min to the Friday New York close)"
+                elif age > allowed_age:
                     cancel_reason = (f"TTL expired ({age / 60.0:.1f}m > {allowed_age / 60.0:.1f}m; "
                                      f"setup={setup_time} raw={o.get('time_setup_raw')} server={server_now:.0f})")
 

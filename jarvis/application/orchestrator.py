@@ -2472,6 +2472,8 @@ class JarvisOrchestrator:
             # Milestone-calibrated risk percentage for micro/nano accounts
             active_equity = float(account.equity if account and account.equity > 0 else 10000.0)
             active_risk_pct = 2.0 if active_equity < 250.0 else (1.5 if active_equity < 500.0 else 0.5)
+            # The tier never exceeds the configured cap: EV and levels must use the risk the order takes.
+            active_risk_pct = min(active_risk_pct, float(getattr(self.risk_engine, "max_risk_per_trade_pct", active_risk_pct) or active_risk_pct))
 
             with _decision_timer:
                 decision = self.decision_engine.evaluate(

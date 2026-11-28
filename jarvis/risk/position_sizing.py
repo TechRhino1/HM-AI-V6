@@ -48,6 +48,8 @@ class PositionSizer:
         risk_distance = abs(entry_price - sl_price)
         if risk_distance <= 0 or account_balance <= 0:
             return 0.0
+        # The caller's risk_pct is the ceiling. Captured before vol_scalar (max 1.25x) can lift it.
+        caller_cap = float(risk_pct) if risk_pct and risk_pct > 0 else 0.0
 
         # Adjust risk_pct based on volatility and drawdown — softened to preserve profitability
         sym_name = str(
@@ -139,7 +141,7 @@ class PositionSizer:
         # One sizing rule for every account size (risk policy 2026-11-16): the
         # multipliers may only REDUCE risk below the configured target. The old
         # micro branch lifted small accounts to 1.25-2.5% per trade.
-        ceiling = float(risk_pct) if risk_pct and risk_pct > 0 else 0.0
+        ceiling = min(float(risk_pct), caller_cap) if risk_pct and risk_pct > 0 else 0.0
         scaled = risk_pct * invalidation_risk_coefficient * combined_scaler
         effective_risk_pct = min(ceiling, max(0.10, scaled)) if ceiling > 0 else max(0.10, scaled)
         if ceiling > 0 and scaled > ceiling + 1e-9:

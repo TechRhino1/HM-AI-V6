@@ -27,7 +27,9 @@ def _report(rows, exit_mode="institutional_lock", hold=("BTCUSD", "ETHUSD", "SOL
 
 
 def _row(sym, e, n=60, style="DAY_TRADING", **kw):
-    return {"symbol": sym, "style": style, "trades": n, "expectancy_r": e, **kw}
+    # Train evidence by default: the gate refuses a cell with no train window (2026-11-29).
+    return {"symbol": sym, "style": style, "trades": n, "expectancy_r": e,
+            "train_trades": 60, "train_expectancy_r": 0.05, **kw}
 
 
 @pytest.fixture

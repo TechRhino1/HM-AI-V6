@@ -226,6 +226,8 @@ class MonitorLayerSettings:
     news_bank: str = "shadow"
     weekend_floor: str = "shadow"
     weekend_bank: str = "shadow"
+    # Gap risk is not an edge: flatten every non-crypto algo position before the weekend (2026-11-29).
+    weekend_flatten: str = "enforce"
     tp_zone_harvest: str = "shadow"
     scalp_stagnation: str = "shadow"
 

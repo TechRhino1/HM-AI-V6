@@ -39,8 +39,11 @@ where an ATR multiple was compared against a pip count.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
+
+logger = logging.getLogger("JARVIS_ExitPolicy")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -145,9 +148,11 @@ class ExitPolicy:
                     return apply_exit_mode(pol, live_exit_mode(symbol, trade_style))
                 return apply_exit_mode(pol, mode, hold=in_hold) if mode else pol
             return apply_exit_mode(pol, live_exit_mode(symbol, trade_style))
-        except Exception:
-            pass
-        return pol
+        except Exception as exc:
+            # Fail closed onto the measured live exit, never the unlocked base policy.
+            logger.error("Exit-mode routing failed for %s %s (%s); using institutional_lock.",
+                         symbol, trade_style, exc, exc_info=True)
+            return institutional_lock(pol)
 
     @classmethod
     def _resolve(

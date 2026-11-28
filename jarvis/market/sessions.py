@@ -7,6 +7,26 @@ try:
 except Exception:
     IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
+# FX/metals week: Friday 17:00 New York close to Sunday 17:00 New York open (the market
+# convention, DST-aware). Fixed 21:00 UTC was an hour early every northern winter.
+NY_TZ = zoneinfo.ZoneInfo("America/New_York")  # tzdata on Windows (requirements.txt)
+
+
+def fx_weekend_window(dt: datetime) -> Tuple[datetime, datetime]:
+    """(close, reopen) in UTC of the weekend that ends the trading week containing ``dt``;
+    once the market has reopened on Sunday this is the coming weekend."""
+    ny = dt.astimezone(NY_TZ)
+    wd = ny.weekday()
+    friday = ny.date() + timedelta(days=(4 - wd) if wd <= 4 else -(wd - 4))
+    close = datetime(friday.year, friday.month, friday.day, 17, tzinfo=NY_TZ)
+    sunday = friday + timedelta(days=2)
+    reopen = datetime(sunday.year, sunday.month, sunday.day, 17, tzinfo=NY_TZ)
+    if ny >= reopen:  # Sunday evening, already open: the next weekend
+        close, reopen = (datetime(d.year, d.month, d.day, 17, tzinfo=NY_TZ)
+                         for d in (friday + timedelta(days=7), sunday + timedelta(days=7)))
+    return close.astimezone(timezone.utc), reopen.astimezone(timezone.utc)
+
+
 from jarvis.data.schemas import SessionContext
 
 class SessionEngine:
@@ -171,6 +191,15 @@ class SessionEngine:
         return dt.weekday() < 5 and (14 <= dt.hour <= 19)
 
     @staticmethod
+    def minutes_to_week_close(symbol: str, dt: Optional[datetime] = None) -> Optional[float]:
+        """Minutes until the FX/metals weekend close (0.0 while closed); None for 24/7 crypto."""
+        if any(tag in (symbol or "").upper() for tag in SessionEngine.CRYPTO_TAGS):
+            return None
+        dt = SessionEngine._as_utc(dt)
+        close, reopen = fx_weekend_window(dt)
+        return 0.0 if close <= dt < reopen else (close - dt).total_seconds() / 60.0
+
+    @staticmethod
     def get_market_trading_status(symbol: str = "XAUUSD", dt: Optional[datetime] = None) -> Dict[str, Any]:
         """
         Determines exact market operational status, weekend closure, and opening schedules in IST & UTC.
@@ -197,30 +226,14 @@ class SessionEngine:
             }
 
         # 2. Forex & Spot Metals (Gold / Currencies / Indices)
-        # Global market schedule, fixed in UTC so it does not move with anyone's DST:
-        # Closes: Friday 21:00 UTC (Saturday 02:30 AM IST)
-        # Opens:  Sunday 21:00 UTC (Monday 02:30 AM IST)
+        # Week: Friday 17:00 New York close to Sunday 17:00 New York open (fx_weekend_window).
         weekday = dt.weekday()  # 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
         hour = dt.hour
-
-        is_weekend_closed = False
-        # `minute >= 0` used to sit here; it is always true, so this is `hour >= 21`.
-        if weekday == 4 and hour >= 21:
-            is_weekend_closed = True
-        elif weekday == 5:
-            is_weekend_closed = True
-        elif weekday == 6 and hour < 21:
-            is_weekend_closed = True
+        week_close_utc, week_open_utc = fx_weekend_window(dt)
+        is_weekend_closed = week_close_utc <= dt < week_open_utc
 
         if is_weekend_closed:
-            # Calculate next Sunday 21:00 UTC
-            days_to_sunday = (6 - weekday) % 7
-            if weekday == 6:
-                target_date = dt.date()
-            else:
-                target_date = dt.date() + timedelta(days=days_to_sunday)
-
-            next_open_utc = datetime(target_date.year, target_date.month, target_date.day, 21, 0, 0, tzinfo=timezone.utc)
+            next_open_utc = week_open_utc
             diff_sec = max(0, (next_open_utc - dt).total_seconds())
 
             hours = int(diff_sec // 3600)
@@ -244,7 +257,7 @@ class SessionEngine:
                 "next_open_utc": next_open_utc.isoformat(),
                 "countdown_seconds": int(diff_sec),
                 "countdown_formatted": countdown_str,
-                "reason": "Global Forex & Spot Metals markets are closed on weekends (Friday 21:00 UTC to Sunday 21:00 UTC / Saturday 02:30 AM IST to Monday 02:30 AM IST)."
+                "reason": "Global Forex & Spot Metals markets are closed on weekends (Friday 17:00 to Sunday 17:00 New York time)."
             }
         else:
             # Check weekday daily rollover break on spot metals (XM / MT5 server 23:59-01:05 EET = ~21:58-23:06 UTC)
@@ -275,9 +288,7 @@ class SessionEngine:
                     }
 
             # Market is open on weekdays
-            days_to_friday = (4 - weekday) % 7
-            target_date = dt.date() + timedelta(days=days_to_friday)
-            next_close_utc = datetime(target_date.year, target_date.month, target_date.day, 21, 0, 0, tzinfo=timezone.utc)
+            next_close_utc = week_close_utc
             diff_sec = max(0, (next_close_utc - dt).total_seconds())
 
             hours = int(diff_sec // 3600)
@@ -301,5 +312,5 @@ class SessionEngine:
                 "countdown_seconds": int(diff_sec),
                 "countdown_formatted": countdown_str,
                 "reason": "Global Forex & Spot Metals markets trade continuously from "
-                          "Sunday 21:00 UTC to Friday 21:00 UTC.",
+                          "Sunday 17:00 to Friday 17:00 New York time.",
             }
