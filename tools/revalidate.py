@@ -45,6 +45,7 @@ NO_TRAIN = {"SCALP"}          # M1 history is too short for a train window befor
 HOLDOUT_DAYS, GAP_DAYS, TRAIN_DAYS, CACHE_DAYS = 183, 3, 157, 365
 TRIALS_PER_CELL = 6           # DSR trial count per cell, as in the 2026-11-27 audit grid
 MAX_DATA_LAG_DAYS = 4         # the bars must reach the holdout end (a weekend of slack)
+TIMEFRAMES = ("M1", "M5", "M15", "H1", "H4", "D1")   # every timeframe run_mode_backtest reads across the styles
 STAGING = os.path.join(REPO, "reports", "staging")
 
 
@@ -91,19 +92,20 @@ def fingerprint(symbols: List[str], policy: Dict[str, object], win: Dict[str, dt
 
 
 def data_gaps(symbols: List[str], end: dt.date, data_dir: Optional[str] = None) -> List[str]:
-    """Symbols whose M5 bars stop more than MAX_DATA_LAG_DAYS before the holdout end."""
+    """Symbol x timeframe series that are missing or stop more than MAX_DATA_LAG_DAYS before the holdout end."""
     import pandas as pd
     data_dir = data_dir or os.path.join(REPO, "data", "market", "real")
     bad = []
     for sym in symbols:
-        p = os.path.join(data_dir, sym, f"{sym}_M5_{CACHE_DAYS}d.parquet")
-        try:
-            last = pd.to_datetime(pd.read_parquet(p, columns=["time"])["time"].iloc[-1], utc=True).date()
-        except Exception:  # noqa: BLE001
-            bad.append(f"{sym}: no {CACHE_DAYS}d M5 bars")
-            continue
-        if (end - last).days > MAX_DATA_LAG_DAYS:
-            bad.append(f"{sym}: bars end {last}")
+        for tf in TIMEFRAMES:
+            p = os.path.join(data_dir, sym, f"{sym}_{tf}_{CACHE_DAYS}d.parquet")
+            try:
+                last = pd.to_datetime(pd.read_parquet(p, columns=["time"])["time"].iloc[-1], utc=True).date()
+            except Exception:  # noqa: BLE001
+                bad.append(f"{sym}: no {CACHE_DAYS}d {tf} bars")
+                continue
+            if (end - last).days > MAX_DATA_LAG_DAYS:
+                bad.append(f"{sym} {tf}: bars end {last}")
     return bad
 
 
@@ -154,8 +156,11 @@ def main(argv: Optional[List[str]] = None, run: Callable[[List[str], object], in
     try:
         with open(os.path.join(STAGING, f"revalidate_{stamp}.log"), "w", encoding="utf-8") as log:
             py = sys.executable
-            if not a.no_fetch and run([py, "tools/fetch_real_data.py", "--days", str(CACHE_DAYS),
-                                       "--symbols", ",".join(symbols)], log) != 0:
+            # Every timeframe the backtests read (fetch_real_data.py is H1 only: the 2026-11-28 run stopped on
+            # DATA_GAPS). The manifest goes to staging, not the tracked data/multiframe_manifest.json.
+            if not a.no_fetch and run([py, "tools/fetch_multiframe_data.py", "--days", str(CACHE_DAYS),
+                                       "--symbols", ",".join(symbols), "--tf", ",".join(TIMEFRAMES),
+                                       "--out", os.path.join(STAGING, f"multiframe_manifest_{stamp}.json")], log) != 0:
                 summary["outcome"] = "FETCH_FAILED: nothing promoted"
                 return 2
             gaps = data_gaps(symbols, end)
