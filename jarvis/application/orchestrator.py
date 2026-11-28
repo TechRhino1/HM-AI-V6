@@ -77,8 +77,7 @@ def unsplit_rr_block(symbol: str, decision_rr: float) -> Optional[float]:
 _NEVER_FILLED_SQL = " AND NOT (closed_at IS NOT NULL AND exit_price IS NULL AND realized_pnl IS NULL)"
 # A stale frame whose symbol has had no quote for this long is a market not trading (holiday).
 NO_QUOTES_CLOSED_SEC = 600.0
-_CALIBRATED_SCORE_ATTR = {"score": "model_confidence", "master_score": "master_confluence_score",
-                          "dissection_score": "dissection_score"}
+from jarvis.intelligence.score_attrs import CALIBRATED_SCORE_ATTR as _CALIBRATED_SCORE_ATTR  # noqa: E402
 STYLE_SPEED = {"SCALP": 0, "DAY_TRADING": 1, "INTRADAY": 1, "DAY": 1, "SWING": 2, "H4_SWING": 3, "D1_SWING": 4}
 STYLE_CONFLICT_WINDOW_SEC = 600.0
 

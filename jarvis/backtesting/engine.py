@@ -21,20 +21,8 @@ from jarvis.execution.exit_policy import ExitPolicy, evaluate_exit
 from jarvis.backtesting.exit_geometry import geometry_from_profile
 from jarvis.backtesting.fills import entry_fill
 from jarvis.execution.entry_policy import evaluate_entry
+from jarvis.intelligence.score_attrs import calibrated_score
 from jarvis.market.data_feed import style_timeframes, normalise_style
-
-
-def _mean_r_multiple(trades: List[Dict[str, Any]], spec: Any = None) -> float:
-    """Mean |R| of closed trades, 1R = |entry - initial_sl| (the trailed `sl` would shrink 1R)."""
-    rs = []
-    for t in trades:
-        risk = abs(float(t.get("entry", 0.0)) - float(t.get("initial_sl", t.get("sl", 0.0)) or 0.0))
-        if risk <= 0:
-            risk = abs(float(t.get("risk_dist", 0.0) or 0.0))
-        if risk > 0:
-            rs.append(abs(float(t.get("exit", 0.0)) - float(t.get("entry", 0.0))) / risk)
-    return float(np.mean(rs)) if rs else 0.0
-
 
 
 # Most bars any role needs from the past (indicators look back <= ~300).
@@ -682,29 +670,9 @@ class BacktestEngine:
                 tentative_bias = "BUY" if context.structure.bias == "BULLISH" else ("SELL" if context.structure.bias == "BEARISH" else ("SELL" if getattr(context.momentum, "trend_score", 0.0) < 0 else "BUY"))
                 analyst_reports, devil_report = self.analyst_cluster.run_all_parallel(context, regime, tentative_bias)
 
-                # Fractional Kelly dynamic position sizing from trade history.
-                # The payoff ratio must be computed from scale-free R-multiples,
-                # not raw dollar PnL. Lot size varies with risk distance, so a
-                # 1R winner on a wide-stop symbol contributes more dollars than
-                # a 1R winner on a tight-stop symbol, and the Kelly multiplier
-                # would be driven by the contract, not the edge.
-                planned_risk_pct = self.risk_per_trade_pct
-                if len(trades) >= 5:
-                    recent_trades = trades[-20:]
-                    wins = [t for t in recent_trades if t.get("is_win", False)]
-                    wr = len(wins) / len(recent_trades) if recent_trades else 0.50
-                    losses = [t for t in recent_trades if not t.get("is_win", False)]
-                    avg_win_r = _mean_r_multiple(wins, spec)
-                    avg_loss_r = _mean_r_multiple(losses, spec)
-                    payoff = (avg_win_r / avg_loss_r) if avg_loss_r > 0 else 1.5
-                    size_mult = cooldown_mgr.get_position_size_multiplier(
-                        planned_risk_pct, balance,
-                        win_rate=max(0.35, min(0.75, wr)),
-                        payoff_ratio=max(1.0, min(3.0, payoff))
-                    )
-                else:
-                    size_mult = cooldown_mgr.get_position_size_multiplier(planned_risk_pct, balance, win_rate=0.50, payoff_ratio=1.5)
-                effective_risk_pct = max(0.20, planned_risk_pct * size_mult)
+                # Live sizes at the configured risk (quarter-Kelly is computed for reporting only,
+                # position_sizing.py); a backtest-only Kelly multiplier measured a different book.
+                effective_risk_pct = self.risk_per_trade_pct
 
                 decision = self.decision_engine.evaluate(
                     context, regime, analyst_reports, devil_report, account_balance=balance, risk_per_trade_pct=effective_risk_pct, mtf_data=mtf_dict, trade_style=active_style or "SWING"
@@ -722,10 +690,9 @@ class BacktestEngine:
                 # learned regime policy. Without one, the legacy 29-check stack
                 # decides, exactly as before.
                 if wr_profile is not None:
-                    score_val = max(
-                        float(getattr(decision, "model_confidence", 0.0) or 0.0),
-                        float(getattr(decision, "ai_score", 0.0) or 0.0) / 100.0,
-                    )
+                    # Same score as live (orchestrator): max(confidence, ai_score/100) admitted
+                    # trades the calibrated threshold never saw.
+                    score_val = calibrated_score(decision, wr_profile)
                     entry_dec = evaluate_entry(
                         quality_gate=decision.quality_gate,
                         score=score_val,

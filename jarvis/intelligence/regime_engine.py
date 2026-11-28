@@ -10,6 +10,10 @@ import numpy as np
 
 from jarvis.data.schemas import MarketRegime, RegimeOutput, MarketContext
 
+REGIME_SWITCH_MARGIN = 0.05  # probability lead a new regime needs over the current one
+IMMEDIATE_REGIMES = {MarketRegime.EVENT_RISK.value, MarketRegime.HIGH_VOLATILITY.value}
+
+
 class MarketRegimeClassifier:
     """Causal, probabilistic regime classification engine."""
     
@@ -130,6 +134,19 @@ class MarketRegimeClassifier:
         sorted_regimes = sorted(regime_probs.items(), key=lambda x: x[1], reverse=True)
         primary_str, highest_p = sorted_regimes[0]
         primary_regime = MarketRegime(primary_str)
+
+        # Hysteresis: the scores are recomputed from scratch every cycle, so a near-tie flipped
+        # the regime (and every regime-keyed gate, strategy ban and pause) back and forth. Keep
+        # the previous regime unless the new winner leads it by REGIME_SWITCH_MARGIN. Risk
+        # regimes take over at once.
+        prev = self._previous_regime if previous_regime == "USE_INTERNAL_STATE" else previous_regime
+        prev_val = getattr(prev, "value", prev)
+        if (prev_val in regime_probs and prev_val != primary_str
+                and primary_str not in IMMEDIATE_REGIMES
+                and highest_p - regime_probs[prev_val] < REGIME_SWITCH_MARGIN):
+            primary_str, highest_p = prev_val, regime_probs[prev_val]
+            primary_regime = MarketRegime(primary_str)
+            sorted_regimes = sorted(regime_probs.items(), key=lambda x: (x[0] != primary_str, -x[1]))
 
         # Confidence metric derived from top-1 vs top-2 entropy margin
         second_p = sorted_regimes[1][1] if len(sorted_regimes) > 1 else 0.0

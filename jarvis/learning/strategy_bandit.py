@@ -32,6 +32,7 @@ class StrategyBandit:
 
     # Prior baseline parameters (Baseline ~60% win expectation with exploration)
     DEFAULT_ALPHA = 3.0
+    EXPLORE = False  # True restores Thompson sampling (a learning copy that may explore)
     DEFAULT_BETA = 2.0
 
     def __init__(
@@ -73,6 +74,11 @@ class StrategyBandit:
             return False
 
     def _draw_beta(self, alpha: float, beta: float) -> float:
+        # Posterior mean, not a Thompson draw: the live bandit is frozen (only the shadow copy
+        # learns), so a random draw is exploration that learns nothing and re-weights every
+        # strategy 0.5-2x at random each cycle; the mean is also identical offline and live.
+        if not self.EXPLORE:
+            return float(alpha) / float(alpha + beta)
         if self._is_offline():
             if self._offline_rng is None:
                 self._offline_rng = np.random.default_rng(0)

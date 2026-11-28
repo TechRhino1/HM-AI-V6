@@ -119,6 +119,14 @@ def _sweep_age_minutes(context, style) -> Optional[float]:
         return None
 
 
+def _boosts_enabled() -> bool:
+    try:
+        from jarvis.config.settings import SETTINGS
+        return bool(getattr(SETTINGS.gates, "probability_boosts", False))
+    except Exception:
+        return False  # unknown: reduce-only
+
+
 def _bounded_bayesian_probability_update(
     current_p: float,
     boost: float,
@@ -133,7 +141,7 @@ def _bounded_bayesian_probability_update(
       - Floor: 0.35
     Preserves exact relative confluence ranking while maintaining honest expected values.
     """
-    if boost <= 0.0:
+    if boost <= 0.0 or not _boosts_enabled():
         return current_p
     style_u = str(trade_style or "SWING").upper()
     if "SCALP" in style_u or is_micro:
@@ -640,13 +648,14 @@ class DecisionEngine:
         # Order flow volume delta continuous calibration (E1)
         of_data = getattr(context, "order_flow", {})
         delta_score = float(of_data.get("delta_score", 0.0)) if isinstance(of_data, dict) else 0.0
+        _up = _boosts_enabled()
         if tentative_bias == "BUY":
-            if delta_score > 20.0:
+            if delta_score > 20.0 and _up:
                 calibrated_win_p = min(0.95, calibrated_win_p + (delta_score / 100.0) * 0.06)
             elif delta_score < -20.0:
                 calibrated_win_p = max(0.05, calibrated_win_p - (abs(delta_score) / 100.0) * 0.08)
         elif tentative_bias == "SELL":
-            if delta_score < -20.0:
+            if delta_score < -20.0 and _up:
                 calibrated_win_p = min(0.95, calibrated_win_p + (abs(delta_score) / 100.0) * 0.06)
             elif delta_score > 20.0:
                 calibrated_win_p = max(0.05, calibrated_win_p - (delta_score / 100.0) * 0.08)
@@ -675,7 +684,10 @@ class DecisionEngine:
             logger.debug(f"[{context.symbol}] honest base rate unavailable: {_honest_exc}")
 
         # Bayesian update: honest base rate as prior, calibrated_win_p as likelihood
-        # Posterior = (prior * likelihood) / (prior * likelihood + (1-prior) * (1-likelihood))
+        # Posterior = (prior * likelihood) / (prior * likelihood + (1-prior) * (1-likelihood)),
+        # i.e. logit(post) = logit(prior) + logit(cal) - logit(0.5): correct when the curve is
+        # neutral at 0.5, which the hand-set curve is (it is not anchored to the live base rate;
+        # refitting it from the journal is the fix, not changing this update).
         if honest_wr is not None and honest_wr > 0 and honest_wr < 1:
             prior = honest_wr
             likelihood = calibrated_win_p
