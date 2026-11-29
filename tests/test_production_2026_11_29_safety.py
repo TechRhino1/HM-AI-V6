@@ -64,6 +64,58 @@ def test_an_unreadable_operator_halt_halts(tmp_path, monkeypatch):
     assert cb.operator_halt is True
 
 
+
+def test_a_broken_exit_router_keeps_hold_live_and_raises_offline(monkeypatch):
+    from jarvis.config import runtime
+    from jarvis.config.settings import SETTINGS
+    from jarvis.execution import exit_policy
+
+    def boom(*a, **k):
+        raise RuntimeError("settings unreadable")
+    monkeypatch.setattr(exit_policy, "live_exit_mode", boom)
+    monkeypatch.setattr(SETTINGS.trading, "exit_hold_symbols", ["BTCUSD"], raising=False)
+    exit_policy._RESOLVED_POLICY_CACHE.clear()
+    monkeypatch.setattr(runtime, "is_offline", lambda: False)
+    base = exit_policy.ExitPolicy._resolve("BTCUSD", None, "SWING", None)
+    assert exit_policy.ExitPolicy.for_symbol("BTCUSD", None, trade_style="SWING") ==         exit_policy.institutional_lock(base, hold=True)
+    monkeypatch.setattr(runtime, "is_offline", lambda: True)
+    monkeypatch.setattr(runtime, "backtest_exit_mode", lambda: "live")
+    with pytest.raises(RuntimeError):  # a backtest must not measure a substituted exit
+        exit_policy.ExitPolicy.for_symbol("EURUSD", None, trade_style="SWING")
+
+
+def test_an_unread_halt_is_not_written_back(tmp_path, monkeypatch):
+    import sqlite3
+    from jarvis.config import runtime
+    from jarvis.risk.circuit_breaker import CircuitBreaker
+
+    monkeypatch.setattr(runtime, "is_offline", lambda: False)
+    db = tmp_path / "cb.db"
+    cb = CircuitBreaker(db_path=str(db))
+    real_connect = cb._connect
+
+    class Flaky:  # the operator_halt SELECT fails once (a locked database), everything else works
+        def __init__(self):
+            self.c = real_connect()
+        def execute(self, sql, *a):
+            if "SELECT operator_halt" in sql:
+                raise sqlite3.OperationalError("database is locked")
+            return self.c.execute(sql, *a)
+        def __getattr__(self, k):
+            return getattr(self.c, k)
+        def __enter__(self):
+            return self.c.__enter__()
+        def __exit__(self, *a):
+            return self.c.__exit__(*a)
+    monkeypatch.setattr(cb, "_connect", lambda: Flaky())
+    cb._load_state()
+    assert cb.operator_halt is True       # fail closed in memory
+    monkeypatch.setattr(cb, "_connect", real_connect)
+    cb._save_state()                      # e.g. a loss recorded meanwhile
+    assert CircuitBreaker(db_path=str(db)).operator_halt is False  # the restart reads the real flag
+    cb.trip("OPERATOR stop")
+    assert CircuitBreaker(db_path=str(db)).operator_halt is True
+
 # ── Sizing ceiling: behaviour, not line order ────────────────────────────────
 
 # Before the fix these cases sized to 1.25% / 1.20% (vol_scalar 1.25 lifted the ceiling itself).
@@ -174,15 +226,76 @@ def test_flatten_spares_crypto_and_waits_until_the_window():
 
 
 @pytest.mark.weekend_clock
-def test_a_failed_close_retries_and_alerts_once_the_market_is_shut():
+def test_a_failed_close_retries_while_open_and_only_alerts_once_shut():
     m = _monitor()
     m._execute_exit.return_value = False
     acct = SimpleNamespace(margin_level=0.0)
     m._apply_position_protocols([_pos("XAUUSD")], acct, 0, 0, now=utc("2026-11-27T21:45"))
     m._alert_weekend_carry.assert_not_called()
-    m._apply_position_protocols([_pos("XAUUSD")], acct, 0, 0, now=utc("2026-11-27T22:05"))
-    assert m._execute_exit.call_count == 2
-    m._alert_weekend_carry.assert_called_once()
+    for t in ("2026-11-27T22:05", "2026-11-28T12:00"):  # shut: no order can fill, so none is sent
+        m._apply_position_protocols([_pos("XAUUSD")], acct, 0, 0, now=utc(t))
+    assert m._execute_exit.call_count == 1
+    assert m._alert_weekend_carry.call_count == 2  # the alert itself is debounced
+
+
+@pytest.mark.weekend_clock
+def test_shadow_flatten_does_not_skip_the_other_protocols():
+    m = _monitor()
+    m._execute_exit.return_value = False  # layer in shadow/off: nothing closed
+    m._initial_risk_dist = MagicMock()
+    m._initial_risk_dist.get.return_value = 0.0
+    m._apply_position_protocols([_pos("EURUSD")], SimpleNamespace(margin_level=0.0), 0, 0,
+                                now=utc("2026-11-27T21:40"))
+    m._initial_risk_dist.get.assert_called()  # reached the protocols past the flatten
+
+
+@pytest.mark.weekend_clock
+@pytest.mark.parametrize("now,flattened", [
+    ("2026-11-29T22:30", False),   # reopened 22:00 UTC, spread still settling
+    ("2026-11-29T23:05", True),    # an hour after the reopen
+])
+def test_a_position_that_carried_the_weekend_closes_after_the_reopen(now, flattened):
+    m = _monitor()
+    carried = _pos("EURUSD")
+    carried.open_time = "2026-11-27T15:00:00"
+    fresh = _pos("EURUSD")
+    fresh.ticket, fresh.open_time = 8, "2026-11-29T22:10:00"
+    m._apply_position_protocols([carried, fresh], SimpleNamespace(margin_level=0.0), 0, 0, now=utc(now))
+    closed = [c.args[0].ticket for c in m._execute_exit.call_args_list if c.kwargs.get("reason") == "WEEKEND_FLATTEN"]
+    assert closed == ([7] if flattened else [])
+
+
+# ── Per-symbol broker hours and US holidays ─────────────────────────────────
+
+@pytest.mark.weekend_clock
+def test_european_indices_close_an_hour_before_fx():
+    # Real MT5 M1: GER40/UK100 last Friday bar 15:59 New York, FX 16:57.
+    t = utc("2026-11-27T20:35")  # 15:35 New York
+    assert SessionEngine.minutes_to_week_close("GER40", t) == 25.0
+    assert SessionEngine.minutes_to_week_close("UK100", utc("2026-11-27T21:05")) == 0.0
+    assert SessionEngine.minutes_to_week_close("EURUSD", t) == 85.0
+
+
+@pytest.mark.weekend_clock
+def test_metals_and_indices_reopen_an_hour_after_fx():
+    t = utc("2026-11-29T22:30")  # Sunday 17:30 New York
+    assert SessionEngine.minutes_to_week_close("XAUUSD", t) == 0.0
+    assert SessionEngine.minutes_to_week_close("US30", t) == 0.0
+    assert SessionEngine.minutes_to_week_close("EURUSD", t) > 0.0
+
+
+@pytest.mark.weekend_clock
+@pytest.mark.parametrize("now,cal,close", [
+    # Black Friday early close 1:00 p.m. New York
+    ("2026-11-25T12:00", {"early": {"2026-11-27": "1:00 p.m."}}, "2026-11-27T18:00"),
+    # Christmas Friday closed: the week ends on the Thursday half day
+    ("2026-12-22T12:00", {"closed": {"2026-12-25": "Christmas"}, "early": {"2026-12-24": "1:00 p.m."}},
+     "2026-12-24T18:00"),
+    # New Year's Day Friday closed, a full Thursday
+    ("2026-12-29T12:00", {"closed": {"2027-01-01": "New Year"}}, "2026-12-31T22:00"),
+])
+def test_us_holidays_bring_the_week_close_forward(now, cal, close):
+    assert fx_weekend_window(utc(now), calendar=cal)[0] == utc(close)
 
 
 def test_flatten_layer_ships_enforced():
