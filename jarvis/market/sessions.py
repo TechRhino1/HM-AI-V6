@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+import functools
 from typing import Dict, Any, Optional, Tuple, ClassVar
 import zoneinfo
 
@@ -61,33 +62,82 @@ def week_hours(symbol: str) -> Tuple[Tuple[int, int], Tuple[int, int]]:
     return (17, 0), (17, 0)
 
 
-_CALENDAR_FAILED_AT = [0.0]
+def _easter(y: int):
+    """Gregorian Easter Sunday (anonymous / Meeus algorithm)."""
+    from datetime import date
+    a, b, c = y % 19, y // 100, y % 100
+    d, e = b // 4, b % 4
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l_ = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l_) // 451
+    month = (h + l_ - 7 * m + 114) // 31
+    return date(y, month, (h + l_ - 7 * m + 114) % 31 + 1)
 
 
-def _us_calendar() -> Dict[str, Dict[str, str]]:
-    """Nasdaq Trader's US closures and early closes, live only ({} offline, so backtests stay
-    deterministic; {} for an hour after a failed fetch). shortcut: the US exchange calendar is
-    applied to every non-crypto symbol (early for FX on US-only half days); upgrade to the
-    broker's own session table if the MT5 API ever exposes it."""
-    import logging
-    import time as _time
+def symbol_class(symbol: str) -> str:
+    """'EU_INDEX', 'US_HOURS' (metals, US indices) or 'FX' for a non-crypto symbol."""
+    s = (symbol or "").upper()
+    if any(t in s for t in _EU_INDEX_TAGS):
+        return "EU_INDEX"
+    return "US_HOURS" if any(t in s for t in _REOPEN_18_TAGS) else "FX"
+
+
+@functools.lru_cache(maxsize=32)
+def broker_holidays(cls: str, year: int) -> Dict[str, Dict[str, str]]:
+    """Closures and 13:00 New York early closes that move a week close, per symbol class, as this
+    broker actually trades them. Measured on real MT5 H1/M1 bars (Dec 2025 - Nov 2026):
+      Dec 24, Dec 31   FX, metals, US indices last bar 12:00 NY (13:00 close); GER40 shut, UK100 ~08:00
+      Dec 25, Jan 1    everything shut; Dec 26 GER40/UK100 shut, the rest open
+      Good Friday      FX open all day; gold shut, US indices ~10:00; GER40/UK100 shut
+      Juneteenth, Jul 3 (observed), Thanksgiving, Black Friday
+                       metals and US indices 13:00 NY (US30 last bar 13:09 on 2026-11-27); FX, GER40, UK100 normal
+    A day is listed as closed where trading ends before mid-morning. shortcut: rules, not the broker's
+    own session table (the MT5 Python API does not expose it); recheck each December on real bars."""
+    from datetime import date
+
+    def observed(d):  # Saturday -> Friday, Sunday -> Monday
+        return d - timedelta(days=1) if d.weekday() == 5 else d + timedelta(days=1) if d.weekday() == 6 else d
+
+    good_friday = _easter(year) - timedelta(days=2)
+    nov1 = date(year, 11, 1)
+    thanksgiving = nov1 + timedelta(days=(3 - nov1.weekday()) % 7 + 21)
+    xmas, new_year = observed(date(year, 12, 25)), date(year, 1, 1)
+    closed = {xmas.isoformat(): "Christmas", new_year.isoformat(): "New Year's Day"}
+    early: Dict[str, str] = {}
+    eves = [date(year, 12, 24), date(year, 12, 31)]
+    if cls == "EU_INDEX":
+        for d, n in ((good_friday, "Good Friday"), (date(year, 12, 26), "Boxing Day"),
+                     (eves[0], "Christmas Eve"), (eves[1], "New Year's Eve")):
+            closed[d.isoformat()] = n
+    else:
+        for d in eves:
+            early[d.isoformat()] = "1:00 p.m."
+        if cls == "US_HOURS":
+            closed[good_friday.isoformat()] = "Good Friday"
+            for d in (observed(date(year, 6, 19)), observed(date(year, 7, 4)), thanksgiving,
+                      thanksgiving + timedelta(days=1)):
+                early[d.isoformat()] = "1:00 p.m."
+    return {"closed": closed, "early": {k: v for k, v in early.items() if k not in closed}}
+
+
+def _holiday_calendar(symbol: str) -> Dict[str, Dict[str, str]]:
+    """This symbol's broker holidays for last/this/next year; {} offline, so the backtest evidence
+    keeps the regular hours it was measured on."""
     try:
         from jarvis.config.runtime import is_offline
         if is_offline():
             return {}
     except Exception:
         pass
-    if _time.time() - _CALENDAR_FAILED_AT[0] < 3600.0:
-        return {}
-    try:
-        from jarvis.markets.data.feeds import us_holidays
-        return us_holidays()
-    except Exception as exc:
-        _CALENDAR_FAILED_AT[0] = _time.time()
-        logging.getLogger(__name__).warning("US holiday calendar unavailable (%s); the week close uses "
-                                            "regular hours for the next hour", exc)
-        return {}
-
+    cls, year = symbol_class(symbol), datetime.now(timezone.utc).year
+    out: Dict[str, Dict[str, str]] = {"closed": {}, "early": {}}
+    for y in (year - 1, year, year + 1):
+        h = broker_holidays(cls, y)  # cached; read-only here
+        out["closed"].update(h["closed"])
+        out["early"].update(h["early"])
+    return out
 
 from jarvis.data.schemas import SessionContext
 
@@ -268,7 +318,7 @@ class SessionEngine:
         if any(tag in (symbol or "").upper() for tag in SessionEngine.CRYPTO_TAGS):
             return None
         close_hm, reopen_hm = week_hours(symbol)
-        return fx_weekend_window(SessionEngine._as_utc(dt), close_hm, reopen_hm, _us_calendar())
+        return fx_weekend_window(SessionEngine._as_utc(dt), close_hm, reopen_hm, _holiday_calendar(symbol))
 
     @staticmethod
     def get_market_trading_status(symbol: str = "XAUUSD", dt: Optional[datetime] = None) -> Dict[str, Any]:

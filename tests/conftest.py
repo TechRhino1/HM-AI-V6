@@ -178,9 +178,9 @@ def _hermetic_trade_memory(monkeypatch):
 def _midweek_weekend_clock(monkeypatch, request):
     """Days from the weekend close unless a test is marked weekend_clock: the Friday entry cut-off
     and the weekend flatten read the wall clock, so a suite run on a weekend would block every order.
-    The US holiday calendar is never fetched from a test (a test passes its own calendar)."""
+    Broker holidays stay out of clock tests (a test passes its own calendar)."""
     from jarvis.market import sessions as _sessions
-    monkeypatch.setattr(_sessions, "_us_calendar", lambda: {})
+    monkeypatch.setattr(_sessions, "_holiday_calendar", lambda symbol: {})
     if request.node.get_closest_marker("weekend_clock"):
         yield
         return

@@ -301,3 +301,41 @@ def test_us_holidays_bring_the_week_close_forward(now, cal, close):
 def test_flatten_layer_ships_enforced():
     from jarvis.config.settings import MonitorLayerSettings
     assert MonitorLayerSettings().weekend_flatten == "enforce"
+
+
+
+
+# ── Broker holiday calendar (measured on real MT5 bars, Dec 2025 - Nov 2026) ─────
+
+@pytest.mark.parametrize("cls,closed,early,absent", [
+    ("FX", {"2026-12-25", "2027-01-01"}, {"2026-12-24", "2026-12-31"}, {"2026-04-03", "2026-11-27", "2026-06-19"}),
+    ("US_HOURS", {"2026-12-25", "2027-01-01", "2026-04-03"},
+     {"2026-12-24", "2026-12-31", "2026-06-19", "2026-07-03", "2026-11-26", "2026-11-27"}, set()),
+    ("EU_INDEX", {"2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01", "2026-04-03"}, set(), {"2026-11-27"}),
+])
+def test_broker_holidays_match_the_real_bars(cls, closed, early, absent):
+    from jarvis.market.sessions import broker_holidays
+    cal = {k: {**broker_holidays(cls, 2026)[k], **broker_holidays(cls, 2027)[k]} for k in ("closed", "early")}
+    assert closed <= set(cal["closed"]) and early <= set(cal["early"])
+    assert not absent & (set(cal["closed"]) | set(cal["early"]))
+    assert broker_holidays("US_HOURS", 2027)["closed"]["2027-03-26"] == "Good Friday"
+
+
+@pytest.mark.weekend_clock
+@pytest.mark.parametrize("symbol,now,close", [
+    ("EURUSD", "2026-12-22T12:00", "2026-12-24T18:00"),   # Christmas Friday shut: Thursday 13:00 NY
+    ("GER40", "2026-12-22T12:00", "2026-12-23T21:00"),    # GER40 shut Dec 24: Wednesday 16:00 NY
+    ("EURUSD", "2026-03-30T12:00", "2026-04-03T21:00"),   # Good Friday: FX trades its full Friday
+    ("XAUUSD", "2026-03-30T12:00", "2026-04-02T21:00"),   # gold shut Good Friday: Thursday 17:00 NY
+    ("US30", "2026-11-23T12:00", "2026-11-27T18:00"),     # Black Friday 13:00 NY
+    ("UK100", "2026-11-23T12:00", "2026-11-27T21:00"),    # UK100 normal on Black Friday
+])
+def test_holiday_week_close_per_symbol(monkeypatch, symbol, now, close):
+    from jarvis.config import runtime
+    from jarvis.market import sessions
+    monkeypatch.setattr(runtime, "is_offline", lambda: False)
+    monkeypatch.setattr(sessions, "_holiday_calendar", _REAL_HOLIDAY_CALENDAR)
+    assert SessionEngine.week_window(symbol, utc(now))[0] == utc(close)
+
+
+from jarvis.market.sessions import _holiday_calendar as _REAL_HOLIDAY_CALENDAR  # noqa: E402  (before conftest stubs it)
