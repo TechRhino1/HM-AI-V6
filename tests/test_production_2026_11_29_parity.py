@@ -141,3 +141,44 @@ def test_event_risk_takes_over_at_once():
 def test_governor_keeps_the_last_ai_read_longer_than_one_refresh():
     from jarvis.intelligence import llm_controller as lc
     assert lc.GOVERNOR_AI_MAX_AGE_S > lc.GOVERNOR_AI_INTERVAL_S
+
+
+def test_internal_hysteresis_never_carries_one_symbols_regime_into_another():
+    # One classifier is shared across symbols in the API's auto-selection loop.
+    from jarvis.data.schemas import MarketRegime
+    from jarvis.intelligence.regime_engine import IMMEDIATE_REGIMES, REGIME_SWITCH_MARGIN, MarketRegimeClassifier
+    ctx = _neutral_ctx()
+    ctx.symbol = "EURUSD"
+    fresh = MarketRegimeClassifier().classify_regime(ctx, previous_regime=None)
+    top, probs = fresh.primary_regime.value, fresh.probabilities
+    near = [n for n, p in probs.items() if n != top and probs[top] - p < REGIME_SWITCH_MARGIN]
+    assert near and top not in IMMEDIATE_REGIMES  # the fixture has a near tie
+    rc = MarketRegimeClassifier()
+    rc._previous_by_symbol["XAUUSD"] = MarketRegime(near[0])
+    assert rc.classify_regime(ctx).primary_regime.value == top        # gold's regime is not EURUSD's
+    rc._previous_by_symbol["EURUSD"] = MarketRegime(near[0])
+    assert rc.classify_regime(ctx).primary_regime.value == near[0]    # its own previous regime holds
+
+
+# ── Weekend rules in the backtest (live parity) ─────────────────────────────
+
+def test_backtest_weekend_constants_match_live():
+    from jarvis.backtesting import engine
+    from jarvis.execution.execution_engine import WEEKEND_ENTRY_CUTOFF_MIN
+    from jarvis.execution.position_monitor import WEEKEND_FLATTEN_MIN
+    assert (engine.WEEKEND_FLATTEN_MIN, engine.WEEKEND_ENTRY_CUTOFF_MIN) == (WEEKEND_FLATTEN_MIN, WEEKEND_ENTRY_CUTOFF_MIN)
+
+
+@pytest.mark.weekend_clock
+@pytest.mark.parametrize("symbol,bar,nxt,tf,expect", [
+    ("EURUSD", "2026-11-27 20:00", "2026-11-27 21:00", 60, (False, True)),   # bar ends 16:00 NY: no entry
+    ("EURUSD", "2026-11-27 21:00", "2026-11-29 22:00", 60, (True, True)),    # last bar: flatten at its close
+    ("GER40", "2026-11-27 20:00", "2026-11-29 23:05", 60, (True, True)),     # GER40 shuts at 16:00 NY
+    ("EURUSD", "2026-11-27 18:00", "2026-11-29 22:00", 60, (True, True)),    # Friday bars missing: the gap flattens
+    ("EURUSD", "2026-11-25 12:00", "2026-11-25 13:00", 60, (False, False)),  # mid-week
+    ("BTCUSD", "2026-11-27 21:00", "2026-11-27 22:00", 60, (False, False)),  # crypto trades through
+    ("XAUUSD", "2026-11-27 18:00", "2026-11-27 22:00", 240, (True, True)),   # H4 bar ending at the close
+])
+def test_backtest_weekend_rules(symbol, bar, nxt, tf, expect):
+    from jarvis.backtesting.engine import weekend_rules
+    assert weekend_rules(symbol, pd.Timestamp(bar), pd.Timestamp(nxt), tf) == expect
