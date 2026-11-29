@@ -208,6 +208,7 @@ class BarArrays:
     atr: np.ndarray
     time: np.ndarray
     n: int
+    open: Optional[np.ndarray] = None  # bar opens: a stop the market gaps through fills at the open
 
     @classmethod
     def from_df(cls, df: pd.DataFrame) -> "BarArrays":
@@ -219,7 +220,16 @@ class BarArrays:
         else:
             atr = np.zeros(len(df), dtype=float)
         time = df["time"].to_numpy() if "time" in df.columns else np.arange(len(df))
-        return cls(high=high, low=low, close=close, atr=atr, time=time, n=len(df))
+        opn = df["open"].to_numpy(dtype=float) if "open" in df.columns else None
+        return cls(high=high, low=low, close=close, atr=atr, time=time, n=len(df), open=opn)
+
+
+def stop_fill(stop: float, bar_open: Optional[float], is_buy: bool) -> float:
+    """Price a resting stop fills at: the open when the bar opens through it (weekend/news
+    gap), else the stop. Same rule as BacktestEngine (engine.py, 5.1a)."""
+    if bar_open is None or not np.isfinite(bar_open):
+        return stop
+    return min(stop, bar_open) if is_buy else max(stop, bar_open)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -311,7 +321,8 @@ def simulate_trade(
             # is what makes the calibrated OOS expectancy honest: without it the
             # simulator books breakeven scratches that the engine actually
             # closes as small losses, and the calibration over-promises an edge.
-            sl_exit_price = current_sl - direction * slippage_price_equiv
+            _o = bars.open[j] if bars.open is not None else None
+            sl_exit_price = stop_fill(current_sl, _o, is_buy) - direction * slippage_price_equiv
             return _finalise(
                 symbol=symbol, side=side, bars=bars, entry_idx=entry_idx,
                 exit_idx=j, entry_time=entry_time, fill=fill, exit_price=sl_exit_price,

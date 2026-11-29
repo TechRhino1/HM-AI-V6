@@ -40,6 +40,11 @@ AI_FAILURE_BACKOFF_SEC = 600.0
 # The AI is asked at most this often (default 15 min = 96 calls/day on the free lite models); the
 # rules still run every refresh and the last AI read is merged into them while it is this fresh.
 GOVERNOR_AI_INTERVAL_S = float(os.environ.get("JARVIS_GOVERNOR_AI_INTERVAL_S", "900") or 900)
+# The last good AI read stays merged until a newer one lands (bounded): it was dropped one interval
+# after the attempt, so a failed/unavailable refresh flipped the posture LLM 0.5x <-> rules 0.85x
+# every few minutes (data/models/audit.jsonl, 2026-11-28). The merge is reduce-only, so holding it
+# longer can only keep risk lower.
+GOVERNOR_AI_MAX_AGE_S = 3.0 * GOVERNOR_AI_INTERVAL_S
 
 # Operations advisory (2026-11-25): an hourly AI review of monitor + gate statistics.
 # Recommendations only -- written to data/advisories/, never read by any trading path.
@@ -184,6 +189,7 @@ class AutonomousLLMSystemController:
         self._ai_backoff_until = 0.0
         self._last_ai: Optional[GovernorDirectives] = None
         self._last_ai_at = 0.0
+        self._last_ai_ok_at = 0.0
         self.ai_stats: Dict[str, Any] = {"calls": 0, "failures": 0, "last_ok_at": None,
                                          "last_error": None, "last_error_at": None,
                                          "last_latency_ms": None}
@@ -397,6 +403,7 @@ class AutonomousLLMSystemController:
                     if llm_directives is not None:
                         self.ai_stats["last_ok_at"] = datetime.now(timezone.utc).isoformat()
                         self._last_ai = llm_directives
+                        self._last_ai_ok_at = time.time()
             except Exception as e:
                 from jarvis.ai.providers.base import redact
                 self.ai_stats["failures"] += 1
@@ -406,7 +413,7 @@ class AutonomousLLMSystemController:
                 logger.warning(f"LLM Governor API call failed, rule-based for {AI_FAILURE_BACKOFF_SEC:.0f}s: "
                                f"{self.ai_stats['last_error']}")
 
-        if self._last_ai is not None and now - self._last_ai_at <= GOVERNOR_AI_INTERVAL_S:
+        if self._last_ai is not None and now - self._last_ai_ok_at <= GOVERNOR_AI_MAX_AGE_S:
             return self._merge(rules, self._last_ai)
         # Institutional Bayesian / Rule-Based Offline Governor
         return rules

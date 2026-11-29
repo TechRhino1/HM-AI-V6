@@ -163,6 +163,10 @@ class GateSettings:
     # Engine evidence whose holdout ended longer ago than this refuses every cell (EVIDENCE_STALE):
     # the weekly revalidation (tools/revalidate.py) keeps it fresh; 35 days = four missed runs.
     evidence_max_age_days: float = 35.0
+    # Hand-set upward win-probability boosts (confluence, dissection, master, FVG, order flow) were
+    # never validated against outcomes; live winners realised +0.66R against a planned 2.54R.
+    # Off = reduce-only probability stack (2026-11-29). Penalties always apply.
+    probability_boosts: bool = False
 
 
 @dataclass

@@ -118,6 +118,9 @@ class ExitGeometry:
             milestones=[],
             digits=int(getattr(spec, "digits", 5) or 5),
             pip_size=float(getattr(spec, "pip_size", 0.0001) or 0.0001),
+            # The calibrator (simulate_exit_geometry) has no 50%-TP breakeven or progress
+            # ratchets; the policy that replays its geometry must not add them.
+            profit_locks=False,
         )
 
 
@@ -366,7 +369,9 @@ def simulate_exit_geometry(
         # ── 4. Stop test FIRST (conservative intrabar ordering) ─────────────
         stop_hit = (lo <= bar_start_sl) if is_buy else (h >= bar_start_sl)
         if stop_hit:
-            exit_price = bar_start_sl - direction * slippage_price_equiv
+            from jarvis.backtesting.trade_simulator import stop_fill
+            _o = bars.open[j] if getattr(bars, "open", None) is not None else None
+            exit_price = stop_fill(bar_start_sl, _o, is_buy) - direction * slippage_price_equiv
             remaining_r = (exit_price - fill) * direction * inv_risk
             booked_r += remaining_r * remaining_pct
             exit_reason = "BE_SL" if be_locked else ("TRAIL_SL" if trail_active else "SL")

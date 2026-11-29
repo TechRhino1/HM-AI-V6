@@ -13,6 +13,13 @@ import pandas as pd
 import numpy as np
 
 
+@pytest.fixture(autouse=True)
+def _boosts_on(monkeypatch):
+    # These tests pin the boost arithmetic; live ships with boosts off (gates.probability_boosts).
+    from jarvis.config.settings import SETTINGS
+    monkeypatch.setattr(SETTINGS.gates, "probability_boosts", True)
+
+
 class TestBoundedBayesianProbabilityUpdate:
     def test_scalp_ceiling_strictly_enforced(self):
         """Even with massive stacking of boosts, scalp win probability never exceeds 0.65."""
