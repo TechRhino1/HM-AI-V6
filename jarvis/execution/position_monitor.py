@@ -133,7 +133,8 @@ NEWS_MAX_WAIT_SEC      = 2.0    # bounded call; calendar is TTL-cached upstream
 WEEKEND_DE_RISK_HOUR   = 20     # Friday, from this UTC hour
 WEEKEND_BANK_R         = 0.90   # deep winner: close outright
 WEEKEND_FLOOR_MIN_R    = 0.05   # protect via breakeven floor
-WEEKEND_FLATTEN_MIN    = 30.0   # close every non-crypto algo position this close to the Friday NY close
+WEEKEND_FLATTEN_MIN    = 30.0   # close every non-crypto algo position this close to its weekend close
+WEEKEND_CARRY_SETTLE_MIN = 60.0  # a position that carried a weekend closes this long after the reopen
 
 MARGIN_LEVEL_TIGHTEN   = 250.0
 MARGIN_LEVEL_FLATTEN   = 150.0
@@ -551,13 +552,19 @@ class PositionMonitorEngine:
                         continue
                 symbol = pos.symbol
                 # 0. Weekend flatten (highest priority, forward tests included): no algo position
-                # carries a Sunday gap. Retried every tick until the broker confirms the close.
+                # carries a weekend gap. Retried every tick while this symbol's market is open; while
+                # it is shut nothing can fill, so the operator is alerted instead. A position that
+                # carried anyway is closed once the reopen spread has settled.
                 from jarvis.market.sessions import SessionEngine
                 to_close = SessionEngine.minutes_to_week_close(symbol, now)
-                if to_close is not None and to_close <= WEEKEND_FLATTEN_MIN:
-                    if not self._execute_exit(pos, reason="WEEKEND_FLATTEN") and to_close <= 0.0:
+                if to_close is not None:
+                    if to_close <= 0.0:
                         self._alert_weekend_carry(pos)
-                    continue
+                        continue
+                    if ((to_close <= WEEKEND_FLATTEN_MIN or self._carried_over_weekend(pos, now))
+                            and self._execute_exit(pos, reason="WEEKEND_FLATTEN")):
+                        continue
+                    # off/shadow (or a refused close) falls through to the other protocols
 
                 digits = 5
                 pip_size = 0.0001
@@ -676,6 +683,22 @@ class PositionMonitorEngine:
 
         # 3. Margin ladder (dataset-level guard; evaluated once per tick)
         self._apply_margin_ladder(positions, margin_level)
+
+    @staticmethod
+    def _carried_over_weekend(pos, now) -> bool:
+        """True once the market has been open WEEKEND_CARRY_SETTLE_MIN after a weekend that `pos`
+        was open through (opened before that weekend's close)."""
+        try:
+            import pandas as pd
+            from jarvis.market.sessions import SessionEngine
+            win = SessionEngine.week_window(pos.symbol, now - timedelta(days=7))  # the weekend just past
+            if win is None or not getattr(pos, "open_time", None):
+                return False
+            opened = pd.Timestamp(pos.open_time)
+            opened = opened.tz_localize("UTC") if opened.tzinfo is None else opened.tz_convert("UTC")
+            return opened < win[0] and now >= win[1] + timedelta(minutes=WEEKEND_CARRY_SETTLE_MIN)
+        except Exception:
+            return False
 
     def _alert_weekend_carry(self, pos):
         """A non-crypto algo position is still open after the weekend close: tell the operator."""
@@ -940,8 +963,8 @@ class PositionMonitorEngine:
                 cancel_reason = None
                 from jarvis.market.sessions import SessionEngine
                 _to_close = SessionEngine.minutes_to_week_close(sym)
-                if _to_close is not None and _to_close <= WEEKEND_FLATTEN_MIN:
-                    cancel_reason = f"Weekend flatten ({_to_close:.0f} min to the Friday New York close)"
+                if _to_close is not None and 0.0 < _to_close <= WEEKEND_FLATTEN_MIN:  # shut: cannot cancel
+                    cancel_reason = f"Weekend flatten ({_to_close:.0f} min to the week close)"
                 elif age > allowed_age:
                     cancel_reason = (f"TTL expired ({age / 60.0:.1f}m > {allowed_age / 60.0:.1f}m; "
                                      f"setup={setup_time} raw={o.get('time_setup_raw')} server={server_now:.0f})")

@@ -18,8 +18,10 @@ class MarketRegimeClassifier:
     """Causal, probabilistic regime classification engine."""
     
     def __init__(self):
-        self._previous_regime: Optional[MarketRegime] = None
-        self._regime_persistence: int = 0
+        # Internal state is per symbol: one classifier is shared across symbols (the API's
+        # auto-selection loop), and a shared previous regime leaked one symbol's regime into the next.
+        self._previous_by_symbol: Dict[str, MarketRegime] = {}
+        self._persistence_by_symbol: Dict[str, int] = {}
     
     def classify_regime(
         self,
@@ -139,7 +141,9 @@ class MarketRegimeClassifier:
         # the regime (and every regime-keyed gate, strategy ban and pause) back and forth. Keep
         # the previous regime unless the new winner leads it by REGIME_SWITCH_MARGIN. Risk
         # regimes take over at once.
-        prev = self._previous_regime if previous_regime == "USE_INTERNAL_STATE" else previous_regime
+        sym_key = str(getattr(context, "symbol", "") or "").upper()
+        prev = (self._previous_by_symbol.get(sym_key) if previous_regime == "USE_INTERNAL_STATE"
+                else previous_regime)
         prev_val = getattr(prev, "value", prev)
         if (prev_val in regime_probs and prev_val != primary_str
                 and primary_str not in IMMEDIATE_REGIMES
@@ -162,14 +166,16 @@ class MarketRegimeClassifier:
                 regime_persistence = 0
         else:
             regime_transition = False
-            if self._previous_regime is not None and self._previous_regime != primary_regime:
+            last = self._previous_by_symbol.get(sym_key)
+            persist = self._persistence_by_symbol.get(sym_key, 0)
+            if last is not None and last != primary_regime:
                 regime_transition = True
-                self._regime_persistence = 0
-            elif self._previous_regime is not None and self._previous_regime == primary_regime:
-                self._regime_persistence += 1
-
-            self._previous_regime = primary_regime
-            regime_persistence = self._regime_persistence
+                persist = 0
+            elif last is not None:
+                persist += 1
+            self._previous_by_symbol[sym_key] = primary_regime
+            self._persistence_by_symbol[sym_key] = persist
+            regime_persistence = persist
 
         return RegimeOutput(
             primary_regime=primary_regime,
