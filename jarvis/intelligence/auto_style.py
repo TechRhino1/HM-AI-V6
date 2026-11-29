@@ -114,9 +114,7 @@ def live_allowed(c: Any, equity: float = 0.0) -> Optional[str]:
         return "refused_by_gate"
     from jarvis.backtesting.exit_geometry import primary_style
     from jarvis.market.data_feed import normalise_style
-    primary = primary_style(c.symbol)
-    if primary is not None and normalise_style(style) != normalise_style(primary):
-        return "not_primary_style"
+    sym, norm = str(c.symbol).upper(), normalise_style(style)
     d = getattr(c, "decision_obj", None)
     bal = float(equity or 0.0)
     entry, sl = float(getattr(d, "entry_price", 0.0) or 0.0), float(getattr(d, "stop_loss", 0.0) or 0.0)
@@ -125,8 +123,23 @@ def live_allowed(c: Any, equity: float = 0.0) -> Optional[str]:
         from jarvis.risk.account_tier import min_lot_risk_cap
         risk = abs(entry - sl) * float(get_dollar_risk_per_price_unit(c.symbol) or 0.0) * 0.01
         if risk > min_lot_risk_cap(bal, c.symbol, style)[0] + 1e-9:
+            _UNAFFORDABLE[(sym, norm)] = (bal, time.time())
             return "unaffordable"
+        _UNAFFORDABLE.pop((sym, norm), None)
+    # One style per symbol, among the styles this account can carry: a primary whose last setup was
+    # unaffordable at this equity (within a day) hands over to the next-best train cell.
+    now = time.time()
+    skip = {st for (s, st), (eq, at) in _UNAFFORDABLE.items()
+            if s == sym and now - at < UNAFFORDABLE_TTL_S and bal <= eq + 1e-9}
+    primary = primary_style(c.symbol, skip=skip)
+    if primary is not None and norm != normalise_style(primary):
+        return "not_primary_style"
     return None
+
+
+# (symbol, style) -> (equity, time) of the last setup the min-lot cap refused.
+_UNAFFORDABLE: Dict[Tuple[str, str], Tuple[float, float]] = {}
+UNAFFORDABLE_TTL_S = 86400.0
 
 
 def choose(symbol: str, candidates: List[Any], ranking: List[Dict[str, Any]], prior=None,

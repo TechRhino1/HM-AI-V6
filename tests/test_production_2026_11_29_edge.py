@@ -35,6 +35,26 @@ def test_auto_refuses_a_second_style_for_the_same_symbol(evidence):
     assert live_allowed(swing) is None
 
 
+
+@pytest.mark.calibrated_exits
+def test_an_unaffordable_primary_hands_over_to_the_next_train_cell(evidence, monkeypatch):
+    from jarvis.data import symbol_registry
+    from jarvis.intelligence import auto_style
+    from jarvis.risk import account_tier
+    monkeypatch.setattr(symbol_registry, "get_dollar_risk_per_price_unit", lambda s, *a: 1.0)
+    monkeypatch.setattr(account_tier, "min_lot_risk_cap", lambda bal, sym, st="": (5.0, 1.0))
+    monkeypatch.setattr(auto_style, "_UNAFFORDABLE", {})
+
+    def cand(style, stop):
+        return SimpleNamespace(symbol="ETHUSD", trade_style=style,
+                               decision_obj=SimpleNamespace(entry_price=3000.0, stop_loss=3000.0 - stop))
+    day, swing = cand("DAY_TRADING", 100.0), cand("SWING", 1000.0)  # min-lot risk $1 vs $10, cap $5
+    assert auto_style.live_allowed(day, equity=500.0) == "not_primary_style"  # SWING still primary
+    assert auto_style.live_allowed(swing, equity=500.0) == "unaffordable"
+    assert auto_style.live_allowed(day, equity=500.0) is None                 # DAY takes over
+    assert auto_style.live_allowed(cand("SWING", 300.0), equity=500.0) is None  # SWING fits again
+    assert auto_style.live_allowed(day, equity=500.0) == "not_primary_style"
+
 def test_auto_dispatches_the_picked_candidates_own_style():
     # normalise_style maps unknown names, AUTO included, to SWING: AUTO must never reach it raw.
     import inspect
