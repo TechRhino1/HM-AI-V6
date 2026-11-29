@@ -92,6 +92,7 @@ class CircuitBreaker:
         self.trip_reason = ""
         # Operator latch: survives restarts and is never cleared by cooldown.
         self.operator_halt = False
+        self._halt_unread = False  # halted only because the stored flag could not be read
         self.symbol_losses: Dict[str, int] = {}
         self.regime_losses: Dict[str, int] = {}
         self.symbol_paused_until: Dict[str, float] = {}
@@ -176,8 +177,10 @@ class CircuitBreaker:
                         self.operator_halt = bool(r3[0])
                 except Exception as exc:
                     # Fail closed: an operator halt that cannot be read back must not silently lift.
+                    # The stored flag is left as it is, so a transient read error does not latch.
                     logger.error("Could not read operator_halt from %s (%s); halting until reset.", self.db_path, exc)
                     self.operator_halt = True
+                    self._halt_unread = True
         finally:
             conn.close()
 
@@ -190,7 +193,8 @@ class CircuitBreaker:
                 conn.execute('''
                     UPDATE circuit_state
                     SET consecutive_losses = ?, is_tripped = ?, tripped_timestamp = ?, trip_reason = ?,
-                        symbol_paused = ?, regime_paused = ?, operator_halt = ?
+                        symbol_paused = ?, regime_paused = ?,
+                        operator_halt = CASE WHEN ? THEN operator_halt ELSE ? END
                     WHERE id = 1
                 ''', (
                     self.consecutive_losses,
@@ -199,6 +203,7 @@ class CircuitBreaker:
                     self.trip_reason,
                     json.dumps(self.symbol_paused_until),
                     json.dumps(self.regime_paused_until),
+                    int(self._halt_unread),
                     int(self.operator_halt)
                 ))
         finally:
@@ -315,6 +320,7 @@ class CircuitBreaker:
         self.trip_reason = reason
         if _latched:
             self.operator_halt = True
+            self._halt_unread = False
         self._save_state()
         try:
             from jarvis.observability.alerting import AlertSeverity, dispatch_alert
@@ -335,6 +341,7 @@ class CircuitBreaker:
         # ``reset`` is the explicit operator override; it is the only path that
         # clears a latched emergency stop.
         self.operator_halt = False
+        self._halt_unread = False
         self.consecutive_losses = 0
         self._loss_timestamps.clear()
         self.symbol_losses.clear()
