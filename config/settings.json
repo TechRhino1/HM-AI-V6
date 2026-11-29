@@ -23,8 +23,7 @@
     "calibrated_policy_trader": true,
     "forward_test_modes": [
       "paper",
-      "demo",
-      "live"
+      "demo"
     ],
     "exit_mode": "institutional_lock",
     "exit_hold_symbols": [
@@ -49,15 +48,6 @@
   },
   "gates": {
     "promotion_hole_mode": "enforce",
-    "deployment_overrides": [
-      {
-        "symbol": "XAUUSD",
-        "style": "SCALP",
-        "since": "2026-11-27",
-        "stop_after_trades": 30,
-        "stop_below_r": -0.1,
-        "reason": "user 2026-11-27: gold starts with scalp despite holdout +0.010R < +0.020R hurdle"
-      }
-    ]
+    "deployment_overrides": []
   }
 }

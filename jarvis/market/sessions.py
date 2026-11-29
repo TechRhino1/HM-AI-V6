@@ -7,6 +7,88 @@ try:
 except Exception:
     IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
+# FX/metals week: Friday 17:00 New York close to Sunday 17:00 New York open (the market
+# convention, DST-aware). Fixed 21:00 UTC was an hour early every northern winter.
+NY_TZ = zoneinfo.ZoneInfo("America/New_York")  # tzdata on Windows (requirements.txt)
+
+
+def fx_weekend_window(dt: datetime, close_hm: Tuple[int, int] = (17, 0), reopen_hm: Tuple[int, int] = (17, 0),
+                      calendar: Optional[Dict[str, Dict[str, str]]] = None) -> Tuple[datetime, datetime]:
+    """(close, reopen) in UTC of the weekend that ends the trading week containing ``dt``;
+    once the market has reopened on Sunday this is the coming weekend. ``calendar`` (us_holidays
+    shape) moves the close: a closed Friday ends the week on Thursday, an early close comes forward."""
+    ny = dt.astimezone(NY_TZ)
+    wd = ny.weekday()
+    friday = ny.date() + timedelta(days=(4 - wd) if wd <= 4 else -(wd - 4))
+    sunday = friday + timedelta(days=2)
+
+    def at(d, hm):
+        return datetime(d.year, d.month, d.day, hm[0], hm[1], tzinfo=NY_TZ)
+
+    if ny >= at(sunday, reopen_hm):  # Sunday evening, already open: the next weekend
+        friday, sunday = friday + timedelta(days=7), sunday + timedelta(days=7)
+    last, close = friday, close_hm
+    cal = calendar or {}
+    while last.isoformat() in (cal.get("closed") or {}) and last.weekday() > 0:
+        last -= timedelta(days=1)
+    early = _early_close_hm((cal.get("early") or {}).get(last.isoformat(), ""))
+    if early and early < close:
+        close = early
+    return at(last, close).astimezone(timezone.utc), at(sunday, reopen_hm).astimezone(timezone.utc)
+
+
+def _early_close_hm(text: str) -> Optional[Tuple[int, int]]:
+    """'1:00 p.m.' -> (13, 0); None when there is no time in the text."""
+    import re
+    m = re.search(r"(\d{1,2}):(\d{2})\s*([ap])", str(text or "").lower())
+    return (int(m.group(1)) % 12 + (12 if m.group(3) == "p" else 0), int(m.group(2))) if m else None
+
+
+# Broker week per symbol in New York time; the broker clock follows New York (GER40 still closed
+# at 15:59 NY on 2026-10-30, after Europe had left DST). Last Friday bar / first Sunday bar on real
+# MT5 M1, Oct-Nov 2026: FX 16:57/17:00, metals 16:57/18:00, US30 NAS100 16:59/18:00, GER40 UK100 15:59/18:05.
+_EU_INDEX_TAGS = ("GER", "DE40", "DAX", "UK100", "FTSE", "FRA40", "CAC", "EU50", "STOXX", "SPA35", "ESP35")
+_REOPEN_18_TAGS = ("XAU", "XAG", "GOLD", "SILVER", "US30", "NAS100", "US100", "US500", "SPX", "DJ30")
+
+
+def week_hours(symbol: str) -> Tuple[Tuple[int, int], Tuple[int, int]]:
+    """((close_h, close_m), (reopen_h, reopen_m)) New York time for a non-crypto symbol."""
+    s = (symbol or "").upper()
+    if any(t in s for t in _EU_INDEX_TAGS):
+        return (16, 0), (18, 5)
+    if any(t in s for t in _REOPEN_18_TAGS):
+        return (17, 0), (18, 0)
+    return (17, 0), (17, 0)
+
+
+_CALENDAR_FAILED_AT = [0.0]
+
+
+def _us_calendar() -> Dict[str, Dict[str, str]]:
+    """Nasdaq Trader's US closures and early closes, live only ({} offline, so backtests stay
+    deterministic; {} for an hour after a failed fetch). shortcut: the US exchange calendar is
+    applied to every non-crypto symbol (early for FX on US-only half days); upgrade to the
+    broker's own session table if the MT5 API ever exposes it."""
+    import logging
+    import time as _time
+    try:
+        from jarvis.config.runtime import is_offline
+        if is_offline():
+            return {}
+    except Exception:
+        pass
+    if _time.time() - _CALENDAR_FAILED_AT[0] < 3600.0:
+        return {}
+    try:
+        from jarvis.markets.data.feeds import us_holidays
+        return us_holidays()
+    except Exception as exc:
+        _CALENDAR_FAILED_AT[0] = _time.time()
+        logging.getLogger(__name__).warning("US holiday calendar unavailable (%s); the week close uses "
+                                            "regular hours for the next hour", exc)
+        return {}
+
+
 from jarvis.data.schemas import SessionContext
 
 class SessionEngine:
@@ -171,6 +253,24 @@ class SessionEngine:
         return dt.weekday() < 5 and (14 <= dt.hour <= 19)
 
     @staticmethod
+    def minutes_to_week_close(symbol: str, dt: Optional[datetime] = None) -> Optional[float]:
+        """Minutes until this symbol's weekend close (0.0 while closed); None for 24/7 crypto."""
+        win = SessionEngine.week_window(symbol, dt)
+        if win is None:
+            return None
+        dt = SessionEngine._as_utc(dt)
+        close, reopen = win
+        return 0.0 if close <= dt < reopen else (close - dt).total_seconds() / 60.0
+
+    @staticmethod
+    def week_window(symbol: str, dt: Optional[datetime] = None) -> Optional[Tuple[datetime, datetime]]:
+        """(close, reopen) UTC of this symbol's weekend (broker hours, US holidays); None for crypto."""
+        if any(tag in (symbol or "").upper() for tag in SessionEngine.CRYPTO_TAGS):
+            return None
+        close_hm, reopen_hm = week_hours(symbol)
+        return fx_weekend_window(SessionEngine._as_utc(dt), close_hm, reopen_hm, _us_calendar())
+
+    @staticmethod
     def get_market_trading_status(symbol: str = "XAUUSD", dt: Optional[datetime] = None) -> Dict[str, Any]:
         """
         Determines exact market operational status, weekend closure, and opening schedules in IST & UTC.
@@ -197,30 +297,14 @@ class SessionEngine:
             }
 
         # 2. Forex & Spot Metals (Gold / Currencies / Indices)
-        # Global market schedule, fixed in UTC so it does not move with anyone's DST:
-        # Closes: Friday 21:00 UTC (Saturday 02:30 AM IST)
-        # Opens:  Sunday 21:00 UTC (Monday 02:30 AM IST)
+        # Week: Friday 17:00 New York close to Sunday 17:00 New York open (fx_weekend_window).
         weekday = dt.weekday()  # 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
         hour = dt.hour
-
-        is_weekend_closed = False
-        # `minute >= 0` used to sit here; it is always true, so this is `hour >= 21`.
-        if weekday == 4 and hour >= 21:
-            is_weekend_closed = True
-        elif weekday == 5:
-            is_weekend_closed = True
-        elif weekday == 6 and hour < 21:
-            is_weekend_closed = True
+        week_close_utc, week_open_utc = SessionEngine.week_window(sym_upper, dt)
+        is_weekend_closed = week_close_utc <= dt < week_open_utc
 
         if is_weekend_closed:
-            # Calculate next Sunday 21:00 UTC
-            days_to_sunday = (6 - weekday) % 7
-            if weekday == 6:
-                target_date = dt.date()
-            else:
-                target_date = dt.date() + timedelta(days=days_to_sunday)
-
-            next_open_utc = datetime(target_date.year, target_date.month, target_date.day, 21, 0, 0, tzinfo=timezone.utc)
+            next_open_utc = week_open_utc
             diff_sec = max(0, (next_open_utc - dt).total_seconds())
 
             hours = int(diff_sec // 3600)
@@ -244,7 +328,7 @@ class SessionEngine:
                 "next_open_utc": next_open_utc.isoformat(),
                 "countdown_seconds": int(diff_sec),
                 "countdown_formatted": countdown_str,
-                "reason": "Global Forex & Spot Metals markets are closed on weekends (Friday 21:00 UTC to Sunday 21:00 UTC / Saturday 02:30 AM IST to Monday 02:30 AM IST)."
+                "reason": "Global Forex & Spot Metals markets are closed on weekends (Friday 17:00 to Sunday 17:00 New York time)."
             }
         else:
             # Check weekday daily rollover break on spot metals (XM / MT5 server 23:59-01:05 EET = ~21:58-23:06 UTC)
@@ -275,9 +359,7 @@ class SessionEngine:
                     }
 
             # Market is open on weekdays
-            days_to_friday = (4 - weekday) % 7
-            target_date = dt.date() + timedelta(days=days_to_friday)
-            next_close_utc = datetime(target_date.year, target_date.month, target_date.day, 21, 0, 0, tzinfo=timezone.utc)
+            next_close_utc = week_close_utc
             diff_sec = max(0, (next_close_utc - dt).total_seconds())
 
             hours = int(diff_sec // 3600)
@@ -301,5 +383,5 @@ class SessionEngine:
                 "countdown_seconds": int(diff_sec),
                 "countdown_formatted": countdown_str,
                 "reason": "Global Forex & Spot Metals markets trade continuously from "
-                          "Sunday 21:00 UTC to Friday 21:00 UTC.",
+                          "Sunday 17:00 to Friday 17:00 New York time.",
             }

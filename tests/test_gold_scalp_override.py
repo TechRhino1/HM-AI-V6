@@ -110,12 +110,14 @@ def test_auto_skips_refused_and_unaffordable_styles(monkeypatch):
     assert none["pick"] is None and "refused by the gate or unaffordable" in none["detail"]["reason"]
 
 
-def test_shipped_config_starts_auto_with_the_gold_scalp_override():
+def test_shipped_config_is_auto_without_the_gold_scalp_override():
+    # Removed 2026-11-29: XAUUSD SCALP holdout +0.010R is under its +0.020R hurdle, pooled SCALP is
+    # -0.098R after costs, and SCALP has no train window (production audit 2026-11-29).
     from jarvis.config.settings import JarvisConfig
     cfg = JarvisConfig.load()
     assert cfg.trading.trade_style == "AUTO"
-    o = [x for x in cfg.gates.deployment_overrides if x["symbol"] == "XAUUSD"]
-    assert o and o[0]["style"] == "SCALP" and o[0]["stop_after_trades"] == 30 and o[0]["stop_below_r"] == -0.10
+    assert not [x for x in cfg.gates.deployment_overrides if x["symbol"] == "XAUUSD"]
+    assert "live" not in cfg.trading.forward_test_modes
 
 
 def test_override_list_section_rejects_a_non_list():

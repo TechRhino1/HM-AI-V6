@@ -175,6 +175,23 @@ def _hermetic_trade_memory(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _midweek_weekend_clock(monkeypatch, request):
+    """Days from the weekend close unless a test is marked weekend_clock: the Friday entry cut-off
+    and the weekend flatten read the wall clock, so a suite run on a weekend would block every order.
+    The US holiday calendar is never fetched from a test (a test passes its own calendar)."""
+    from jarvis.market import sessions as _sessions
+    monkeypatch.setattr(_sessions, "_us_calendar", lambda: {})
+    if request.node.get_closest_marker("weekend_clock"):
+        yield
+        return
+    from jarvis.market.sessions import SessionEngine
+    monkeypatch.setattr(SessionEngine, "minutes_to_week_close",
+                        staticmethod(lambda symbol, dt=None: None if any(
+                            t in (symbol or "").upper() for t in SessionEngine.CRYPTO_TAGS) else 3 * 24 * 60.0))
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _legacy_exits_unless_marked(monkeypatch, request):
     """Live exits follow the calibrated profile geometry when config/settings.json enables the
     calibrated policy. Most exit tests pin the style-profile machinery that non-calibrated symbols

@@ -33,6 +33,10 @@ def _RISK_SETTINGS_RR():
 
 logger = logging.getLogger("JARVIS_ExecutionEngine")
 
+# No new non-crypto entry this close to the symbol's weekend close (sessions.week_window): anything opened now
+# would have to be flattened again before the weekend (position_monitor WEEKEND_FLATTEN).
+WEEKEND_ENTRY_CUTOFF_MIN = 240.0
+
 
 
 class ExecutionEngine:
@@ -225,6 +229,12 @@ class ExecutionEngine:
     ) -> Dict[str, Any]:
         """Pre-send verification (fail closed), then dispatch. Every origin passes here."""
         if decision.execution_authorized and lots > 0:
+            from jarvis.market.sessions import SessionEngine
+            to_close = SessionEngine.minutes_to_week_close(decision.symbol)
+            if to_close is not None and to_close <= WEEKEND_ENTRY_CUTOFF_MIN:
+                ORDERS_SUBMITTED.inc(mode=self._execution_mode(), status="BLOCKED")
+                return {"status": "BLOCKED", "reason": f"WEEKEND_ENTRY_CUTOFF: {to_close:.0f} min to the week "
+                                                       f"close (cut-off {WEEKEND_ENTRY_CUTOFF_MIN:.0f})"}
             if sym_spec is None and hasattr(self.mt5_client, "get_symbol_trading_spec"):
                 sym_spec = self.mt5_client.get_symbol_trading_spec(decision.symbol) or {}
             blocked = self._pre_send_verify(decision, lots, sym_spec)

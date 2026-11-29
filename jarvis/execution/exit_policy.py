@@ -39,8 +39,11 @@ where an ATR multiple was compared against a pip count.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
+
+logger = logging.getLogger("JARVIS_ExitPolicy")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -68,6 +71,7 @@ DEFAULT_TIME_STOP_MINUTES = 120.0
 # ── Resolved Policy In-Memory Memoization Cache ──────────────────────────────
 # (symbol, trade_style, regime, digits) -> ExitPolicy for O(1) zero-alloc lookups.
 _RESOLVED_POLICY_CACHE: dict = {}
+_ROUTE_FAILED: set = set()  # (symbol, style) whose exit routing already logged a traceback
 
 @dataclass
 class ExitPolicy:
@@ -130,14 +134,16 @@ class ExitPolicy:
         """The resolved policy, switched to the institutional lock when trading.exit_mode asks
         for it (live only: offline backtests and research keep the policy they calibrated)."""
         pol = cls._resolve(symbol, spec, trade_style, regime)
+        offline, in_hold = False, False
         try:
             from jarvis.config.runtime import backtest_exit_mode, is_offline
+            offline = bool(is_offline())
             from jarvis.config.settings import SETTINGS
             from jarvis.data.symbol_registry import resolve
             canon = str(getattr(resolve(symbol), "canonical", symbol) or symbol).upper()
             hold_set = {str(s).upper() for s in (getattr(SETTINGS.trading, "exit_hold_symbols", None) or [])}
             in_hold = canon in hold_set or str(symbol).upper() in hold_set
-            if is_offline():
+            if offline:
                 # A backtest replays the live exit only when asked (JARVIS_BACKTEST_EXIT_MODE), so
                 # the evidence the deployment gate reads is measured on the policy that trades.
                 mode = backtest_exit_mode()
@@ -145,9 +151,17 @@ class ExitPolicy:
                     return apply_exit_mode(pol, live_exit_mode(symbol, trade_style))
                 return apply_exit_mode(pol, mode, hold=in_hold) if mode else pol
             return apply_exit_mode(pol, live_exit_mode(symbol, trade_style))
-        except Exception:
-            pass
-        return pol
+        except Exception as exc:
+            if offline:
+                raise  # a backtest must not measure a substituted exit and call it evidence
+            # Live: fail closed onto the measured live exit, never the unlocked base policy; the hold
+            # list keeps its hold variant. Traceback once per cell, not on every monitor tick.
+            key = (str(symbol).upper(), str(trade_style).upper())
+            first = key not in _ROUTE_FAILED
+            _ROUTE_FAILED.add(key)
+            logger.error("Exit-mode routing failed for %s %s (%s); using institutional_lock%s.",
+                         symbol, trade_style, exc, " (hold)" if in_hold else "", exc_info=first)
+            return institutional_lock(pol, hold=in_hold)
 
     @classmethod
     def _resolve(

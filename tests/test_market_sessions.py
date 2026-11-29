@@ -334,21 +334,22 @@ class TestCryptoStatus:
 
 class TestForexWeekendSchedule:
     @pytest.mark.parametrize("symbol", ["EURUSD", "XAUUSD", "GBPJPY"])
-    def test_closed_from_friday_2100_utc(self, symbol):
-        assert SessionEngine.get_market_trading_status(symbol, at(FRI, 21))["is_open"] is False
+    def test_closed_from_friday_1700_new_york(self, symbol):
+        # January: 17:00 New York (EST) is 22:00 UTC.
+        assert SessionEngine.get_market_trading_status(symbol, at(FRI, 22))["is_open"] is False
 
     def test_still_open_one_minute_earlier(self):
-        assert SessionEngine.get_market_trading_status("EURUSD", at(FRI, 20, 59))["is_open"] is True
+        assert SessionEngine.get_market_trading_status("EURUSD", at(FRI, 21, 59))["is_open"] is True
 
     @pytest.mark.parametrize("hour", [0, 6, 12, 23])
     def test_closed_all_saturday(self, hour):
         assert SessionEngine.get_market_trading_status("EURUSD", at(SAT, hour))["is_open"] is False
 
-    def test_closed_sunday_until_2100(self):
-        assert SessionEngine.get_market_trading_status("EURUSD", at(SUN, 20, 59))["is_open"] is False
+    def test_closed_sunday_until_1700_new_york(self):
+        assert SessionEngine.get_market_trading_status("EURUSD", at(SUN, 21, 59))["is_open"] is False
 
-    def test_open_from_sunday_2100(self):
-        assert SessionEngine.get_market_trading_status("EURUSD", at(SUN, 21))["is_open"] is True
+    def test_open_from_sunday_1700_new_york(self):
+        assert SessionEngine.get_market_trading_status("EURUSD", at(SUN, 22))["is_open"] is True
 
     @pytest.mark.parametrize("hour", [0, 12, 20, 23])
     @pytest.mark.parametrize("day", [MON, WED, THU], ids=["MON", "WED", "THU"])
@@ -373,16 +374,16 @@ class TestNextOpenCountdown:
     @pytest.mark.parametrize(
         "day,hour,expected_weekday",
         [
-            (FRI, 21, 6), (FRI, 23, 6),      # Friday evening -> Sunday
+            (FRI, 22, 6), (FRI, 23, 6),      # Friday evening -> Sunday
             (SAT, 0, 6), (SAT, 12, 6),       # Saturday -> Sunday
-            (SUN, 0, 6), (SUN, 20, 6),       # Sunday -> later that Sunday
+            (SUN, 0, 6), (SUN, 21, 6),       # Sunday -> later that Sunday
         ],
     )
-    def test_next_open_is_sunday_2100_utc(self, day, hour, expected_weekday):
+    def test_next_open_is_sunday_1700_new_york(self, day, hour, expected_weekday):
         s = SessionEngine.get_market_trading_status("EURUSD", at(day, hour))
         nxt = datetime.fromisoformat(s["next_open_utc"])
         assert nxt.weekday() == expected_weekday
-        assert (nxt.hour, nxt.minute) == (21, 0)
+        assert (nxt.hour, nxt.minute) == (22, 0)  # 17:00 EST
         assert nxt > at(day, hour)
 
     def test_countdown_matches_next_open(self):
@@ -398,8 +399,8 @@ class TestNextOpenCountdown:
                     "countdown_seconds"
                 ] >= 0
 
-    def test_friday_2100_countdown_is_two_days(self):
-        s = SessionEngine.get_market_trading_status("EURUSD", at(FRI, 21))
+    def test_friday_close_countdown_is_two_days(self):
+        s = SessionEngine.get_market_trading_status("EURUSD", at(FRI, 22))
         assert s["countdown_seconds"] == 2 * 24 * 3600
         assert s["countdown_formatted"] == "2d 0h 0m"
 
@@ -407,7 +408,7 @@ class TestNextOpenCountdown:
         assert "d" in SessionEngine.get_market_trading_status("EURUSD", at(SAT, 12))["countdown_formatted"]
 
     def test_countdown_format_uses_hours_when_under_a_day(self):
-        s = SessionEngine.get_market_trading_status("EURUSD", at(SUN, 20))
+        s = SessionEngine.get_market_trading_status("EURUSD", at(SUN, 21))
         assert "d" not in s["countdown_formatted"]
         assert s["countdown_formatted"] == "1h 0m"
 
@@ -420,33 +421,33 @@ class TestNextOpenCountdown:
 
 
 class TestNextCloseCountdown:
-    def test_next_close_is_friday_2100_utc(self):
-        """A Monday bar counts down to Friday 21:00 UTC = Saturday 02:30 IST."""
+    def test_next_close_is_friday_1700_new_york(self):
+        """A January Monday bar counts down to Friday 22:00 UTC (17:00 EST) = Saturday 03:30 IST."""
         s = SessionEngine.get_market_trading_status("EURUSD", at(MON, 0))
-        expected_ist = datetime(2026, 1, 9, 21, 0, tzinfo=timezone.utc).astimezone(IST)
+        expected_ist = datetime(2026, 1, 9, 22, 0, tzinfo=timezone.utc).astimezone(IST)
         assert s["next_event"] == f"Closes {expected_ist.strftime('%a %b %d, %I:%M %p IST')}"
-        assert s["countdown_seconds"] == (4 * 24 + 21) * 3600
+        assert s["countdown_seconds"] == (4 * 24 + 22) * 3600
 
     def test_friday_morning_counts_down_to_that_evening(self):
         now = at(FRI, 12)
         s = SessionEngine.get_market_trading_status("EURUSD", now)
-        assert s["countdown_seconds"] == 9 * 3600
+        assert s["countdown_seconds"] == 10 * 3600
 
     def test_sunday_evening_counts_down_to_next_friday(self):
-        now = at(SUN, 22)
+        now = at(SUN, 23)
         s = SessionEngine.get_market_trading_status("EURUSD", now)
         assert s["is_open"] is True
-        # Sunday 22:00 -> Friday 21:00 is 4 days 23 hours.
+        # Sunday 23:00 -> Friday 22:00 is 4 days 23 hours.
         assert s["countdown_seconds"] == (4 * 24 + 23) * 3600
 
     def test_open_branch_countdown_format_groups_full_days(self):
-        """Monday 00:00 UTC is 117 hours from Friday 21:00 — 4d 21h, not 9d.
+        """Monday 00:00 UTC is 118 hours from Friday 22:00 — 4d 22h, not 9d.
 
         Both branches format this independently, so the open one needs its own
         check; only the weekend branch was pinned.
         """
         s = SessionEngine.get_market_trading_status("EURUSD", at(MON, 0))
-        assert s["countdown_formatted"] == "4d 21h 0m"
+        assert s["countdown_formatted"] == "4d 22h 0m"
 
     def test_countdown_is_never_negative_when_open(self):
         for hour in range(24):

@@ -2,6 +2,7 @@
 HM Algo 2.0 — Autonomous Trade Quality Guard.
 Executes hard independent pre-flight checks before approving any trade for execution.
 """
+import logging
 import math
 from typing import Dict, List, Any, Optional
 from datetime import datetime, timezone
@@ -174,8 +175,9 @@ class TradeGuard:
                 rr = float(fixed_r)
                 tp_dist = rr * risk_dist
                 skip_floor = deployment_refusal(decision.symbol) is None
-        except Exception:
-            pass
+        except Exception as exc:  # already closed: skip_floor stays False, so the floor applies
+            logging.getLogger("JARVIS_TradeGuard").warning(
+                "R:R target lookup failed for %s (%s); generic floor applies.", decision.symbol, exc)
         trade_style = str(getattr(decision, "trade_style", "") or "").upper()
         default_min = 1.30 if "SCALP" in trade_style else 1.50
         floor = float(getattr(decision, "min_allowed_rr", None) or default_min)

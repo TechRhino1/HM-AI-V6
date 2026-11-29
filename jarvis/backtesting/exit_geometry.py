@@ -557,7 +557,11 @@ def cell_refusal(symbol: str, style: str, row: Optional[Dict[str, Any]], min_tra
                 f"(needs >= {min_exp:+.3f}R over >= {min_trades})")
     # A holdout win after a train loss is a sign flip between regimes, not a stable edge.
     tn, te = int(row.get("train_trades") or 0), row.get("train_expectancy_r")
-    if te is not None and tn >= HOLDOUT_MIN_TRADES and float(te) < 0.0:
+    # Fail closed: no train window (SCALP) or too few train trades is not evidence of a stable edge.
+    if te is None or tn < HOLDOUT_MIN_TRADES:
+        return (f"STYLE_TRAIN_GATE: {symbol} {style} has insufficient train evidence ({tn} trades, needs "
+                f">= {HOLDOUT_MIN_TRADES}) behind its holdout {e:+.3f}R")
+    if float(te) < 0.0:
         return (f"STYLE_TRAIN_GATE: {symbol} {style} lost on the train window ({float(te):+.3f}R over {tn} trades) "
                 f"before its holdout {e:+.3f}R")
     return None
