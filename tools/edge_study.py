@@ -187,6 +187,7 @@ def fmt(res: Dict[str, Any]) -> str:
 
 
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")  # the table has Δ and —; cp1252 consoles cannot print them
     ap = argparse.ArgumentParser()
     ap.add_argument("--train", required=True)
     ap.add_argument("--holdout", required=True)
