@@ -1,0 +1,34 @@
+{
+  "active": "v1",
+  "versions": {
+    "v1": {
+      "file": "v1.json",
+      "sha256": "536df6bad5590e8a",
+      "parent": null,
+      "created": "2026-11-27T09:59:30Z",
+      "reason": "bootstrap: froze the state live trading was using",
+      "author": "system",
+      "validation": {}
+    },
+    "v2": {
+      "file": "v2.json",
+      "sha256": "51e3546ebf6a2c74",
+      "parent": "v1",
+      "created": "2026-11-28T17:15:43Z",
+      "reason": "exit audit 2026-11-27 (PR #32): per-cell exits INDEX|DAY_TRADING early_ratchet, CRYPTO|SCALP + FOREX|SCALP early_protect; needs >= 20 shadow closes per cell",
+      "author": "operator",
+      "validation": {
+        "tighten": [],
+        "loosen": [],
+        "exit_policy": [
+          "exit_cells {} -> {'CRYPTO|SCALP': 'early_protect', 'FOREX|SCALP': 'early_protect', 'INDEX|DAY_TRADING': 'early_ratchet'}"
+        ],
+        "source": "reports/staging/exit_candidate/mode_backtest_report.candidate.json"
+      },
+      "status": "PENDING",
+      "high_impact": [
+        "exit_cells {} -> {'CRYPTO|SCALP': 'early_protect', 'FOREX|SCALP': 'early_protect', 'INDEX|DAY_TRADING': 'early_ratchet'}"
+      ]
+    }
+  }
+}
