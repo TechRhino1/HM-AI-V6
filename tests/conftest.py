@@ -184,10 +184,27 @@ def _midweek_weekend_clock(monkeypatch, request):
     if request.node.get_closest_marker("weekend_clock"):
         yield
         return
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from jarvis.market import data_feed as _data_feed
     from jarvis.market.sessions import SessionEngine
     monkeypatch.setattr(SessionEngine, "minutes_to_week_close",
                         staticmethod(lambda symbol, dt=None: None if any(
                             t in (symbol or "").upper() for t in SessionEngine.CRYPTO_TAGS) else 3 * 24 * 60.0))
+    # The session name and the feed's weekend-gap filter read the wall clock too: on a weekend, an
+    # unpinned call (dt=None) sees the same time on the Wednesday before. Explicit timestamps are untouched.
+    _as_utc = SessionEngine._as_utc
+
+    def _midweek_as_utc(dt=None):
+        if dt is not None:
+            return _as_utc(dt)
+        now = _dt.now(_tz.utc)
+        return now - _td(days=now.weekday() - 2) if now.weekday() >= 4 else now
+
+    monkeypatch.setattr(SessionEngine, "_as_utc", staticmethod(_midweek_as_utc))
+    import time as _time
+    _gap = _data_feed._is_weekend_gap
+    monkeypatch.setattr(_data_feed, "_is_weekend_gap",
+                        lambda now_utc: False if abs(now_utc - _time.time()) < 60 else _gap(now_utc))
     yield
 
 

@@ -142,12 +142,14 @@ def test_forward_test_matches_research_bar_for_bar():
     assert all(live[i][0] == research[i][0] and abs(live[i][1] - research[i][1]) < 1e-12 for i in live)
 
 
-def test_forward_test_closes_on_opposite_cross_without_reentry():
+def test_forward_test_closes_on_opposite_cross_without_reentry(monkeypatch):
     from types import SimpleNamespace
+    from jarvis.market.sessions import SessionEngine
+    monkeypatch.setattr(SessionEngine, "minutes_to_week_close", staticmethod(lambda s, dt=None: 600.0))
     df = _synth(3)
     F = kn.features(df)
     i = int(np.flatnonzero(F["cross_dn"][300:])[0]) + 300
-    pos = SimpleNamespace(ticket=9, type="BUY", comment="FT_KN_GBPUSD")
+    pos = SimpleNamespace(ticket=9, symbol="GBPUSD#", type="BUY", comment="FT_KN_GBPUSD")
     lead, o = _lead([pos])
     o.mt5_client.close_position.return_value = {"status": "OPEN"}
     lead._on_bar("GBPUSD", df.iloc[:i + 1].reset_index(drop=True))

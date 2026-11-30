@@ -332,6 +332,11 @@ class _LeadBase:
         return res
 
     def _close(self, pos, reason: str) -> None:
+        from jarvis.market.sessions import SessionEngine
+        # Nothing fills while the symbol's market is shut; the next completed bar after the reopen retries.
+        if SessionEngine.minutes_to_week_close(pos.symbol) == 0.0:
+            logger.info("%s close #%s (%s) deferred: market closed.", self.TAG, pos.ticket, reason)
+            return
         res = self.orch.mt5_client.close_position(pos.ticket)
         if res and res.get("status") in ("CLOSED", "PARTIALLY_CLOSED"):
             from jarvis.data import database

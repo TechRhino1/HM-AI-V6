@@ -120,9 +120,10 @@ def test_spread_cap_admits_the_instruments_own_typical_spread(symbol, meta):
     """
     import pandas as pd
 
-    data = glob.glob(
-        os.path.join(REPO_ROOT, "data", "market", "real", symbol, "*.parquet")
-    )
+    # The engine's 365d series, not whatever deeper research cache (e.g. *_D1_1095d) sorts first.
+    data = sorted(glob.glob(
+        os.path.join(REPO_ROOT, "data", "market", "real", symbol, "*_365d.parquet")
+    ))
     if not data:
         pytest.skip("no fetched bars for this symbol")
 

@@ -171,7 +171,9 @@ class TestMarketDirectionAI(unittest.TestCase):
             structure=StructureContext(bias="BULLISH"),
             liquidity=LiquidityContext(sweep_detected=True),
             volatility=VolatilityContext(atr=0.0015, current_spread_pips=1.0),
-            momentum=MomentumContext(trend_score=25.0, adx=25.0),
+            # Below the bear-continuation momentum guard (trend_score >= 20 -> HOLD, commit 4fd416a),
+            # so this isolates the timeframe hierarchy.
+            momentum=MomentumContext(trend_score=15.0, adx=25.0),
             session=SessionContext(current_session="LONDON", is_prime_session=True),
             mtf_alignment=mtf_data
         )
