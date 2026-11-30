@@ -120,16 +120,17 @@ def _is_weekend_gap(now_utc: float) -> bool:
     """True when the clock sits in the weekly close (forex/metals).
 
     Without this, the 48h gap a Sunday frame legitimately has would be reported
-    as a stalled feed. The market is closed from ~21:00 UTC Friday to ~21:00 UTC
-    Sunday, so a large age there is expected rather than a defect.
+    as a stalled feed. The FX week closes and reopens at 17:00 New York (21:00 UTC
+    in summer, 22:00 UTC in winter), so a large age there is expected rather than a defect.
     """
-    moment = datetime.fromtimestamp(now_utc, tz=timezone.utc)
+    from zoneinfo import ZoneInfo
+    moment = datetime.fromtimestamp(now_utc, tz=ZoneInfo("America/New_York"))
     weekday, hour = moment.weekday(), moment.hour          # Mon=0, Sun=6
     if weekday == 5:                                       # Saturday
         return True
-    if weekday == 4 and hour >= 21:                        # Friday, after close
+    if weekday == 4 and hour >= 17:                        # Friday, after the NY close
         return True
-    if weekday == 6 and hour < 21:                         # Sunday, before open
+    if weekday == 6 and hour < 17:                         # Sunday, before the NY open
         return True
     return False
 

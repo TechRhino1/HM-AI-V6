@@ -127,6 +127,58 @@ def _boosts_enabled() -> bool:
         return False  # unknown: reduce-only
 
 
+def _filter_candidates(candidates: List[str], regime_range: bool, regime_trend: bool,
+                       disabled: List[str], stand_down: bool) -> List[str]:
+    """Regime filter on the candidate strategies. Pure.
+
+    Blocks TREND_FOLLOWING/BREAKOUT in RANGE/COMPRESSION, RANGE_MEAN_REVERSION in trends, and every
+    strategy in trading.disabled_strategies (the code stays; the operator switched it off). When
+    everything is filtered, the legacy path forces TREND_PULLBACK; trading.stand_down_when_no_candidate
+    returns the empty list instead, which evaluate() reports as NO_STRATEGY (item 18).
+    """
+    off = {str(s).upper() for s in disabled}
+    out = [s for s in candidates
+           if s not in off
+           and not (regime_range and s in ("TREND_FOLLOWING", "BREAKOUT_EXPANSION"))
+           and not (regime_trend and s == "RANGE_MEAN_REVERSION")]
+    if not out and not stand_down and "TREND_PULLBACK" not in off:
+        out = ["TREND_PULLBACK"]
+    return out
+
+
+def _probability_layer(calibrated_win_p: float, ml_win_p: float, honest_wr: Optional[float],
+                       honest_n: int, ml_steps: int, method: str = "bayes"):
+    """Base win probability -> (calibrated_win_p, final_win_p, loss_p). Pure; both methods journalled.
+
+    "bayes" (the behaviour before 2026-11-30): Bayes with the calibrated curve as the likelihood,
+    then a fixed 45/55 blend with the online model. "logodds" (item 16): a probability is not a
+    likelihood, so shrink toward the honest base rate in log-odds space, the curve's weight falling
+    as the base-rate sample grows; blend the online model 50/50 only after 100 trained trades.
+    loss_p is taken before the base-rate cap, as it always was.
+    """
+    if method == "logodds":
+        if honest_wr is not None and 0 < honest_wr < 1:
+            eps = 1e-6
+            p = min(1 - eps, max(eps, float(calibrated_win_p)))
+            b = min(1 - eps, max(eps, float(honest_wr)))
+            lo_b, lo_p = math.log(b / (1 - b)), math.log(p / (1 - p))
+            w = max(0.25, min(0.75, 50.0 / (float(honest_n or 0) + 50.0)))
+            calibrated_win_p = round(1.0 / (1.0 + math.exp(-(lo_b + w * (lo_p - lo_b)))), 4)
+        # training_steps starts at 10 (OnlineMLPredictor.__init__), so 110 = 100 trained trades.
+        final = round(0.5 * calibrated_win_p + 0.5 * ml_win_p, 4) if ml_steps >= 110 else round(calibrated_win_p, 4)
+    else:
+        if honest_wr is not None and 0 < honest_wr < 1:
+            prior, likelihood = honest_wr, calibrated_win_p
+            posterior = (prior * likelihood) / (prior * likelihood + (1 - prior) * (1 - likelihood))
+            calibrated_win_p = round(max(0.01, min(0.99, posterior)), 2)
+        final = round((0.45 * calibrated_win_p) + (0.55 * ml_win_p), 2)
+    final = max(0.01, min(0.99, final))
+    loss_p = round(1.0 - final, 2)
+    if honest_wr is not None and honest_n >= 20:
+        final = min(final, honest_wr + 0.05)  # cap at the honest base rate + 5%
+    return calibrated_win_p, final, loss_p
+
+
 def _bounded_bayesian_probability_update(
     current_p: float,
     boost: float,
@@ -688,23 +740,16 @@ class DecisionEngine:
         # i.e. logit(post) = logit(prior) + logit(cal) - logit(0.5): correct when the curve is
         # neutral at 0.5, which the hand-set curve is (it is not anchored to the live base rate;
         # refitting it from the journal is the fix, not changing this update).
-        if honest_wr is not None and honest_wr > 0 and honest_wr < 1:
-            prior = honest_wr
-            likelihood = calibrated_win_p
-            posterior = (prior * likelihood) / (prior * likelihood + (1 - prior) * (1 - likelihood))
-            calibrated_win_p = round(max(0.01, min(0.99, posterior)), 2)
-
-        # Blend with ML predictor (neutral in offline mode)
-        final_win_p = round((0.45 * calibrated_win_p) + (0.55 * ml_win_p), 2)
-        final_win_p = max(0.01, min(0.99, final_win_p))
-        loss_p = round(1.0 - final_win_p, 2)
-
-        # Cap final_win_p at honest base rate + 5% margin (prevents overstatement)
-        if honest_base_rate is not None and hbr.n >= 20:
-            cap = honest_wr + 0.05
-            if final_win_p > cap:
-                final_win_p = cap
-                logger.debug(f"[{context.symbol}] final_win_p capped at honest base rate + 5%: {cap:.2f}")
+        # Both methods run on every decision; trading.probability_layer picks the one used, and the
+        # pair is journalled so tools/probability_layer_brier.py can compare them on closed trades.
+        from jarvis.config.settings import SETTINGS
+        _n = int(getattr(honest_base_rate, "n", 0) or 0)
+        _steps = int(getattr(self.ml_predictor, "training_steps", 0) or 0)
+        _layers = {m: _probability_layer(calibrated_win_p, ml_win_p, honest_wr, _n, _steps, m)
+                   for m in ("bayes", "logodds")}
+        prob_layer = {f"win_p_{m}": round(float(v[1]), 4) for m, v in _layers.items()}
+        calibrated_win_p, final_win_p, loss_p = _layers[
+            "logodds" if getattr(SETTINGS.trading, "probability_layer", "bayes") == "logodds" else "bayes"]
 
         # --- Measured counterpart logging ---
         honest_base_rate = None
@@ -727,7 +772,7 @@ class DecisionEngine:
         contract_size = spec.contract_size
         
         if tentative_bias not in ["BUY", "SELL"]:
-            return final_win_p, loss_p, 0.0, hypotheses, calibrated_win_p, honest_base_rate, raw_prob
+            return final_win_p, loss_p, 0.0, hypotheses, calibrated_win_p, honest_base_rate, raw_prob, prob_layer
 
         est_lots = max(0.01, planned_risk_dollars / (max(risk_dist, 1e-4) * contract_size))
         pip_val_per_lot = spec.pip_value_per_lot
@@ -737,7 +782,7 @@ class DecisionEngine:
         ev_dollars = (final_win_p * planned_win_dollars) - (loss_p * planned_risk_dollars) - spread_cost - expected_slippage
         ev_dollars = round(float(ev_dollars), 2)
         ev_r = round(float(ev_dollars / max(planned_risk_dollars, 0.50)), 2)
-        return final_win_p, loss_p, ev_r, hypotheses, calibrated_win_p, honest_base_rate, raw_prob
+        return final_win_p, loss_p, ev_r, hypotheses, calibrated_win_p, honest_base_rate, raw_prob, prob_layer
 
     def _apply_quality_gate(
         self,
@@ -1743,7 +1788,7 @@ class DecisionEngine:
         # output (blended with the ML predictor, then boosted and penalised through
         # lines below), so fitting on it is fitting on the calibrator's own output.
         (final_win_p, loss_p, ev, hypotheses, calibrated_win_p,
-         honest_base_rate, raw_prob) = self._compute_blended_probability(
+         honest_base_rate, raw_prob, prob_layer) = self._compute_blended_probability(
             context, regime, analyst_reports, devil_report, tentative_bias, rr_ratio, risk_dist, account_balance, risk_per_trade_pct
         )
         
@@ -1994,22 +2039,13 @@ class DecisionEngine:
             if "RANGE_MEAN_REVERSION" not in candidate_strategies:
                 candidate_strategies.append("RANGE_MEAN_REVERSION")
 
-        # Regime-based strategy filtering (Phase 3)
-        filtered_strategies = []
-        for strat in candidate_strategies:
-            # Block TREND_FOLLOWING/BREAKOUT in RANGE/COMPRESSION regimes
-            if regime_range and strat in ("TREND_FOLLOWING", "BREAKOUT_EXPANSION"):
-                logger.debug(f"[{context.symbol}] Blocking {strat} in RANGE regime")
-                continue
-            # Block counter-trend strategies in strong trends
-            if regime_trend and strat in ("RANGE_MEAN_REVERSION",):
-                logger.debug(f"[{context.symbol}] Blocking RANGE_MEAN_REVERSION in TREND regime")
-                continue
-            filtered_strategies.append(strat)
-
-        if not filtered_strategies:
-            filtered_strategies = ["TREND_PULLBACK"]
-        candidate_strategies = filtered_strategies
+        # Regime-based strategy filtering (Phase 3), plus the operator switches.
+        from jarvis.config.settings import SETTINGS
+        candidate_strategies = _filter_candidates(
+            candidate_strategies, regime_range, regime_trend,
+            getattr(SETTINGS.trading, "disabled_strategies", None) or [],
+            bool(getattr(SETTINGS.trading, "stand_down_when_no_candidate", False)),
+        )
 
         strategy_evaluations: Dict[str, Dict[str, Any]] = {}
         _risk_dollars = max(0.50, account_balance * (risk_per_trade_pct / 100.0))
@@ -2755,6 +2791,7 @@ class DecisionEngine:
             expected_value_dollars=ev_dollars,
             model_confidence=calibrated_win_p,
             raw_win_prob=round(float(raw_prob), 4),
+            probability_layer=prob_layer,
             ai_score=round(float(ai_score), 1),
             adversarial_penalty=devil_report.penalty_score,
             invalidation_levels=hypotheses.invalidation_criteria,
