@@ -126,8 +126,10 @@ class TestTheBranchIsWired:
         """AI4's stated remedy, deliberately NOT taken. Test AUC 0.481 — see the module
         docstring. If someone wires it in later, this fails and the measurement is
         revisited rather than forgotten."""
-        src = inspect.getsource(DecisionEngine)
-        blend = [line for line in src.splitlines() if "final_win_p = round(" in line]
+        from jarvis.intelligence import decision_engine as de
+        # The base blend lives in _probability_layer since 2026-11-30 (trading.probability_layer).
+        src = inspect.getsource(DecisionEngine) + inspect.getsource(de._probability_layer)
+        blend = [line for line in src.splitlines() if "final_win_p = round(" in line or "final = round(" in line]
         assert blend, "the probability blend moved — re-check AI4 by hand"
         assert all("meta_label" not in line for line in blend)
 

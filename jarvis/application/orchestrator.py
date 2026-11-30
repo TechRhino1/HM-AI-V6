@@ -1222,7 +1222,7 @@ class JarvisOrchestrator:
             "raw_win_prob": float(decision.raw_win_prob) if isinstance(getattr(decision, "raw_win_prob", None), (int, float)) else None,
             "adversarial_penalty": float(decision.adversarial_penalty) if isinstance(decision.adversarial_penalty, (int, float)) else 0.0,
             "expected_value": float(decision.expected_value) if isinstance(decision.expected_value, (int, float)) else 0.0,
-            "reasoning": {"trade_style": trade_style},
+            "reasoning": {"trade_style": trade_style, **(getattr(decision, "probability_layer", None) or {})},
             "ml_features": ml_feat.tolist() if hasattr(ml_feat, "tolist") else list(ml_feat)
         }
 

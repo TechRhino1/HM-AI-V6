@@ -103,6 +103,18 @@ class TradingSettings:
     # the full dispatch path (vetoes, slots, cooldowns, RiskEngine sizing/heat/correlation/circuit
     # breaker, news). Off by default for a fresh install; config/settings.json turns it on.
     calibrated_policy_trader: bool = False
+    # Plan Step 2/3 switches; every default is the behaviour before 2026-11-30.
+    # True: when the regime filter removes every candidate, stand down (NO_STRATEGY) instead of
+    # forcing TREND_PULLBACK (item 18).
+    stand_down_when_no_candidate: bool = False
+    # Base win-probability layer: "bayes" (calibrated curve as the likelihood, fixed 45/55 ML blend)
+    # or "logodds" (shrink toward the honest base rate, ML blended only after 100 trained trades;
+    # item 16). Both are computed and journalled on every trade; tools/probability_layer_brier.py
+    # compares them on closed trades.
+    probability_layer: str = "bayes"
+    # Strategies never selected (code kept; empty = all). FRESH_BASELINE_2026-11-30 filter A:
+    # ["CHOCH_STRUCTURAL_REVERSAL", "BEAR_MARKET_SHORT"].
+    disabled_strategies: List[str] = field(default_factory=list)
     # Modes in which the FT_ forward tests (trend_router, donchian_eth_h4, research_leads) trade.
     # Demo only by default; config/settings.json can extend it to paper/live.
     forward_test_modes: List[str] = field(default_factory=lambda: ["demo"])
@@ -391,6 +403,12 @@ class JarvisConfig:
                     cfg.trading.auto_tune = str(t_data["auto_tune"]).lower()
                 if str(t_data.get("trade_style", "")).upper() in TRADE_STYLES:
                     cfg.trading.trade_style = str(t_data["trade_style"]).upper()
+                if isinstance(t_data.get("stand_down_when_no_candidate"), bool):
+                    cfg.trading.stand_down_when_no_candidate = t_data["stand_down_when_no_candidate"]
+                if str(t_data.get("probability_layer", "")).lower() in ("bayes", "logodds"):
+                    cfg.trading.probability_layer = str(t_data["probability_layer"]).lower()
+                if isinstance(t_data.get("disabled_strategies"), list):
+                    cfg.trading.disabled_strategies = [str(s).upper() for s in t_data["disabled_strategies"]]
                 if isinstance(t_data.get("exit_hold_symbols"), list):
                     cfg.trading.exit_hold_symbols = [str(s).upper() for s in t_data["exit_hold_symbols"]]
                 if isinstance(t_data.get("exit_cells"), dict):
