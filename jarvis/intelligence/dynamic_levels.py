@@ -406,1059 +406,38 @@ class DynamicRiskAndLevelsEngine:
         # 2. Dynamic Structural Stop Loss & Entry Calculation
 
         if tentative_bias == "BUY":
-
-            # Determine impulse swing boundaries for OTE retracement
-
-            sw_low = float(getattr(st, "swing_low", 0.0) or 0.0)
-
-            candidate_lows = [sw_low] if 0 < sw_low < c_price else []
-
-            if st.demand_zone[0] > 0 and st.demand_zone[0] < c_price:
-
-                candidate_lows.append(float(st.demand_zone[0]))
-
-            if st.demand_zone[1] > 0 and st.demand_zone[1] < c_price:
-
-                candidate_lows.append(float(st.demand_zone[1]))
-
-            for ob in getattr(st, "order_blocks", []):
-
-                if ob.get("type") == "BULLISH_ORDER_BLOCK" and 0 < ob.get("low", 0) < c_price and not ob.get("mitigated", False):
-
-                    candidate_lows.append(float(ob["low"]))
-
-            ch_low = float(getattr(st, "channel_lower", 0.0) or 0.0)
-
-            if 0 < ch_low < c_price:
-
-                candidate_lows.append(ch_low)
-
-
-
-            ref_low = max(candidate_lows) if candidate_lows else (c_price - (1.5 * atr))
-
-            sw_high = float(getattr(st, "swing_high", 0.0) or 0.0)
-
-            ref_high = max(c_price, sw_high if sw_high > 0 else c_price)
-
-            leg_range = max(ref_high - ref_low, atr * 0.5)
-
-
-
-            # 62% - 70.5% OTE retracement (midpoint 66%)
-
-            ote_calc = ref_high - (leg_range * 0.66)
-
-
-
-            # Check for Bullish Fair Value Gap Consequent Encroachment (50% midpoint)
-
-            fvg_ce = None
-
-            for fvg in getattr(st, "fair_value_gaps", []):
-
-                if fvg.get("type") == "BULLISH_FVG" and not fvg.get("mitigated", False):
-
-                    top = float(fvg.get("top", 0))
-
-                    bot = float(fvg.get("bottom", 0))
-
-                    if top > bot > 0 and bot < c_price:
-
-                        fvg_ce = (top + bot) / 2.0
-
-                        break
-
-
-
-            eq_price = ref_low + (0.50 * leg_range)
-
-            if fvg_ce is not None and fvg_ce <= eq_price and fvg_ce < c_price:
-
-                ote_entry = fvg_ce
-
-            else:
-
-                ote_entry = min(ote_calc, eq_price)
-
-
-
-            as_limit_price = round(ote_entry, digits) if (c_price - ote_entry) > (pip_size * 2.0) else None
-
-            entry_price = round(context.ask, digits)
-
-
-
-            # Support anchors strictly below entry
-
-            candidate_anchors: List[float] = []
-
-            if st.demand_zone[0] > 0 and st.demand_zone[0] < entry_price:
-
-                candidate_anchors.append(st.demand_zone[0])
-
-            if st.demand_zone[1] > 0 and st.demand_zone[1] < entry_price:
-
-                candidate_anchors.append(st.demand_zone[1])
-
-
-
-            for ob in st.order_blocks:
-
-                if ob.get("type") == "BULLISH_ORDER_BLOCK" and 0 < ob.get("low", 0) < entry_price and not ob.get("mitigated", False):
-
-                    candidate_anchors.append(float(ob["low"]))
-
-
-
-            for fvg in st.fair_value_gaps:
-
-                if fvg.get("type") == "BULLISH_FVG" and 0 < fvg.get("bottom", 0) < entry_price and not fvg.get("mitigated", False):
-
-                    candidate_anchors.append(float(fvg["bottom"]))
-
-
-
-            # B2: never anchor a stop AT a liquidity pool. Pools exist so they
-
-            # CAN be swept -- that sweep is the very entry trigger. If a sweep
-
-            # has already printed, the stop must sit BEYOND the sweep extreme.
-
-            _liq = context.liquidity
-
-            _pool = float(getattr(_liq, "sell_side_liquidity", 0.0) or 0.0)
-
-            if bool(getattr(_liq, "sweep_detected", False)):
-
-                _beyond = (float(getattr(_liq, "sweep_level", 0.0) or 0.0)
-
-                           - max(float(getattr(_liq, "sweep_magnitude", 0.0) or 0.0), 0.5) * atr)
-
-                if 0 < _beyond < entry_price:
-
-                    candidate_anchors.append(_beyond)
-
-            elif 0 < _pool < entry_price:
-
-                _beyond = _pool - (0.5 * atr)
-
-                if 0 < _beyond < entry_price:
-
-                    candidate_anchors.append(_beyond)
-
-
-
-            for kl in getattr(st, "key_levels", []):
-
-                if 0 < kl.get("price", 0) < entry_price:
-
-                    candidate_anchors.append(float(kl["price"]))
-
-
-
-            if candidate_anchors:
-
-                # Anti-Wick Shield: Nearest structural support boundary max(candidate_anchors) within local breathing room
-
-                max_anchor_dist = 1.20 * atr if (is_gold or is_crypto) else 1.80 * atr
-
-                anchors_in_range = [a for a in candidate_anchors if 0 < (entry_price - a) <= max_anchor_dist]
-
-                anchor = max(anchors_in_range) if anchors_in_range else (entry_price - (0.85 * atr))
-                # B2: the nearest anchor (a demand-zone edge / key level just under entry) used to
-                # win, leaving the stop INSIDE the sell-side pool the sweep hunts. Never above it.
-                _lf = _liquidity_stop_floor(context.liquidity, entry_price, atr, "BUY")
-                if _lf is not None and 0 < (entry_price - _lf) <= max_anchor_dist:
-                    anchor = min(anchor, _lf)
-
-                struct_sl_dist = (entry_price - anchor) + effective_buffer + spread_dist
-
-            else:
-
-                struct_sl_dist = atr * (0.85 if is_strong_trend else (1.0 if is_ranging else 0.95)) + effective_buffer + spread_dist
-
-
-
-            # Spread symmetry: the SELL branch below adds `spread_dist` at every one
-
-            # of these sites, because the fill always pays the spread — a BUY enters
-
-            # at the ask and a SELL at the bid, and either stop fills on the far side.
-
-            # The BUY branch used to omit it, which made every BUY stop systematically
-
-            # one spread tighter than the mirrored SELL stop for identical structure.
-
-            # That is a directional asymmetry introduced by an inconsistency, not a
-
-            # trading view, so BUY is widened to match SELL rather than the reverse.
-
-            if style == "SCALP":
-
-                sl_dist = min(1.10 * atr + spread_dist, max(0.65 * atr + spread_dist, struct_sl_dist * 0.60))
-
-                min_target_rr = 1.8
-
-                asym_rr = 2.5
-
-            elif style in ("DAY_TRADING", "DAY", "INTRADAY"):
-
-                if is_index:
-
-                    sl_dist = min(2.0 * atr + spread_dist, max(1.20 * atr + spread_dist, struct_sl_dist))
-
-                    min_target_rr = 2.0
-
-                    asym_rr = 2.8
-
-                elif is_forex:
-
-                    sl_dist = min(2.0 * atr + spread_dist, max(1.20 * atr + spread_dist, struct_sl_dist))
-
-                    min_target_rr = 2.0
-
-                    asym_rr = 2.8
-
-                elif is_gold:
-
-                    sl_dist = min(14.0 + spread_dist, max(8.0 + spread_dist, struct_sl_dist))
-
-                    min_target_rr = 2.0
-
-                    asym_rr = 3.0
-
-                else:
-
-                    sl_dist = min(2.20 * atr + spread_dist, max(1.25 * atr + spread_dist, struct_sl_dist))
-
-                    min_target_rr = 2.0
-
-                    asym_rr = 2.8
-
-            else:  # SWING
-
-                if is_gold:
-
-                    # The old \-12 clamp put the stop INSIDE one H1 candle's normal
-
-                    # range on a volatile gold session (H1 ATR alone reaches \+);
-
-                    # every retest of the anchor zone then grazes the stop out.
-
-                    # Stops now scale with gold's realized volatility, with a
-
-                    # small-account ceiling of \ instead of a fixed \ cap.
-
-                    max_swing_sl = min(max(18.0, 0.5 * atr), max(9.0, 1.5 * atr))  # ceiling scales with the style's ATR
-
-                    min_target_rr = 2.0 if is_ranging else 2.5
-
-                    asym_rr = 2.5 if is_ranging else 3.8
-
-                elif is_crypto:
-
-                    if "ETH" in sym_name and "ETHBTC" not in sym_name:
-
-                        max_swing_sl = min(32.0, max(18.0, 1.40 * atr))
-
-                    elif "BTC" in sym_name:
-
-                        max_swing_sl = min(750.0, max(400.0, 1.40 * atr))
-
-                    else:
-
-                        max_swing_sl = cfg.sl_atr_multiplier * atr
-
-                    min_target_rr = max(2.0, cfg.min_target_rr) if not is_ranging else max(1.8, cfg.min_target_rr - 0.2)
-
-                    asym_rr = cfg.asym_rr if not is_ranging else max(2.5, cfg.asym_rr - 0.5)
-
-                else:
-
-                    max_swing_sl = max(cfg.sl_atr_multiplier * atr, 1.80 * atr)
-
-                    min_target_rr = max(2.0, cfg.min_target_rr) if not is_ranging else max(1.8, cfg.min_target_rr - 0.2)
-
-                    asym_rr = cfg.asym_rr if not is_ranging else max(2.5, cfg.asym_rr - 0.5)
-
-
-
-                if "ETHBTC" in sym_name:
-
-                    min_floor_sl = max(1.50 * atr + spread_dist, 0.00030)
-
-                else:
-
-                    min_floor_sl = max(1.50 * atr + spread_dist, 3.5 * spread_dist)
-
-
-
-                sl_dist = min(max_swing_sl + spread_dist, max(min_floor_sl, struct_sl_dist))
-
-
-
-            # Floor is derived from current conditions: >=3.5x spread and style-scaled ATR to protect against noise
-
-            if is_gold:
-
-                min_sl_dist = max(3.5 * spread_dist, 7.0, min(13.0, 0.75 * atr + spread_dist))
-
-            else:
-
-                atr_floor_mult = 0.60 if style == "SCALP" else (1.10 if style in ("DAY_TRADING", "DAY", "INTRADAY") else 1.55)
-
-                min_sl_dist = max(3.5 * spread_dist, atr_floor_mult * atr + spread_dist)
-
-            if is_silver:
-
-                min_sl_dist = max(min_sl_dist, 0.35)
-
-            elif is_oil:
-
-                min_sl_dist = max(min_sl_dist, 0.65)
-
-            elif is_crypto:
-
-                if "ETHBTC" in sym_name:
-
-                    min_crypto_pts = max(3.5 * spread_dist, 0.00030)
-
-                elif "ETH" in sym_name:
-
-                    eth_base_floor = 10.0 if "SCALP" in style.upper() else (20.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 30.0)
-
-                    min_crypto_pts = max(3.5 * spread_dist, 1.20 * atr, eth_base_floor)
-
-                elif "BTC" in sym_name:
-
-                    btc_base_floor = 300.0 if "SCALP" in style.upper() else 450.0
-
-                    min_crypto_pts = max(3.5 * spread_dist, 1.20 * atr, btc_base_floor)
-
-                else:
-
-                    min_crypto_pts = 2.50
-
-                min_sl_dist = max(min_sl_dist, min_crypto_pts)
-
-
-
-            sl_dist = max(sl_dist, min_sl_dist)
-
-            if is_gold and style in ("SCALP", "DAY_TRADING", "DAY", "INTRADAY"):
-
-                # $12 keeps a 0.01-lot gold scalp/day stop inside the small-account risk tier.
-                # SWING/H4/D1 keep the ATR ceiling: $12 is ~0.7x H1 ATR (one normal H1 bar), so a
-                # capped swing stop was noise; sizing refuses a swing stop the min lot can't afford.
-                sl_dist = min(sl_dist, 12.0 + spread_dist)
-
-            elif is_silver:
-
-                sl_dist = min(sl_dist, 0.85 + spread_dist)
-
-            elif is_crypto:
-
-                if "ETH" in sym_name and "ETHBTC" not in sym_name:
-
-                    max_eth_sl = 18.0 if "SCALP" in style.upper() else (28.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 38.0)
-
-                    sl_dist = min(sl_dist, max_eth_sl + spread_dist)
-
-                elif "BTC" in sym_name:
-
-                    max_btc_sl = 550.0 if "SCALP" in style.upper() else (850.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 1200.0)
-
-                    sl_dist = min(sl_dist, max_btc_sl + spread_dist)
-
-            sl_price = round(entry_price - sl_dist, digits)
-
-            risk_dist = abs(sl_price - entry_price)
-
-
-
-            # 3. Liquidity-Anchored Dynamic Take Profit with Institutional Front-Running
-
-            # Front-run institutional liquidity barriers & order blocks (SKILL.md §3 & §8)
-
-            # Levels are zones; institutional buying/selling absorbs orders right before the barrier.
-
-            base_buffer = max(pip_size * 2.5, spread_dist * 1.5, atr * 0.12)
-
-            if is_gold:
-
-                front_run_buffer = max(base_buffer, 0.35, atr * 0.15)
-
-            elif is_crypto:
-
-                front_run_buffer = max(base_buffer, c_price * 0.0008, atr * 0.15)
-
-            elif is_forex:
-
-                front_run_buffer = max(base_buffer, pip_size * 3.0)
-
-            else:
-
-                front_run_buffer = base_buffer
-
-
-
-            opposing_targets: List[float] = []
-
-            if st.supply_zone[0] > entry_price:
-
-                opposing_targets.append(st.supply_zone[0])
-
-            if st.supply_zone[1] > entry_price:
-
-                opposing_targets.append(st.supply_zone[1])
-
-
-
-            for ob in st.order_blocks:
-
-                if ob.get("type") == "BEARISH_ORDER_BLOCK" and ob.get("low", 0) > entry_price and not ob.get("mitigated", False):
-
-                    opposing_targets.append(float(ob.get("low", 0)))
-
-
-
-            for fvg in st.fair_value_gaps:
-
-                if fvg.get("type") == "BEARISH_FVG" and fvg.get("bottom", 0) > entry_price and not fvg.get("mitigated", False):
-
-                    opposing_targets.append(float(fvg.get("bottom", 0)))
-
-
-
-            if context.liquidity.buy_side_liquidity > entry_price:
-
-                opposing_targets.append(float(context.liquidity.buy_side_liquidity))
-
-
-
-            for p in getattr(context.liquidity, "liquidity_pools", []):
-
-                if p.get("type") == "BUY_SIDE_LIQUIDITY" and p.get("price", 0) > entry_price:
-
-                    opposing_targets.append(float(p["price"]))
-
-
-
-            for kl in getattr(st, "key_levels", []):
-
-                if kl.get("price", 0) > entry_price:
-
-                    opposing_targets.append(float(kl["price"]))
-
-
-
-            # Filter targets offering at least min_target_rr after front-running tuck
-
-            valid_targets = [t for t in opposing_targets if ((t - front_run_buffer) - entry_price) >= (risk_dist * min_target_rr)]
-
-
-
-            if valid_targets:
-
-                target_cand = min(valid_targets)
-
-                front_run_target = max(entry_price + (risk_dist * min_target_rr), target_cand - front_run_buffer)
-
-                # Same ranging cap as the SELL side (BUY/SELL target rules had diverged).
-                max_tp_mult = asym_rr * (1.25 if is_strong_trend else (0.85 if is_ranging else 1.0))
-
-                tp_dist = min(front_run_target - entry_price, risk_dist * max_tp_mult)
-
-            else:
-
-                tp_dist = risk_dist * (2.2 if is_ranging else (asym_rr * (1.10 if is_strong_trend else 1.0)))
-
-
-
-            # Bound BUY TP to realistic percentage moves
-            is_scalp = "SCALP" in str(style).upper()
-            if is_crypto:
-                max_tp_pct = 0.20 if not is_scalp else 0.05
-            elif is_gold:
-                max_tp_pct = 0.05 if not is_scalp else 0.015
-            elif is_index:
-                max_tp_pct = 0.06 if not is_scalp else 0.02
-            else: # Forex
-                max_tp_pct = 0.035 if not is_scalp else 0.01
-
-            max_tp_dist = round(entry_price * max_tp_pct, digits)
-            tp_dist = min(tp_dist, max_tp_dist)
-            tp_price = round(entry_price + tp_dist, digits)
-
-            rr_ratio = round(tp_dist / (risk_dist + 1e-9), 2)
-
-
-
-            # 4. Adaptive 3-Tier Milestone Targets (TP1, TP2, TP3)
-
-            # TP1: Initial scale-out milestone anchored to style & regime-calibrated fast_cash_r
-
-            target_fast_cash_r = sp.fast_cash_r if not is_ranging else min(sp.fast_cash_r, 1.00)
-
-            minor_resistance = [t for t in opposing_targets if entry_price + (risk_dist * (target_fast_cash_r * 0.85)) <= (t - front_run_buffer) < tp_price]
-
-            if minor_resistance:
-
-                first_target_price = round(min(minor_resistance) - front_run_buffer, digits)
-
-            else:
-
-                fc_mult = (target_fast_cash_r * 0.90) if (is_forex and any(k in sym_name for k in ["AUD", "CHF"])) else target_fast_cash_r
-
-                first_target_price = round(entry_price + (risk_dist * fc_mult), digits)
-
-
-
-            tp1_price = first_target_price
-
-            tp2_price = tp_price
-
-
-
-            # TP3: Macro extension / runner target at +3.0R to +4.5R+ (higher liquidity pool or expansion)
-
-            extended_targets = [t for t in opposing_targets if (t - front_run_buffer) > tp_price]
-
-            if extended_targets:
-
-                tp3_price = round(min(extended_targets) - front_run_buffer, digits)
-
-            else:
-
-                tp3_mult = max(3.0, (2.2 if is_ranging else asym_rr) * (1.5 if is_strong_trend else 1.35))
-
-                tp3_price = round(entry_price + (risk_dist * tp3_mult), digits)
-
-            # Enforce BUY monotonicity: entry_price < tp1_price < tp2_price < tp3_price
-            if tp1_price is None or tp1_price <= entry_price or tp1_price >= tp2_price:
-                tp1_price = round(entry_price + max(pip_size * 5, abs(tp2_price - entry_price) * 0.5), digits)
-            if tp3_price is None or tp3_price <= tp2_price:
-                tp3_price = round(tp2_price + max(pip_size * 5, abs(tp2_price - entry_price) * 0.5), digits)
+            as_limit_price, entry_price = self._levels_buy_entry(st, c_price, atr, digits, pip_size, context)
+            min_target_rr, asym_rr, sl_price, risk_dist = self._levels_buy_stop(
+                st, entry_price, context, atr, is_gold, is_crypto, effective_buffer, spread_dist,
+                is_strong_trend, is_ranging, style, is_index, is_forex, cfg, sym_name, is_silver, is_oil,
+                digits
+            )
+            front_run_buffer, opposing_targets, tp_dist, tp_price, rr_ratio = self._levels_buy_targets(
+                pip_size, spread_dist, atr, is_gold, is_crypto, c_price, is_forex, st, entry_price, context,
+                risk_dist, min_target_rr, asym_rr, is_strong_trend, is_ranging, style, is_index, digits
+            )
+            first_target_price, tp1_price, tp2_price, tp3_price = self._levels_buy_tp_tiers(
+                sp, is_ranging, opposing_targets, entry_price, risk_dist, front_run_buffer, tp_price, digits,
+                is_forex, sym_name, asym_rr, is_strong_trend, pip_size
+            )
 
 
 
         elif tentative_bias == "SELL":
-
-            # Determine impulse swing boundaries for OTE retracement
-
-            sw_high = float(getattr(st, "swing_high", 0.0) or 0.0)
-
-            candidate_highs = [sw_high] if sw_high > c_price else []
-
-            if st.supply_zone[0] > c_price:
-
-                candidate_highs.append(float(st.supply_zone[0]))
-
-            if st.supply_zone[1] > c_price:
-
-                candidate_highs.append(float(st.supply_zone[1]))
-
-            for ob in getattr(st, "order_blocks", []):
-
-                if ob.get("type") == "BEARISH_ORDER_BLOCK" and ob.get("high", 0) > c_price and not ob.get("mitigated", False):
-
-                    candidate_highs.append(float(ob["high"]))
-
-            ch_high = float(getattr(st, "channel_upper", 0.0) or 0.0)
-
-            if ch_high > c_price:
-
-                candidate_highs.append(ch_high)
-
-
-
-            ref_high = min(candidate_highs) if candidate_highs else (c_price + (1.5 * atr))
-
-            sw_low = float(getattr(st, "swing_low", 0.0) or 0.0)
-
-            ref_low = min(c_price, sw_low if sw_low > 0 else c_price)
-
-            leg_range = max(ref_high - ref_low, atr * 0.5)
-
-
-
-            # 62% - 70.5% OTE retracement (midpoint 66%)
-
-            ote_calc = ref_low + (leg_range * 0.66)
-
-
-
-            # Check for Bearish Fair Value Gap Consequent Encroachment (50% midpoint)
-
-            fvg_ce = None
-
-            for fvg in getattr(st, "fair_value_gaps", []):
-
-                if fvg.get("type") == "BEARISH_FVG" and not fvg.get("mitigated", False):
-
-                    top = float(fvg.get("top", 0))
-
-                    bot = float(fvg.get("bottom", 0))
-
-                    if top > bot > 0 and top > c_price:
-
-                        fvg_ce = (top + bot) / 2.0
-
-                        break
-
-
-
-            eq_price = ref_low + (0.50 * leg_range)
-
-            if fvg_ce is not None and fvg_ce >= eq_price and fvg_ce > c_price:
-
-                ote_entry = fvg_ce
-
-            else:
-
-                ote_entry = max(ote_calc, eq_price)
-
-
-
-            as_limit_price = round(ote_entry, digits) if (ote_entry - c_price) > (pip_size * 2.0) else None
-
-            entry_price = round(context.bid, digits)
-
-
-
-            # Resistance anchors strictly above entry
-
-            candidate_anchors = []
-
-            if st.supply_zone[1] > entry_price:
-
-                candidate_anchors.append(st.supply_zone[1])
-
-            if st.supply_zone[0] > entry_price:
-
-                candidate_anchors.append(st.supply_zone[0])
-
-
-
-            for ob in st.order_blocks:
-
-                if ob.get("type") == "BEARISH_ORDER_BLOCK" and ob.get("high", 0) > entry_price and not ob.get("mitigated", False):
-
-                    candidate_anchors.append(float(ob["high"]))
-
-
-
-            for fvg in st.fair_value_gaps:
-
-                if fvg.get("type") == "BEARISH_FVG" and fvg.get("top", 0) > entry_price and not fvg.get("mitigated", False):
-
-                    candidate_anchors.append(float(fvg["top"]))
-
-
-
-            # B2 (SELL mirror): stop must sit BEYOND the swept liquidity.
-
-            _liq = context.liquidity
-
-            _pool = float(getattr(_liq, "buy_side_liquidity", 0.0) or 0.0)
-
-            if bool(getattr(_liq, "sweep_detected", False)):
-
-                _beyond = (float(getattr(_liq, "sweep_level", 0.0) or 0.0)
-
-                           + max(float(getattr(_liq, "sweep_magnitude", 0.0) or 0.0), 0.5) * atr)
-
-                if _beyond > entry_price:
-
-                    candidate_anchors.append(_beyond)
-
-            elif _pool > entry_price:
-
-                _beyond = _pool + (0.5 * atr)
-
-                if _beyond > entry_price:
-
-                    candidate_anchors.append(_beyond)
-
-
-
-            for kl in getattr(st, "key_levels", []):
-
-                if kl.get("price", 0) > entry_price:
-
-                    candidate_anchors.append(float(kl["price"]))
-
-
-
-            if candidate_anchors:
-
-                # Anti-Wick Shield: Nearest structural resistance boundary min(candidate_anchors) within local breathing room
-
-                max_anchor_dist = 1.20 * atr if (is_gold or is_crypto) else 1.80 * atr
-
-                anchors_in_range = [a for a in candidate_anchors if 0 < (a - entry_price) <= max_anchor_dist]
-
-                anchor = min(anchors_in_range) if anchors_in_range else (entry_price + (0.85 * atr))
-                _lf = _liquidity_stop_floor(context.liquidity, entry_price, atr, "SELL")
-                if _lf is not None and 0 < (_lf - entry_price) <= max_anchor_dist:
-                    anchor = max(anchor, _lf)
-
-                struct_sl_dist = (anchor - entry_price) + effective_buffer + spread_dist
-
-            else:
-
-                struct_sl_dist = atr * (0.85 if is_strong_trend else (1.0 if is_ranging else 0.95)) + effective_buffer + spread_dist
-
-
-
-            if style == "SCALP":
-
-                sl_dist = min(1.10 * atr + spread_dist, max(0.65 * atr + spread_dist, struct_sl_dist * 0.60))
-
-                min_target_rr = 1.8
-
-                asym_rr = 2.5
-
-            elif style in ("DAY_TRADING", "DAY", "INTRADAY"):
-
-                if is_index:
-
-                    sl_dist = min(2.0 * atr + spread_dist, max(1.20 * atr + spread_dist, struct_sl_dist))
-
-                    min_target_rr = 2.0
-
-                    asym_rr = 2.8
-
-                elif is_forex:
-
-                    sl_dist = min(2.0 * atr + spread_dist, max(1.20 * atr + spread_dist, struct_sl_dist))
-
-                    min_target_rr = 2.0
-
-                    asym_rr = 2.8
-
-                elif is_gold:
-
-                    sl_dist = min(14.0 + spread_dist, max(8.0 + spread_dist, struct_sl_dist))
-
-                    min_target_rr = 2.0
-
-                    asym_rr = 3.0
-
-                else:
-
-                    sl_dist = min(2.20 * atr + spread_dist, max(1.25 * atr + spread_dist, struct_sl_dist))
-
-                    min_target_rr = 2.0
-
-                    asym_rr = 2.8
-
-            else:  # SWING
-
-                if is_gold:
-
-                    # The old \-12 clamp put the stop INSIDE one H1 candle's normal
-
-                    # range on a volatile gold session (H1 ATR alone reaches \+);
-
-                    # every retest of the anchor zone then grazes the stop out.
-
-                    # Stops now scale with gold's realized volatility, with a
-
-                    # small-account ceiling of \ instead of a fixed \ cap.
-
-                    max_swing_sl = min(max(18.0, 0.5 * atr), max(9.0, 1.5 * atr))  # ceiling scales with the style's ATR
-
-                    min_target_rr = 2.0 if is_ranging else 2.5
-
-                    asym_rr = 2.5 if is_ranging else 3.8
-
-                elif is_crypto:
-
-                    if "ETH" in sym_name and "ETHBTC" not in sym_name:
-
-                        max_swing_sl = min(32.0, max(18.0, 1.40 * atr))
-
-                    elif "BTC" in sym_name:
-
-                        max_swing_sl = min(750.0, max(400.0, 1.40 * atr))
-
-                    else:
-
-                        max_swing_sl = cfg.sl_atr_multiplier * atr
-
-                    min_target_rr = max(2.0, cfg.min_target_rr) if not is_ranging else max(1.8, cfg.min_target_rr - 0.2)
-
-                    asym_rr = cfg.asym_rr if not is_ranging else max(2.5, cfg.asym_rr - 0.5)
-
-                else:
-
-                    max_swing_sl = max(cfg.sl_atr_multiplier * atr, 1.80 * atr)
-
-                    min_target_rr = max(2.0, cfg.min_target_rr) if not is_ranging else max(1.8, cfg.min_target_rr - 0.2)
-
-                    asym_rr = cfg.asym_rr if not is_ranging else max(2.5, cfg.asym_rr - 0.5)
-
-
-
-                if "ETHBTC" in sym_name:
-
-                    min_floor_sl = max(1.50 * atr + spread_dist, 0.00030)
-
-                else:
-
-                    min_floor_sl = max(1.50 * atr + spread_dist, 3.5 * spread_dist)
-
-
-
-                sl_dist = min(max_swing_sl + spread_dist, max(min_floor_sl, struct_sl_dist))
-
-
-
-            # Floor is derived from current conditions: >=3.5x spread and style-scaled ATR to protect against noise
-
-            if is_gold:
-
-                min_sl_dist = max(3.5 * spread_dist, 7.0, min(13.0, 0.75 * atr + spread_dist))
-
-            else:
-
-                atr_floor_mult = 0.60 if style == "SCALP" else (1.10 if style in ("DAY_TRADING", "DAY", "INTRADAY") else 1.55)
-
-                min_sl_dist = max(3.5 * spread_dist, atr_floor_mult * atr + spread_dist)
-
-            if is_silver:
-
-                min_sl_dist = max(min_sl_dist, 0.35)
-
-            elif is_oil:
-
-                min_sl_dist = max(min_sl_dist, 0.65)
-
-            elif is_crypto:
-
-                if "ETHBTC" in sym_name:
-
-                    min_crypto_pts = max(3.5 * spread_dist, 0.00030)
-
-                elif "ETH" in sym_name:
-
-                    eth_base_floor = 10.0 if "SCALP" in style.upper() else (20.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 30.0)
-
-                    min_crypto_pts = max(3.5 * spread_dist, 1.20 * atr, eth_base_floor)
-
-                elif "BTC" in sym_name:
-
-                    btc_base_floor = 300.0 if "SCALP" in style.upper() else 450.0
-
-                    min_crypto_pts = max(3.5 * spread_dist, 1.20 * atr, btc_base_floor)
-
-                else:
-
-                    min_crypto_pts = 2.50
-
-                min_sl_dist = max(min_sl_dist, min_crypto_pts)
-
-
-
-            sl_dist = max(sl_dist, min_sl_dist)
-
-            if is_gold and style in ("SCALP", "DAY_TRADING", "DAY", "INTRADAY"):
-
-                # $12 keeps a 0.01-lot gold scalp/day stop inside the small-account risk tier.
-                # SWING/H4/D1 keep the ATR ceiling: $12 is ~0.7x H1 ATR (one normal H1 bar), so a
-                # capped swing stop was noise; sizing refuses a swing stop the min lot can't afford.
-                sl_dist = min(sl_dist, 12.0 + spread_dist)
-
-            elif is_silver:
-
-                sl_dist = min(sl_dist, 0.85 + spread_dist)
-
-            elif is_crypto:
-
-                if "ETH" in sym_name and "ETHBTC" not in sym_name:
-
-                    max_eth_sl = 18.0 if "SCALP" in style.upper() else (28.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 38.0)
-
-                    sl_dist = min(sl_dist, max_eth_sl + spread_dist)
-
-                elif "BTC" in sym_name:
-
-                    max_btc_sl = 550.0 if "SCALP" in style.upper() else (850.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 1200.0)
-
-                    sl_dist = min(sl_dist, max_btc_sl + spread_dist)
-
-            sl_price = round(entry_price + sl_dist, digits)
-
-            risk_dist = abs(sl_price - entry_price)
-
-
-
-            # 3. Liquidity-Anchored Dynamic Take Profit with Spread Buffering & Front-Running
-
-            # In MT5, closing a SELL position requires a BUY TO COVER at the ASK price (ASK = BID + SPREAD).
-
-            # Charts display the BID price. Opposing structural targets (t) are identified from BID.
-
-            # Adding spread_dist + front_run_buffer ensures that when BID reaches the front-run zone,
-
-            # ASK cleanly fills the TP without requiring price to plunge below support by the full spread.
-
-            base_buffer = max(pip_size * 2.5, spread_dist * 1.5, atr * 0.12)
-
-            if is_gold:
-
-                front_run_buffer = max(base_buffer, 0.35, atr * 0.15)
-
-            elif is_crypto:
-
-                front_run_buffer = max(base_buffer, c_price * 0.0008, atr * 0.15)
-
-            elif is_forex:
-
-                front_run_buffer = max(base_buffer, pip_size * 3.0)
-
-            else:
-
-                front_run_buffer = base_buffer
-
-
-
-            opposing_targets = []
-
-            if 0 < st.demand_zone[1] < entry_price:
-
-                opposing_targets.append(st.demand_zone[1])
-
-            if 0 < st.demand_zone[0] < entry_price:
-
-                opposing_targets.append(st.demand_zone[0])
-
-
-
-            for ob in st.order_blocks:
-
-                if ob.get("type") == "BULLISH_ORDER_BLOCK" and 0 < ob.get("high", 0) < entry_price and not ob.get("mitigated", False):
-
-                    opposing_targets.append(float(ob.get("high", 0)))
-
-
-
-            for fvg in st.fair_value_gaps:
-
-                if fvg.get("type") == "BULLISH_FVG" and 0 < fvg.get("top", 0) < entry_price and not fvg.get("mitigated", False):
-
-                    opposing_targets.append(float(fvg.get("top", 0)))
-
-
-
-            if 0 < context.liquidity.sell_side_liquidity < entry_price:
-
-                opposing_targets.append(float(context.liquidity.sell_side_liquidity))
-
-
-
-            for p in getattr(context.liquidity, "liquidity_pools", []):
-
-                if p.get("type") == "SELL_SIDE_LIQUIDITY" and 0 < p.get("price", 0) < entry_price:
-
-                    opposing_targets.append(float(p["price"]))
-
-
-
-            for kl in getattr(st, "key_levels", []):
-
-                if 0 < kl.get("price", 0) < entry_price:
-
-                    opposing_targets.append(float(kl["price"]))
-
-
-
-            # Filter targets offering at least min_target_rr after spread buffer and front-running
-
-            valid_targets = [t for t in opposing_targets if (entry_price - (t + front_run_buffer + spread_dist)) >= (risk_dist * min_target_rr)]
-
-
-
-            if valid_targets:
-
-                target_cand = max(valid_targets)
-
-                front_run_target = min(entry_price - (risk_dist * min_target_rr), target_cand + front_run_buffer + spread_dist)
-
-                max_tp_mult = asym_rr * (1.25 if is_strong_trend else (0.85 if is_ranging else 1.0))
-
-                # front_run_target already carries the spread; measure tp_dist WITHOUT it, because
-                # the final tp_price below adds spread_dist once (it was subtracted twice before).
-                tp_dist = min(entry_price - front_run_target + spread_dist, risk_dist * max_tp_mult)
-
-                tp_price = round(entry_price - tp_dist + spread_dist, digits)
-
-            else:
-
-                tp_dist = risk_dist * (2.2 if is_ranging else (asym_rr * (1.10 if is_strong_trend else 1.0)))
-
-                tp_price = round(entry_price - tp_dist + spread_dist, digits)
-
-
-
-            # Ensure valid sell TP below entry and strictly positive with asset percentage bounds
-            is_scalp = "SCALP" in str(style).upper()
-            if is_crypto:
-                max_sell_drop_pct = 0.20 if not is_scalp else 0.05
-            elif is_gold:
-                max_sell_drop_pct = 0.05 if not is_scalp else 0.015
-            elif is_index:
-                max_sell_drop_pct = 0.06 if not is_scalp else 0.02
-            else: # Forex
-                max_sell_drop_pct = 0.035 if not is_scalp else 0.01
-
-            min_floor = max(pip_size * 10, entry_price * (1.0 - max_sell_drop_pct))
-            max_tp_dist = round(entry_price * max_sell_drop_pct, digits)
-            tp_dist = min(tp_dist, max_tp_dist)
-            tp_price = round(entry_price - tp_dist + spread_dist, digits)
-
-            if tp_price >= entry_price or tp_price <= min_floor:
-                tp_price = round(max(min_floor, entry_price - max(min(tp_dist, max_tp_dist), pip_size * 5)), digits)
-                if tp_price >= entry_price or tp_price <= 0:
-                    tp_price = round(max(pip_size * 10, entry_price * 0.80), digits)
-            tp_dist = abs(entry_price - tp_price)
-            rr_ratio = round(tp_dist / (risk_dist + 1e-9), 2)
-
-            # 4. Adaptive 3-Tier Milestone Targets (TP1, TP2, TP3)
-            # TP1: Initial scale-out milestone anchored to style & regime-calibrated fast_cash_r
-            target_fast_cash_r = sp.fast_cash_r if not is_ranging else min(sp.fast_cash_r, 1.00)
-            minor_support = [t for t in opposing_targets if tp_price < (t + front_run_buffer + spread_dist) <= entry_price - (risk_dist * (target_fast_cash_r * 0.85))]
-            if minor_support:
-                first_target_price = round(max(minor_support) + front_run_buffer + spread_dist, digits)
-            else:
-                fc_mult = (target_fast_cash_r * 0.90) if (is_forex and any(k in sym_name for k in ["AUD", "CHF"])) else target_fast_cash_r
-                first_target_price = round(entry_price - (risk_dist * fc_mult) + spread_dist, digits)
-
-            if first_target_price >= entry_price or first_target_price <= 0:
-                first_target_price = round(max(pip_size * 10, entry_price - (risk_dist * target_fast_cash_r * 0.8)), digits)
-                if first_target_price <= 0 or first_target_price >= entry_price:
-                    first_target_price = round(max(pip_size * 10, entry_price * 0.75), digits)
-
-            tp1_price = first_target_price
-            tp2_price = tp_price
-
-            # TP3: Macro extension / runner target at +3.0R to +4.5R+ (higher liquidity pool or expansion)
-            extended_targets = [t for t in opposing_targets if 0 < (t + front_run_buffer + spread_dist) < tp_price]
-            if extended_targets:
-                tp3_price = round(max(extended_targets) + front_run_buffer + spread_dist, digits)
-            else:
-                tp3_mult = max(3.0, (2.2 if is_ranging else asym_rr) * (1.5 if is_strong_trend else 1.35))
-                tp3_price = round(entry_price - (risk_dist * tp3_mult) + spread_dist, digits)
-            if tp3_price >= entry_price or tp3_price <= 0:
-                tp3_price = round(max(pip_size * 10, entry_price * 0.25), digits)
-
-            # Enforce SELL monotonicity: entry_price > tp1_price > tp2_price > tp3_price > 0.0
-            if tp1_price is None or tp1_price >= entry_price or tp1_price <= tp2_price:
-                tp1_price = round(entry_price - max(pip_size * 5, abs(entry_price - tp2_price) * 0.5), digits)
-            if tp3_price is None or tp3_price >= tp2_price or tp3_price <= 0:
-                tp3_price = round(max(pip_size * 5, tp2_price - max(pip_size * 5, abs(entry_price - tp2_price) * 0.5)), digits)
+            as_limit_price, entry_price = self._levels_sell_entry(st, c_price, atr, digits, pip_size, context)
+            min_target_rr, asym_rr, sl_price, risk_dist = self._levels_sell_stop(
+                st, entry_price, context, atr, is_gold, is_crypto, effective_buffer, spread_dist,
+                is_strong_trend, is_ranging, style, is_index, is_forex, cfg, sym_name, is_silver, is_oil,
+                digits
+            )
+            front_run_buffer, opposing_targets, tp_dist, tp_price, rr_ratio = self._levels_sell_targets(
+                pip_size, spread_dist, atr, is_gold, is_crypto, c_price, is_forex, st, entry_price, context,
+                risk_dist, min_target_rr, asym_rr, is_strong_trend, digits, is_ranging, style, is_index
+            )
+            first_target_price, tp1_price, tp2_price, tp3_price = self._levels_sell_tp_tiers(
+                sp, is_ranging, opposing_targets, tp_price, front_run_buffer, spread_dist, entry_price,
+                risk_dist, digits, is_forex, sym_name, pip_size, asym_rr, is_strong_trend
+            )
 
 
 
@@ -1759,6 +738,1105 @@ class DynamicRiskAndLevelsEngine:
 
 
         return base_result
+
+    def _levels_buy_entry(self, st, c_price, atr, digits, pip_size, context):
+        """BUY: OTE / FVG limit entry and the market entry price."""
+
+        # Determine impulse swing boundaries for OTE retracement
+
+        sw_low = float(getattr(st, "swing_low", 0.0) or 0.0)
+
+        candidate_lows = [sw_low] if 0 < sw_low < c_price else []
+
+        if st.demand_zone[0] > 0 and st.demand_zone[0] < c_price:
+
+            candidate_lows.append(float(st.demand_zone[0]))
+
+        if st.demand_zone[1] > 0 and st.demand_zone[1] < c_price:
+
+            candidate_lows.append(float(st.demand_zone[1]))
+
+        for ob in getattr(st, "order_blocks", []):
+
+            if ob.get("type") == "BULLISH_ORDER_BLOCK" and 0 < ob.get("low", 0) < c_price and not ob.get("mitigated", False):
+
+                candidate_lows.append(float(ob["low"]))
+
+        ch_low = float(getattr(st, "channel_lower", 0.0) or 0.0)
+
+        if 0 < ch_low < c_price:
+
+            candidate_lows.append(ch_low)
+
+
+
+        ref_low = max(candidate_lows) if candidate_lows else (c_price - (1.5 * atr))
+
+        sw_high = float(getattr(st, "swing_high", 0.0) or 0.0)
+
+        ref_high = max(c_price, sw_high if sw_high > 0 else c_price)
+
+        leg_range = max(ref_high - ref_low, atr * 0.5)
+
+
+
+        # 62% - 70.5% OTE retracement (midpoint 66%)
+
+        ote_calc = ref_high - (leg_range * 0.66)
+
+
+
+        # Check for Bullish Fair Value Gap Consequent Encroachment (50% midpoint)
+
+        fvg_ce = None
+
+        for fvg in getattr(st, "fair_value_gaps", []):
+
+            if fvg.get("type") == "BULLISH_FVG" and not fvg.get("mitigated", False):
+
+                top = float(fvg.get("top", 0))
+
+                bot = float(fvg.get("bottom", 0))
+
+                if top > bot > 0 and bot < c_price:
+
+                    fvg_ce = (top + bot) / 2.0
+
+                    break
+
+
+
+        eq_price = ref_low + (0.50 * leg_range)
+
+        if fvg_ce is not None and fvg_ce <= eq_price and fvg_ce < c_price:
+
+            ote_entry = fvg_ce
+
+        else:
+
+            ote_entry = min(ote_calc, eq_price)
+
+
+
+        as_limit_price = round(ote_entry, digits) if (c_price - ote_entry) > (pip_size * 2.0) else None
+
+        entry_price = round(context.ask, digits)
+        return as_limit_price, entry_price
+
+    def _levels_buy_stop(
+        self, st, entry_price, context, atr, is_gold, is_crypto, effective_buffer, spread_dist,
+        is_strong_trend, is_ranging, style, is_index, is_forex, cfg, sym_name, is_silver, is_oil, digits
+    ):
+        """BUY: structure / liquidity stop anchors, SCALP and metal floors, final stop price."""
+
+
+
+        # Support anchors strictly below entry
+
+        candidate_anchors: List[float] = []
+
+        if st.demand_zone[0] > 0 and st.demand_zone[0] < entry_price:
+
+            candidate_anchors.append(st.demand_zone[0])
+
+        if st.demand_zone[1] > 0 and st.demand_zone[1] < entry_price:
+
+            candidate_anchors.append(st.demand_zone[1])
+
+
+
+        for ob in st.order_blocks:
+
+            if ob.get("type") == "BULLISH_ORDER_BLOCK" and 0 < ob.get("low", 0) < entry_price and not ob.get("mitigated", False):
+
+                candidate_anchors.append(float(ob["low"]))
+
+
+
+        for fvg in st.fair_value_gaps:
+
+            if fvg.get("type") == "BULLISH_FVG" and 0 < fvg.get("bottom", 0) < entry_price and not fvg.get("mitigated", False):
+
+                candidate_anchors.append(float(fvg["bottom"]))
+
+
+
+        # B2: never anchor a stop AT a liquidity pool. Pools exist so they
+
+        # CAN be swept -- that sweep is the very entry trigger. If a sweep
+
+        # has already printed, the stop must sit BEYOND the sweep extreme.
+
+        _liq = context.liquidity
+
+        _pool = float(getattr(_liq, "sell_side_liquidity", 0.0) or 0.0)
+
+        if bool(getattr(_liq, "sweep_detected", False)):
+
+            _beyond = (float(getattr(_liq, "sweep_level", 0.0) or 0.0)
+
+                       - max(float(getattr(_liq, "sweep_magnitude", 0.0) or 0.0), 0.5) * atr)
+
+            if 0 < _beyond < entry_price:
+
+                candidate_anchors.append(_beyond)
+
+        elif 0 < _pool < entry_price:
+
+            _beyond = _pool - (0.5 * atr)
+
+            if 0 < _beyond < entry_price:
+
+                candidate_anchors.append(_beyond)
+
+
+
+        for kl in getattr(st, "key_levels", []):
+
+            if 0 < kl.get("price", 0) < entry_price:
+
+                candidate_anchors.append(float(kl["price"]))
+
+
+
+        if candidate_anchors:
+
+            # Anti-Wick Shield: Nearest structural support boundary max(candidate_anchors) within local breathing room
+
+            max_anchor_dist = 1.20 * atr if (is_gold or is_crypto) else 1.80 * atr
+
+            anchors_in_range = [a for a in candidate_anchors if 0 < (entry_price - a) <= max_anchor_dist]
+
+            anchor = max(anchors_in_range) if anchors_in_range else (entry_price - (0.85 * atr))
+            # B2: the nearest anchor (a demand-zone edge / key level just under entry) used to
+            # win, leaving the stop INSIDE the sell-side pool the sweep hunts. Never above it.
+            _lf = _liquidity_stop_floor(context.liquidity, entry_price, atr, "BUY")
+            if _lf is not None and 0 < (entry_price - _lf) <= max_anchor_dist:
+                anchor = min(anchor, _lf)
+
+            struct_sl_dist = (entry_price - anchor) + effective_buffer + spread_dist
+
+        else:
+
+            struct_sl_dist = atr * (0.85 if is_strong_trend else (1.0 if is_ranging else 0.95)) + effective_buffer + spread_dist
+
+
+
+        # Spread symmetry: the SELL branch below adds `spread_dist` at every one
+
+        # of these sites, because the fill always pays the spread — a BUY enters
+
+        # at the ask and a SELL at the bid, and either stop fills on the far side.
+
+        # The BUY branch used to omit it, which made every BUY stop systematically
+
+        # one spread tighter than the mirrored SELL stop for identical structure.
+
+        # That is a directional asymmetry introduced by an inconsistency, not a
+
+        # trading view, so BUY is widened to match SELL rather than the reverse.
+
+        if style == "SCALP":
+
+            sl_dist = min(1.10 * atr + spread_dist, max(0.65 * atr + spread_dist, struct_sl_dist * 0.60))
+
+            min_target_rr = 1.8
+
+            asym_rr = 2.5
+
+        elif style in ("DAY_TRADING", "DAY", "INTRADAY"):
+
+            if is_index:
+
+                sl_dist = min(2.0 * atr + spread_dist, max(1.20 * atr + spread_dist, struct_sl_dist))
+
+                min_target_rr = 2.0
+
+                asym_rr = 2.8
+
+            elif is_forex:
+
+                sl_dist = min(2.0 * atr + spread_dist, max(1.20 * atr + spread_dist, struct_sl_dist))
+
+                min_target_rr = 2.0
+
+                asym_rr = 2.8
+
+            elif is_gold:
+
+                sl_dist = min(14.0 + spread_dist, max(8.0 + spread_dist, struct_sl_dist))
+
+                min_target_rr = 2.0
+
+                asym_rr = 3.0
+
+            else:
+
+                sl_dist = min(2.20 * atr + spread_dist, max(1.25 * atr + spread_dist, struct_sl_dist))
+
+                min_target_rr = 2.0
+
+                asym_rr = 2.8
+
+        else:  # SWING
+
+            if is_gold:
+
+                # The old \-12 clamp put the stop INSIDE one H1 candle's normal
+
+                # range on a volatile gold session (H1 ATR alone reaches \+);
+
+                # every retest of the anchor zone then grazes the stop out.
+
+                # Stops now scale with gold's realized volatility, with a
+
+                # small-account ceiling of \ instead of a fixed \ cap.
+
+                max_swing_sl = min(max(18.0, 0.5 * atr), max(9.0, 1.5 * atr))  # ceiling scales with the style's ATR
+
+                min_target_rr = 2.0 if is_ranging else 2.5
+
+                asym_rr = 2.5 if is_ranging else 3.8
+
+            elif is_crypto:
+
+                if "ETH" in sym_name and "ETHBTC" not in sym_name:
+
+                    max_swing_sl = min(32.0, max(18.0, 1.40 * atr))
+
+                elif "BTC" in sym_name:
+
+                    max_swing_sl = min(750.0, max(400.0, 1.40 * atr))
+
+                else:
+
+                    max_swing_sl = cfg.sl_atr_multiplier * atr
+
+                min_target_rr = max(2.0, cfg.min_target_rr) if not is_ranging else max(1.8, cfg.min_target_rr - 0.2)
+
+                asym_rr = cfg.asym_rr if not is_ranging else max(2.5, cfg.asym_rr - 0.5)
+
+            else:
+
+                max_swing_sl = max(cfg.sl_atr_multiplier * atr, 1.80 * atr)
+
+                min_target_rr = max(2.0, cfg.min_target_rr) if not is_ranging else max(1.8, cfg.min_target_rr - 0.2)
+
+                asym_rr = cfg.asym_rr if not is_ranging else max(2.5, cfg.asym_rr - 0.5)
+
+
+
+            if "ETHBTC" in sym_name:
+
+                min_floor_sl = max(1.50 * atr + spread_dist, 0.00030)
+
+            else:
+
+                min_floor_sl = max(1.50 * atr + spread_dist, 3.5 * spread_dist)
+
+
+
+            sl_dist = min(max_swing_sl + spread_dist, max(min_floor_sl, struct_sl_dist))
+
+
+
+        # Floor is derived from current conditions: >=3.5x spread and style-scaled ATR to protect against noise
+
+        if is_gold:
+
+            min_sl_dist = max(3.5 * spread_dist, 7.0, min(13.0, 0.75 * atr + spread_dist))
+
+        else:
+
+            atr_floor_mult = 0.60 if style == "SCALP" else (1.10 if style in ("DAY_TRADING", "DAY", "INTRADAY") else 1.55)
+
+            min_sl_dist = max(3.5 * spread_dist, atr_floor_mult * atr + spread_dist)
+
+        if is_silver:
+
+            min_sl_dist = max(min_sl_dist, 0.35)
+
+        elif is_oil:
+
+            min_sl_dist = max(min_sl_dist, 0.65)
+
+        elif is_crypto:
+
+            if "ETHBTC" in sym_name:
+
+                min_crypto_pts = max(3.5 * spread_dist, 0.00030)
+
+            elif "ETH" in sym_name:
+
+                eth_base_floor = 10.0 if "SCALP" in style.upper() else (20.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 30.0)
+
+                min_crypto_pts = max(3.5 * spread_dist, 1.20 * atr, eth_base_floor)
+
+            elif "BTC" in sym_name:
+
+                btc_base_floor = 300.0 if "SCALP" in style.upper() else 450.0
+
+                min_crypto_pts = max(3.5 * spread_dist, 1.20 * atr, btc_base_floor)
+
+            else:
+
+                min_crypto_pts = 2.50
+
+            min_sl_dist = max(min_sl_dist, min_crypto_pts)
+
+
+
+        sl_dist = max(sl_dist, min_sl_dist)
+
+        if is_gold and style in ("SCALP", "DAY_TRADING", "DAY", "INTRADAY"):
+
+            # $12 keeps a 0.01-lot gold scalp/day stop inside the small-account risk tier.
+            # SWING/H4/D1 keep the ATR ceiling: $12 is ~0.7x H1 ATR (one normal H1 bar), so a
+            # capped swing stop was noise; sizing refuses a swing stop the min lot can't afford.
+            sl_dist = min(sl_dist, 12.0 + spread_dist)
+
+        elif is_silver:
+
+            sl_dist = min(sl_dist, 0.85 + spread_dist)
+
+        elif is_crypto:
+
+            if "ETH" in sym_name and "ETHBTC" not in sym_name:
+
+                max_eth_sl = 18.0 if "SCALP" in style.upper() else (28.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 38.0)
+
+                sl_dist = min(sl_dist, max_eth_sl + spread_dist)
+
+            elif "BTC" in sym_name:
+
+                max_btc_sl = 550.0 if "SCALP" in style.upper() else (850.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 1200.0)
+
+                sl_dist = min(sl_dist, max_btc_sl + spread_dist)
+
+        sl_price = round(entry_price - sl_dist, digits)
+
+        risk_dist = abs(sl_price - entry_price)
+        return min_target_rr, asym_rr, sl_price, risk_dist
+
+    def _levels_buy_targets(
+        self, pip_size, spread_dist, atr, is_gold, is_crypto, c_price, is_forex, st, entry_price, context,
+        risk_dist, min_target_rr, asym_rr, is_strong_trend, is_ranging, style, is_index, digits
+    ):
+        """BUY: opposing-liquidity target ladder, TP bound, and the R:R."""
+
+
+
+        # 3. Liquidity-Anchored Dynamic Take Profit with Institutional Front-Running
+
+        # Front-run institutional liquidity barriers & order blocks (SKILL.md §3 & §8)
+
+        # Levels are zones; institutional buying/selling absorbs orders right before the barrier.
+
+        base_buffer = max(pip_size * 2.5, spread_dist * 1.5, atr * 0.12)
+
+        if is_gold:
+
+            front_run_buffer = max(base_buffer, 0.35, atr * 0.15)
+
+        elif is_crypto:
+
+            front_run_buffer = max(base_buffer, c_price * 0.0008, atr * 0.15)
+
+        elif is_forex:
+
+            front_run_buffer = max(base_buffer, pip_size * 3.0)
+
+        else:
+
+            front_run_buffer = base_buffer
+
+
+
+        opposing_targets: List[float] = []
+
+        if st.supply_zone[0] > entry_price:
+
+            opposing_targets.append(st.supply_zone[0])
+
+        if st.supply_zone[1] > entry_price:
+
+            opposing_targets.append(st.supply_zone[1])
+
+
+
+        for ob in st.order_blocks:
+
+            if ob.get("type") == "BEARISH_ORDER_BLOCK" and ob.get("low", 0) > entry_price and not ob.get("mitigated", False):
+
+                opposing_targets.append(float(ob.get("low", 0)))
+
+
+
+        for fvg in st.fair_value_gaps:
+
+            if fvg.get("type") == "BEARISH_FVG" and fvg.get("bottom", 0) > entry_price and not fvg.get("mitigated", False):
+
+                opposing_targets.append(float(fvg.get("bottom", 0)))
+
+
+
+        if context.liquidity.buy_side_liquidity > entry_price:
+
+            opposing_targets.append(float(context.liquidity.buy_side_liquidity))
+
+
+
+        for p in getattr(context.liquidity, "liquidity_pools", []):
+
+            if p.get("type") == "BUY_SIDE_LIQUIDITY" and p.get("price", 0) > entry_price:
+
+                opposing_targets.append(float(p["price"]))
+
+
+
+        for kl in getattr(st, "key_levels", []):
+
+            if kl.get("price", 0) > entry_price:
+
+                opposing_targets.append(float(kl["price"]))
+
+
+
+        # Filter targets offering at least min_target_rr after front-running tuck
+
+        valid_targets = [t for t in opposing_targets if ((t - front_run_buffer) - entry_price) >= (risk_dist * min_target_rr)]
+
+
+
+        if valid_targets:
+
+            target_cand = min(valid_targets)
+
+            front_run_target = max(entry_price + (risk_dist * min_target_rr), target_cand - front_run_buffer)
+
+            # Same ranging cap as the SELL side (BUY/SELL target rules had diverged).
+            max_tp_mult = asym_rr * (1.25 if is_strong_trend else (0.85 if is_ranging else 1.0))
+
+            tp_dist = min(front_run_target - entry_price, risk_dist * max_tp_mult)
+
+        else:
+
+            tp_dist = risk_dist * (2.2 if is_ranging else (asym_rr * (1.10 if is_strong_trend else 1.0)))
+
+
+
+        # Bound BUY TP to realistic percentage moves
+        is_scalp = "SCALP" in str(style).upper()
+        if is_crypto:
+            max_tp_pct = 0.20 if not is_scalp else 0.05
+        elif is_gold:
+            max_tp_pct = 0.05 if not is_scalp else 0.015
+        elif is_index:
+            max_tp_pct = 0.06 if not is_scalp else 0.02
+        else: # Forex
+            max_tp_pct = 0.035 if not is_scalp else 0.01
+
+        max_tp_dist = round(entry_price * max_tp_pct, digits)
+        tp_dist = min(tp_dist, max_tp_dist)
+        tp_price = round(entry_price + tp_dist, digits)
+
+        rr_ratio = round(tp_dist / (risk_dist + 1e-9), 2)
+        return front_run_buffer, opposing_targets, tp_dist, tp_price, rr_ratio
+
+    def _levels_buy_tp_tiers(
+        self, sp, is_ranging, opposing_targets, entry_price, risk_dist, front_run_buffer, tp_price, digits,
+        is_forex, sym_name, asym_rr, is_strong_trend, pip_size
+    ):
+        """BUY: TP1 / TP2 / TP3 milestones and their ordering checks."""
+
+
+
+        # 4. Adaptive 3-Tier Milestone Targets (TP1, TP2, TP3)
+
+        # TP1: Initial scale-out milestone anchored to style & regime-calibrated fast_cash_r
+
+        target_fast_cash_r = sp.fast_cash_r if not is_ranging else min(sp.fast_cash_r, 1.00)
+
+        minor_resistance = [t for t in opposing_targets if entry_price + (risk_dist * (target_fast_cash_r * 0.85)) <= (t - front_run_buffer) < tp_price]
+
+        if minor_resistance:
+
+            first_target_price = round(min(minor_resistance) - front_run_buffer, digits)
+
+        else:
+
+            fc_mult = (target_fast_cash_r * 0.90) if (is_forex and any(k in sym_name for k in ["AUD", "CHF"])) else target_fast_cash_r
+
+            first_target_price = round(entry_price + (risk_dist * fc_mult), digits)
+
+
+
+        tp1_price = first_target_price
+
+        tp2_price = tp_price
+
+
+
+        # TP3: Macro extension / runner target at +3.0R to +4.5R+ (higher liquidity pool or expansion)
+
+        extended_targets = [t for t in opposing_targets if (t - front_run_buffer) > tp_price]
+
+        if extended_targets:
+
+            tp3_price = round(min(extended_targets) - front_run_buffer, digits)
+
+        else:
+
+            tp3_mult = max(3.0, (2.2 if is_ranging else asym_rr) * (1.5 if is_strong_trend else 1.35))
+
+            tp3_price = round(entry_price + (risk_dist * tp3_mult), digits)
+
+        # Enforce BUY monotonicity: entry_price < tp1_price < tp2_price < tp3_price
+        if tp1_price is None or tp1_price <= entry_price or tp1_price >= tp2_price:
+            tp1_price = round(entry_price + max(pip_size * 5, abs(tp2_price - entry_price) * 0.5), digits)
+        if tp3_price is None or tp3_price <= tp2_price:
+            tp3_price = round(tp2_price + max(pip_size * 5, abs(tp2_price - entry_price) * 0.5), digits)
+        return first_target_price, tp1_price, tp2_price, tp3_price
+
+    def _levels_sell_entry(self, st, c_price, atr, digits, pip_size, context):
+        """SELL: OTE / FVG limit entry and the market entry price."""
+
+        # Determine impulse swing boundaries for OTE retracement
+
+        sw_high = float(getattr(st, "swing_high", 0.0) or 0.0)
+
+        candidate_highs = [sw_high] if sw_high > c_price else []
+
+        if st.supply_zone[0] > c_price:
+
+            candidate_highs.append(float(st.supply_zone[0]))
+
+        if st.supply_zone[1] > c_price:
+
+            candidate_highs.append(float(st.supply_zone[1]))
+
+        for ob in getattr(st, "order_blocks", []):
+
+            if ob.get("type") == "BEARISH_ORDER_BLOCK" and ob.get("high", 0) > c_price and not ob.get("mitigated", False):
+
+                candidate_highs.append(float(ob["high"]))
+
+        ch_high = float(getattr(st, "channel_upper", 0.0) or 0.0)
+
+        if ch_high > c_price:
+
+            candidate_highs.append(ch_high)
+
+
+
+        ref_high = min(candidate_highs) if candidate_highs else (c_price + (1.5 * atr))
+
+        sw_low = float(getattr(st, "swing_low", 0.0) or 0.0)
+
+        ref_low = min(c_price, sw_low if sw_low > 0 else c_price)
+
+        leg_range = max(ref_high - ref_low, atr * 0.5)
+
+
+
+        # 62% - 70.5% OTE retracement (midpoint 66%)
+
+        ote_calc = ref_low + (leg_range * 0.66)
+
+
+
+        # Check for Bearish Fair Value Gap Consequent Encroachment (50% midpoint)
+
+        fvg_ce = None
+
+        for fvg in getattr(st, "fair_value_gaps", []):
+
+            if fvg.get("type") == "BEARISH_FVG" and not fvg.get("mitigated", False):
+
+                top = float(fvg.get("top", 0))
+
+                bot = float(fvg.get("bottom", 0))
+
+                if top > bot > 0 and top > c_price:
+
+                    fvg_ce = (top + bot) / 2.0
+
+                    break
+
+
+
+        eq_price = ref_low + (0.50 * leg_range)
+
+        if fvg_ce is not None and fvg_ce >= eq_price and fvg_ce > c_price:
+
+            ote_entry = fvg_ce
+
+        else:
+
+            ote_entry = max(ote_calc, eq_price)
+
+
+
+        as_limit_price = round(ote_entry, digits) if (ote_entry - c_price) > (pip_size * 2.0) else None
+
+        entry_price = round(context.bid, digits)
+        return as_limit_price, entry_price
+
+    def _levels_sell_stop(
+        self, st, entry_price, context, atr, is_gold, is_crypto, effective_buffer, spread_dist,
+        is_strong_trend, is_ranging, style, is_index, is_forex, cfg, sym_name, is_silver, is_oil, digits
+    ):
+        """SELL: structure / liquidity stop anchors, SCALP and metal floors, final stop price."""
+
+
+
+        # Resistance anchors strictly above entry
+
+        candidate_anchors = []
+
+        if st.supply_zone[1] > entry_price:
+
+            candidate_anchors.append(st.supply_zone[1])
+
+        if st.supply_zone[0] > entry_price:
+
+            candidate_anchors.append(st.supply_zone[0])
+
+
+
+        for ob in st.order_blocks:
+
+            if ob.get("type") == "BEARISH_ORDER_BLOCK" and ob.get("high", 0) > entry_price and not ob.get("mitigated", False):
+
+                candidate_anchors.append(float(ob["high"]))
+
+
+
+        for fvg in st.fair_value_gaps:
+
+            if fvg.get("type") == "BEARISH_FVG" and fvg.get("top", 0) > entry_price and not fvg.get("mitigated", False):
+
+                candidate_anchors.append(float(fvg["top"]))
+
+
+
+        # B2 (SELL mirror): stop must sit BEYOND the swept liquidity.
+
+        _liq = context.liquidity
+
+        _pool = float(getattr(_liq, "buy_side_liquidity", 0.0) or 0.0)
+
+        if bool(getattr(_liq, "sweep_detected", False)):
+
+            _beyond = (float(getattr(_liq, "sweep_level", 0.0) or 0.0)
+
+                       + max(float(getattr(_liq, "sweep_magnitude", 0.0) or 0.0), 0.5) * atr)
+
+            if _beyond > entry_price:
+
+                candidate_anchors.append(_beyond)
+
+        elif _pool > entry_price:
+
+            _beyond = _pool + (0.5 * atr)
+
+            if _beyond > entry_price:
+
+                candidate_anchors.append(_beyond)
+
+
+
+        for kl in getattr(st, "key_levels", []):
+
+            if kl.get("price", 0) > entry_price:
+
+                candidate_anchors.append(float(kl["price"]))
+
+
+
+        if candidate_anchors:
+
+            # Anti-Wick Shield: Nearest structural resistance boundary min(candidate_anchors) within local breathing room
+
+            max_anchor_dist = 1.20 * atr if (is_gold or is_crypto) else 1.80 * atr
+
+            anchors_in_range = [a for a in candidate_anchors if 0 < (a - entry_price) <= max_anchor_dist]
+
+            anchor = min(anchors_in_range) if anchors_in_range else (entry_price + (0.85 * atr))
+            _lf = _liquidity_stop_floor(context.liquidity, entry_price, atr, "SELL")
+            if _lf is not None and 0 < (_lf - entry_price) <= max_anchor_dist:
+                anchor = max(anchor, _lf)
+
+            struct_sl_dist = (anchor - entry_price) + effective_buffer + spread_dist
+
+        else:
+
+            struct_sl_dist = atr * (0.85 if is_strong_trend else (1.0 if is_ranging else 0.95)) + effective_buffer + spread_dist
+
+
+
+        if style == "SCALP":
+
+            sl_dist = min(1.10 * atr + spread_dist, max(0.65 * atr + spread_dist, struct_sl_dist * 0.60))
+
+            min_target_rr = 1.8
+
+            asym_rr = 2.5
+
+        elif style in ("DAY_TRADING", "DAY", "INTRADAY"):
+
+            if is_index:
+
+                sl_dist = min(2.0 * atr + spread_dist, max(1.20 * atr + spread_dist, struct_sl_dist))
+
+                min_target_rr = 2.0
+
+                asym_rr = 2.8
+
+            elif is_forex:
+
+                sl_dist = min(2.0 * atr + spread_dist, max(1.20 * atr + spread_dist, struct_sl_dist))
+
+                min_target_rr = 2.0
+
+                asym_rr = 2.8
+
+            elif is_gold:
+
+                sl_dist = min(14.0 + spread_dist, max(8.0 + spread_dist, struct_sl_dist))
+
+                min_target_rr = 2.0
+
+                asym_rr = 3.0
+
+            else:
+
+                sl_dist = min(2.20 * atr + spread_dist, max(1.25 * atr + spread_dist, struct_sl_dist))
+
+                min_target_rr = 2.0
+
+                asym_rr = 2.8
+
+        else:  # SWING
+
+            if is_gold:
+
+                # The old \-12 clamp put the stop INSIDE one H1 candle's normal
+
+                # range on a volatile gold session (H1 ATR alone reaches \+);
+
+                # every retest of the anchor zone then grazes the stop out.
+
+                # Stops now scale with gold's realized volatility, with a
+
+                # small-account ceiling of \ instead of a fixed \ cap.
+
+                max_swing_sl = min(max(18.0, 0.5 * atr), max(9.0, 1.5 * atr))  # ceiling scales with the style's ATR
+
+                min_target_rr = 2.0 if is_ranging else 2.5
+
+                asym_rr = 2.5 if is_ranging else 3.8
+
+            elif is_crypto:
+
+                if "ETH" in sym_name and "ETHBTC" not in sym_name:
+
+                    max_swing_sl = min(32.0, max(18.0, 1.40 * atr))
+
+                elif "BTC" in sym_name:
+
+                    max_swing_sl = min(750.0, max(400.0, 1.40 * atr))
+
+                else:
+
+                    max_swing_sl = cfg.sl_atr_multiplier * atr
+
+                min_target_rr = max(2.0, cfg.min_target_rr) if not is_ranging else max(1.8, cfg.min_target_rr - 0.2)
+
+                asym_rr = cfg.asym_rr if not is_ranging else max(2.5, cfg.asym_rr - 0.5)
+
+            else:
+
+                max_swing_sl = max(cfg.sl_atr_multiplier * atr, 1.80 * atr)
+
+                min_target_rr = max(2.0, cfg.min_target_rr) if not is_ranging else max(1.8, cfg.min_target_rr - 0.2)
+
+                asym_rr = cfg.asym_rr if not is_ranging else max(2.5, cfg.asym_rr - 0.5)
+
+
+
+            if "ETHBTC" in sym_name:
+
+                min_floor_sl = max(1.50 * atr + spread_dist, 0.00030)
+
+            else:
+
+                min_floor_sl = max(1.50 * atr + spread_dist, 3.5 * spread_dist)
+
+
+
+            sl_dist = min(max_swing_sl + spread_dist, max(min_floor_sl, struct_sl_dist))
+
+
+
+        # Floor is derived from current conditions: >=3.5x spread and style-scaled ATR to protect against noise
+
+        if is_gold:
+
+            min_sl_dist = max(3.5 * spread_dist, 7.0, min(13.0, 0.75 * atr + spread_dist))
+
+        else:
+
+            atr_floor_mult = 0.60 if style == "SCALP" else (1.10 if style in ("DAY_TRADING", "DAY", "INTRADAY") else 1.55)
+
+            min_sl_dist = max(3.5 * spread_dist, atr_floor_mult * atr + spread_dist)
+
+        if is_silver:
+
+            min_sl_dist = max(min_sl_dist, 0.35)
+
+        elif is_oil:
+
+            min_sl_dist = max(min_sl_dist, 0.65)
+
+        elif is_crypto:
+
+            if "ETHBTC" in sym_name:
+
+                min_crypto_pts = max(3.5 * spread_dist, 0.00030)
+
+            elif "ETH" in sym_name:
+
+                eth_base_floor = 10.0 if "SCALP" in style.upper() else (20.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 30.0)
+
+                min_crypto_pts = max(3.5 * spread_dist, 1.20 * atr, eth_base_floor)
+
+            elif "BTC" in sym_name:
+
+                btc_base_floor = 300.0 if "SCALP" in style.upper() else 450.0
+
+                min_crypto_pts = max(3.5 * spread_dist, 1.20 * atr, btc_base_floor)
+
+            else:
+
+                min_crypto_pts = 2.50
+
+            min_sl_dist = max(min_sl_dist, min_crypto_pts)
+
+
+
+        sl_dist = max(sl_dist, min_sl_dist)
+
+        if is_gold and style in ("SCALP", "DAY_TRADING", "DAY", "INTRADAY"):
+
+            # $12 keeps a 0.01-lot gold scalp/day stop inside the small-account risk tier.
+            # SWING/H4/D1 keep the ATR ceiling: $12 is ~0.7x H1 ATR (one normal H1 bar), so a
+            # capped swing stop was noise; sizing refuses a swing stop the min lot can't afford.
+            sl_dist = min(sl_dist, 12.0 + spread_dist)
+
+        elif is_silver:
+
+            sl_dist = min(sl_dist, 0.85 + spread_dist)
+
+        elif is_crypto:
+
+            if "ETH" in sym_name and "ETHBTC" not in sym_name:
+
+                max_eth_sl = 18.0 if "SCALP" in style.upper() else (28.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 38.0)
+
+                sl_dist = min(sl_dist, max_eth_sl + spread_dist)
+
+            elif "BTC" in sym_name:
+
+                max_btc_sl = 550.0 if "SCALP" in style.upper() else (850.0 if any(x in style.upper() for x in ("DAY", "INTRADAY")) else 1200.0)
+
+                sl_dist = min(sl_dist, max_btc_sl + spread_dist)
+
+        sl_price = round(entry_price + sl_dist, digits)
+
+        risk_dist = abs(sl_price - entry_price)
+        return min_target_rr, asym_rr, sl_price, risk_dist
+
+    def _levels_sell_targets(
+        self, pip_size, spread_dist, atr, is_gold, is_crypto, c_price, is_forex, st, entry_price, context,
+        risk_dist, min_target_rr, asym_rr, is_strong_trend, digits, is_ranging, style, is_index
+    ):
+        """SELL: opposing-liquidity target ladder, TP bound, and the R:R."""
+
+
+
+        # 3. Liquidity-Anchored Dynamic Take Profit with Spread Buffering & Front-Running
+
+        # In MT5, closing a SELL position requires a BUY TO COVER at the ASK price (ASK = BID + SPREAD).
+
+        # Charts display the BID price. Opposing structural targets (t) are identified from BID.
+
+        # Adding spread_dist + front_run_buffer ensures that when BID reaches the front-run zone,
+
+        # ASK cleanly fills the TP without requiring price to plunge below support by the full spread.
+
+        base_buffer = max(pip_size * 2.5, spread_dist * 1.5, atr * 0.12)
+
+        if is_gold:
+
+            front_run_buffer = max(base_buffer, 0.35, atr * 0.15)
+
+        elif is_crypto:
+
+            front_run_buffer = max(base_buffer, c_price * 0.0008, atr * 0.15)
+
+        elif is_forex:
+
+            front_run_buffer = max(base_buffer, pip_size * 3.0)
+
+        else:
+
+            front_run_buffer = base_buffer
+
+
+
+        opposing_targets = []
+
+        if 0 < st.demand_zone[1] < entry_price:
+
+            opposing_targets.append(st.demand_zone[1])
+
+        if 0 < st.demand_zone[0] < entry_price:
+
+            opposing_targets.append(st.demand_zone[0])
+
+
+
+        for ob in st.order_blocks:
+
+            if ob.get("type") == "BULLISH_ORDER_BLOCK" and 0 < ob.get("high", 0) < entry_price and not ob.get("mitigated", False):
+
+                opposing_targets.append(float(ob.get("high", 0)))
+
+
+
+        for fvg in st.fair_value_gaps:
+
+            if fvg.get("type") == "BULLISH_FVG" and 0 < fvg.get("top", 0) < entry_price and not fvg.get("mitigated", False):
+
+                opposing_targets.append(float(fvg.get("top", 0)))
+
+
+
+        if 0 < context.liquidity.sell_side_liquidity < entry_price:
+
+            opposing_targets.append(float(context.liquidity.sell_side_liquidity))
+
+
+
+        for p in getattr(context.liquidity, "liquidity_pools", []):
+
+            if p.get("type") == "SELL_SIDE_LIQUIDITY" and 0 < p.get("price", 0) < entry_price:
+
+                opposing_targets.append(float(p["price"]))
+
+
+
+        for kl in getattr(st, "key_levels", []):
+
+            if 0 < kl.get("price", 0) < entry_price:
+
+                opposing_targets.append(float(kl["price"]))
+
+
+
+        # Filter targets offering at least min_target_rr after spread buffer and front-running
+
+        valid_targets = [t for t in opposing_targets if (entry_price - (t + front_run_buffer + spread_dist)) >= (risk_dist * min_target_rr)]
+
+
+
+        if valid_targets:
+
+            target_cand = max(valid_targets)
+
+            front_run_target = min(entry_price - (risk_dist * min_target_rr), target_cand + front_run_buffer + spread_dist)
+
+            max_tp_mult = asym_rr * (1.25 if is_strong_trend else (0.85 if is_ranging else 1.0))
+
+            # front_run_target already carries the spread; measure tp_dist WITHOUT it, because
+            # the final tp_price below adds spread_dist once (it was subtracted twice before).
+            tp_dist = min(entry_price - front_run_target + spread_dist, risk_dist * max_tp_mult)
+
+            tp_price = round(entry_price - tp_dist + spread_dist, digits)
+
+        else:
+
+            tp_dist = risk_dist * (2.2 if is_ranging else (asym_rr * (1.10 if is_strong_trend else 1.0)))
+
+            tp_price = round(entry_price - tp_dist + spread_dist, digits)
+
+
+
+        # Ensure valid sell TP below entry and strictly positive with asset percentage bounds
+        is_scalp = "SCALP" in str(style).upper()
+        if is_crypto:
+            max_sell_drop_pct = 0.20 if not is_scalp else 0.05
+        elif is_gold:
+            max_sell_drop_pct = 0.05 if not is_scalp else 0.015
+        elif is_index:
+            max_sell_drop_pct = 0.06 if not is_scalp else 0.02
+        else: # Forex
+            max_sell_drop_pct = 0.035 if not is_scalp else 0.01
+
+        min_floor = max(pip_size * 10, entry_price * (1.0 - max_sell_drop_pct))
+        max_tp_dist = round(entry_price * max_sell_drop_pct, digits)
+        tp_dist = min(tp_dist, max_tp_dist)
+        tp_price = round(entry_price - tp_dist + spread_dist, digits)
+
+        if tp_price >= entry_price or tp_price <= min_floor:
+            tp_price = round(max(min_floor, entry_price - max(min(tp_dist, max_tp_dist), pip_size * 5)), digits)
+            if tp_price >= entry_price or tp_price <= 0:
+                tp_price = round(max(pip_size * 10, entry_price * 0.80), digits)
+        tp_dist = abs(entry_price - tp_price)
+        rr_ratio = round(tp_dist / (risk_dist + 1e-9), 2)
+        return front_run_buffer, opposing_targets, tp_dist, tp_price, rr_ratio
+
+    def _levels_sell_tp_tiers(
+        self, sp, is_ranging, opposing_targets, tp_price, front_run_buffer, spread_dist, entry_price,
+        risk_dist, digits, is_forex, sym_name, pip_size, asym_rr, is_strong_trend
+    ):
+        """SELL: TP1 / TP2 / TP3 milestones and their ordering checks."""
+
+        # 4. Adaptive 3-Tier Milestone Targets (TP1, TP2, TP3)
+        # TP1: Initial scale-out milestone anchored to style & regime-calibrated fast_cash_r
+        target_fast_cash_r = sp.fast_cash_r if not is_ranging else min(sp.fast_cash_r, 1.00)
+        minor_support = [t for t in opposing_targets if tp_price < (t + front_run_buffer + spread_dist) <= entry_price - (risk_dist * (target_fast_cash_r * 0.85))]
+        if minor_support:
+            first_target_price = round(max(minor_support) + front_run_buffer + spread_dist, digits)
+        else:
+            fc_mult = (target_fast_cash_r * 0.90) if (is_forex and any(k in sym_name for k in ["AUD", "CHF"])) else target_fast_cash_r
+            first_target_price = round(entry_price - (risk_dist * fc_mult) + spread_dist, digits)
+
+        if first_target_price >= entry_price or first_target_price <= 0:
+            first_target_price = round(max(pip_size * 10, entry_price - (risk_dist * target_fast_cash_r * 0.8)), digits)
+            if first_target_price <= 0 or first_target_price >= entry_price:
+                first_target_price = round(max(pip_size * 10, entry_price * 0.75), digits)
+
+        tp1_price = first_target_price
+        tp2_price = tp_price
+
+        # TP3: Macro extension / runner target at +3.0R to +4.5R+ (higher liquidity pool or expansion)
+        extended_targets = [t for t in opposing_targets if 0 < (t + front_run_buffer + spread_dist) < tp_price]
+        if extended_targets:
+            tp3_price = round(max(extended_targets) + front_run_buffer + spread_dist, digits)
+        else:
+            tp3_mult = max(3.0, (2.2 if is_ranging else asym_rr) * (1.5 if is_strong_trend else 1.35))
+            tp3_price = round(entry_price - (risk_dist * tp3_mult) + spread_dist, digits)
+        if tp3_price >= entry_price or tp3_price <= 0:
+            tp3_price = round(max(pip_size * 10, entry_price * 0.25), digits)
+
+        # Enforce SELL monotonicity: entry_price > tp1_price > tp2_price > tp3_price > 0.0
+        if tp1_price is None or tp1_price >= entry_price or tp1_price <= tp2_price:
+            tp1_price = round(entry_price - max(pip_size * 5, abs(entry_price - tp2_price) * 0.5), digits)
+        if tp3_price is None or tp3_price >= tp2_price or tp3_price <= 0:
+            tp3_price = round(max(pip_size * 5, tp2_price - max(pip_size * 5, abs(entry_price - tp2_price) * 0.5)), digits)
+        return first_target_price, tp1_price, tp2_price, tp3_price
 
 
 
