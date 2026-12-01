@@ -320,11 +320,11 @@ class TestTheWireIsConnected:
     """Source assertions on the two ends that no unit test can drive."""
 
     def test_the_verdict_reaches_the_risk_engine(self):
-        src = inspect.getsource(orch_mod.JarvisOrchestrator.run_cycle_for_symbol)
+        src = inspect.getsource(orch_mod.JarvisOrchestrator._cycle_authorize_entry)
         assert "entry_authorized_override=entry_override" in src
 
     def test_the_verdict_comes_from_the_policy(self):
-        src = inspect.getsource(orch_mod.JarvisOrchestrator.run_cycle_for_symbol)
+        src = inspect.getsource(orch_mod.JarvisOrchestrator._cycle_authorize_entry)
         assert "_calibrated_entry_decision(" in src
 
     def test_the_hard_guards_do_not_key_on_the_legacy_verdict(self):
@@ -336,12 +336,12 @@ class TestTheWireIsConnected:
         # *closes an opposing live trade*, an aggressive act that should stay
         # keyed to the legacy EXECUTE verdict until the calibrated policy has
         # earned execution authority there too.
-        src = inspect.getsource(orch_mod.JarvisOrchestrator.run_cycle_for_symbol)
+        src = inspect.getsource(orch_mod.JarvisOrchestrator._cycle_authorize_entry)
         guard_block = src[src.index("wants_entry ="):src.index("Institutional Stop-and-Reverse")]
         assert "decision.decision == \"EXECUTE\"" not in guard_block
 
     def test_the_legacy_confidence_floor_does_not_veto_the_policy(self):
-        src = inspect.getsource(orch_mod.JarvisOrchestrator.run_cycle_for_symbol)
+        src = inspect.getsource(orch_mod.JarvisOrchestrator._cycle_authorize_entry)
         # The calibrated branch must be tried before the MIN_CONFIDENCE branch,
         # or the unvalidated floor vetoes the validated replacement.
         assert src.index("entry_dec is not None") < src.index("MIN_CONFIDENCE:")
