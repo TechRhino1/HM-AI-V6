@@ -84,6 +84,59 @@ def test_shadow_closes_at_the_stop(tmp_path, monkeypatch):
     assert t.state["open"] is None and row["stopped"] is True and row["exit_bid"] == stop - 1.0
 
 
+def test_real_entry_sends_the_min_lot_with_the_account_sized_stop(monkeypatch, tmp_path):
+    """The real layer must send exactly what the stop study priced: 0.01 lot, stop = ask*(1-stop_pct)."""
+    from jarvis.forward_tests import research_leads
+    from jarvis.risk.position_sizing import PositionSizer
+
+    spec = {"name": ga.SYMBOL, "trade_contract_size": 100.0, "volume_min": 0.01, "volume_max": 50.0,
+            "volume_step": 0.001, "point": 0.01, "digits": 2, "trade_tick_value": 1.0, "trade_tick_size": 0.01}
+
+    class Client:
+        def get_open_positions(self):
+            return []
+
+        def get_account_snapshot(self):
+            return SimpleNamespace(equity=449.0, balance=449.0)
+
+        def get_symbol_trading_spec(self, symbol):
+            return dict(spec)
+
+    orch = SimpleNamespace(
+        mt5_client=Client(),
+        circuit_breaker=SimpleNamespace(check_status=lambda: {"active": False}),
+        drawdown_guard=SimpleNamespace(check_limits=lambda equity, balance: {"passed": True}),
+    )
+    sent = {}
+    monkeypatch.setattr(research_leads, "gated_forward_entry",
+                        lambda o, sym, side, lots, stop, tp, ref, **kw:
+                        sent.update(sym=sym, side=side, lots=lots, stop=stop, tp=tp, ref=ref, **kw)
+                        or {"status": "FILLED"})
+    t = ga.GoldAsiaForwardTest(orch, state_dir=str(tmp_path))
+    ask, stop_pct = 3600.30, ga.stop_pct_for_equity(449.0, 3600.30, spec)
+    t._real_entry(ask, stop_pct)
+    assert sent["sym"] == ga.SYMBOL and sent["side"] == "BUY" and sent["comment"] == ga.TAG
+    assert sent["lots"] == 0.01 and sent["tp"] == 0.0
+    assert sent["stop"] == ask * (1 - stop_pct)
+    risk_usd = (ask - sent["stop"]) * sent["lots"] * spec["trade_contract_size"]
+    assert 0.0 < risk_usd <= 0.035 * 449.0                       # inside the gold min-lot cap
+
+
+def test_real_entry_is_skipped_when_no_stop_fits(monkeypatch, tmp_path):
+    """stop_pct == 0 (even the tightest stop breaches the cap) must not send an order."""
+    from jarvis.forward_tests import research_leads
+    calls = []
+    monkeypatch.setattr(research_leads, "gated_forward_entry", lambda *a, **k: calls.append(a))
+    orch = SimpleNamespace(mt5_client=SimpleNamespace(
+        get_open_positions=lambda: [],
+        get_account_snapshot=lambda: SimpleNamespace(equity=100.0, balance=100.0),
+        get_symbol_trading_spec=lambda s: {"trade_contract_size": 100.0, "volume_min": 0.01}),
+        circuit_breaker=SimpleNamespace(check_status=lambda: {"active": False}),
+        drawdown_guard=SimpleNamespace(check_limits=lambda e, b: {"passed": True}))
+    ga.GoldAsiaForwardTest(orch, state_dir=str(tmp_path))._real_entry(3600.30, 0.0)
+    assert calls == []
+
+
 def test_off_unless_switched_on(monkeypatch):
     from jarvis.config.settings import SETTINGS
     monkeypatch.setattr(SETTINGS.forward_tests, "gold_asia", False, raising=False)
