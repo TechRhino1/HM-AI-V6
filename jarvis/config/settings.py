@@ -300,6 +300,110 @@ _BOUNDS = {
 }
 
 
+_TRUTHY = {"1", "true", "yes", "on"}
+_SKIP = object()
+
+
+def _truthy(v: Any) -> bool:
+    return str(v).strip().lower() in _TRUTHY
+
+
+def _flag(v: Any) -> bool:
+    """A JSON bool as-is, anything else through the truthy-string test."""
+    return v if isinstance(v, bool) else _truthy(v)
+
+
+def _not_none(cast):
+    return lambda v: _SKIP if v is None else cast(v)
+
+
+def _one_of(allowed, norm=str.lower):
+    return lambda v: norm(str(v)) if norm(str(v)) in allowed else _SKIP
+
+
+def _only(kind, cast=lambda v: v):
+    return lambda v: cast(v) if isinstance(v, kind) else _SKIP
+
+
+def _non_negative(kind, cast):
+    return lambda v: cast(v) if isinstance(v, kind) and v >= 0 else _SKIP
+
+
+_upper_list = _only(list, lambda v: [str(s).upper() for s in v])
+
+# (json key, attribute, parser, warn). The parser returns the value to set, or _SKIP to keep the
+# current one. warn=True logs a TypeError/ValueError and moves on; warn=False lets it abort the rest
+# of the settings.json load, as it always has for these keys. Every quirk is pinned by
+# tests/test_settings_loader_characterization.py.
+_RISK_KEYS = tuple((key, key, _not_none(cast), True) for key, cast in (
+    ("max_risk_per_trade_pct", float),
+    ("max_portfolio_risk_pct", float),
+    ("max_daily_loss_pct", float),
+    ("max_weekly_loss_pct", float),
+    ("min_lot_max_risk_pct", float),
+    ("max_drawdown_pct", float),
+    ("max_open_positions", int),
+    ("max_symbol_positions", int),
+    ("recovery_channel_enabled", _truthy),
+    ("recovery_risk_pct", float),
+    ("recovery_max_daily_loss_pct", float),
+    ("recovery_max_attempts_per_day", int),
+    ("max_sector_exposure_count", int),
+    ("correlation_scaling_enabled", _truthy),
+    ("correlation_scaling_floor", float),
+    ("breakeven_clears_correlation", _truthy),
+))
+# Read before the first .get(): a non-object "trading" block aborts the load after these.
+_TRADING_KEYS_HEAD = (
+    ("default_mode", "default_mode", _one_of(("live", "paper", "demo")), False),
+    ("allowed_symbols", "symbols", list, False),
+    ("magic_number", "magic_number", int, False),
+    ("primary_timeframe", "primary_timeframe", str, False),
+    ("use_calibrated_entry_policy", "use_calibrated_entry_policy", _flag, False),
+)
+_TRADING_KEYS = (
+    ("exit_mode", "exit_mode", _one_of(("legacy", "institutional_lock")), False),
+    ("auto_tune", "auto_tune", _one_of(AUTO_TUNE_MODES), False),
+    ("trade_style", "trade_style", _one_of(TRADE_STYLES, str.upper), False),
+    ("stand_down_when_no_candidate", "stand_down_when_no_candidate", _only(bool), False),
+    ("probability_layer", "probability_layer", _one_of(("bayes", "logodds")), False),
+    ("disabled_strategies", "disabled_strategies", _upper_list, False),
+    ("scalp_max_spread_to_stop", "scalp_max_spread_to_stop", _non_negative((int, float), float), False),
+    ("scalp_stagnation_minutes", "scalp_stagnation_minutes", _non_negative(int, int), False),
+    ("backtest_per_bar_spread", "backtest_per_bar_spread", _only(bool), False),
+    ("scalp_disabled_strategies", "scalp_disabled_strategies", _upper_list, False),
+    ("exit_hold_symbols", "exit_hold_symbols", _upper_list, False),
+    # lambda: _valid_exit_cells is defined further down the module
+    ("exit_cells", "exit_cells", _only(dict, lambda v: _valid_exit_cells(v)), False),
+    ("calibrated_policy_trader", "calibrated_policy_trader", _flag, False),
+    ("forward_test_modes", "forward_test_modes", _only(list, lambda v: [str(m).strip().lower() for m in v]), False),
+    ("gate_policy_max_soft_fail", "gate_policy_max_soft_fail", int, True),
+    ("gate_policy_min_recent_win_rate", "gate_policy_min_recent_win_rate", float, True),
+    ("max_daily_entries_per_symbol", "max_daily_entries_per_symbol", int, True),
+    ("quarantine_expectancy_r", "quarantine_expectancy_r", float, True),
+    ("quarantine_window", "quarantine_window", int, True),
+)
+_ML_KEYS = tuple((key, key, _not_none(float), True) for key in (
+    "sgd_learning_rate", "sgd_l2_regularization", "brier_score_drift_threshold",
+))
+
+
+def _apply_keys(target: Any, data: Any, table, prefix: str = "") -> None:
+    """Load one settings.json block into `target` through a key table (see above)."""
+    for key, attr, parse, warn in table:
+        if key not in data:
+            continue
+        try:
+            val = parse(data[key])
+        except (TypeError, ValueError) as exc:
+            if not warn:
+                raise
+            logger.warning(f"Ignoring invalid {prefix}{key}={data[key]!r}: {exc}")
+            continue
+        if val is not _SKIP:
+            setattr(target, attr, val)
+
+
 def _load_section(obj: Any, section: str, data: Dict[str, Any]) -> None:
     """Typed, bounded load of one dataclass section; bad values keep the default."""
     for key, raw in (data or {}).items():
@@ -308,7 +412,7 @@ def _load_section(obj: Any, section: str, data: Dict[str, Any]) -> None:
         default = getattr(obj, key)
         try:
             if isinstance(default, bool):
-                val: Any = raw if isinstance(raw, bool) else str(raw).strip().lower() in {"1", "true", "yes", "on"}
+                val: Any = _flag(raw)
             elif isinstance(default, list):
                 if not isinstance(raw, list):
                     logger.warning(f"Ignoring invalid {section}.{key}={raw!r}: expected a list")
@@ -353,35 +457,7 @@ class JarvisConfig:
                 with open(json_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 r_data = data.get("risk", {})
-                # (str-key, attr, caster) — previously only three of these were
-                # read, so editing settings.json silently had no effect for the
-                # rest. Keep the mapping explicit so the contract is obvious.
-                risk_keys = (
-                    ("max_risk_per_trade_pct", "max_risk_per_trade_pct", float),
-                    ("max_portfolio_risk_pct", "max_portfolio_risk_pct", float),
-                    ("max_daily_loss_pct", "max_daily_loss_pct", float),
-                    ("max_weekly_loss_pct", "max_weekly_loss_pct", float),
-                    ("min_lot_max_risk_pct", "min_lot_max_risk_pct", float),
-                    ("max_drawdown_pct", "max_drawdown_pct", float),
-                    ("max_open_positions", "max_open_positions", int),
-                    ("max_symbol_positions", "max_symbol_positions", int),
-                    ("recovery_channel_enabled", "recovery_channel_enabled", lambda v: str(v).strip().lower() in {"1", "true", "yes", "on"}),
-                    ("recovery_risk_pct", "recovery_risk_pct", float),
-                    ("recovery_max_daily_loss_pct", "recovery_max_daily_loss_pct", float),
-                    ("recovery_max_attempts_per_day", "recovery_max_attempts_per_day", int),
-                    ("max_sector_exposure_count", "max_sector_exposure_count", int),
-                    ("correlation_scaling_enabled", "correlation_scaling_enabled", lambda v: str(v).strip().lower() in {"1", "true", "yes", "on"}),
-                    ("correlation_scaling_floor", "correlation_scaling_floor", float),
-                    ("breakeven_clears_correlation", "breakeven_clears_correlation", lambda v: str(v).strip().lower() in {"1", "true", "yes", "on"}),
-                )
-                for json_key, attr, caster in risk_keys:
-                    if json_key in r_data and r_data[json_key] is not None:
-                        try:
-                            setattr(cfg.risk, attr, caster(r_data[json_key]))
-                        except (TypeError, ValueError) as exc:
-                            logger.warning(
-                                f"Ignoring invalid risk.{json_key}={r_data[json_key]!r}: {exc}"
-                            )
+                _apply_keys(cfg.risk, r_data, _RISK_KEYS, "risk.")
                 # `breakeven_atr_trigger` is intentionally NOT loaded: breakeven
                 # timing is owned by jarvis.execution.exit_policy. Warn loudly if
                 # someone still has it in the file so its presence is not mistaken
@@ -393,94 +469,17 @@ class JarvisConfig:
                         "(be_trigger_r, default +2R). Remove the stale key to avoid confusion."
                     )
                 t_data = data.get("trading", {})
-                if "default_mode" in t_data and str(t_data["default_mode"]).lower() in {"live", "paper", "demo"}:
-                    cfg.trading.default_mode = str(t_data["default_mode"]).lower()
-                if "allowed_symbols" in t_data:
-                    cfg.trading.symbols = list(t_data["allowed_symbols"])
-                if "magic_number" in t_data:
-                    cfg.trading.magic_number = int(t_data["magic_number"])
-                if "primary_timeframe" in t_data:
-                    cfg.trading.primary_timeframe = str(t_data["primary_timeframe"])
-                if "use_calibrated_entry_policy" in t_data:
-                    raw = t_data["use_calibrated_entry_policy"]
-                    if isinstance(raw, bool):
-                        cfg.trading.use_calibrated_entry_policy = raw
-                    else:
-                        cfg.trading.use_calibrated_entry_policy = str(raw).strip().lower() in {
-                            "1", "true", "yes", "on",
-                        }
-                if str(t_data.get("exit_mode", "")).lower() in ("legacy", "institutional_lock"):
-                    cfg.trading.exit_mode = str(t_data["exit_mode"]).lower()
-                if str(t_data.get("auto_tune", "")).lower() in AUTO_TUNE_MODES:
-                    cfg.trading.auto_tune = str(t_data["auto_tune"]).lower()
-                if str(t_data.get("trade_style", "")).upper() in TRADE_STYLES:
-                    cfg.trading.trade_style = str(t_data["trade_style"]).upper()
-                if isinstance(t_data.get("stand_down_when_no_candidate"), bool):
-                    cfg.trading.stand_down_when_no_candidate = t_data["stand_down_when_no_candidate"]
-                if str(t_data.get("probability_layer", "")).lower() in ("bayes", "logodds"):
-                    cfg.trading.probability_layer = str(t_data["probability_layer"]).lower()
-                if isinstance(t_data.get("disabled_strategies"), list):
-                    cfg.trading.disabled_strategies = [str(s).upper() for s in t_data["disabled_strategies"]]
-                if isinstance(t_data.get("scalp_max_spread_to_stop"), (int, float)) and t_data["scalp_max_spread_to_stop"] >= 0:
-                    cfg.trading.scalp_max_spread_to_stop = float(t_data["scalp_max_spread_to_stop"])
-                if isinstance(t_data.get("scalp_stagnation_minutes"), int) and t_data["scalp_stagnation_minutes"] >= 0:
-                    cfg.trading.scalp_stagnation_minutes = int(t_data["scalp_stagnation_minutes"])
-                if isinstance(t_data.get("backtest_per_bar_spread"), bool):
-                    cfg.trading.backtest_per_bar_spread = t_data["backtest_per_bar_spread"]
-                if isinstance(t_data.get("scalp_disabled_strategies"), list):
-                    cfg.trading.scalp_disabled_strategies = [str(s).upper() for s in t_data["scalp_disabled_strategies"]]
-                if isinstance(t_data.get("exit_hold_symbols"), list):
-                    cfg.trading.exit_hold_symbols = [str(s).upper() for s in t_data["exit_hold_symbols"]]
-                if isinstance(t_data.get("exit_cells"), dict):
-                    cfg.trading.exit_cells = _valid_exit_cells(t_data["exit_cells"])
-                if "calibrated_policy_trader" in t_data:
-                    raw = t_data["calibrated_policy_trader"]
-                    cfg.trading.calibrated_policy_trader = (
-                        raw if isinstance(raw, bool) else str(raw).strip().lower() in {"1", "true", "yes", "on"}
-                    )
-                if "forward_test_modes" in t_data and isinstance(t_data["forward_test_modes"], list):
-                    cfg.trading.forward_test_modes = [str(m).strip().lower() for m in t_data["forward_test_modes"]]
-                if "gate_policy_max_soft_fail" in t_data:
-                    try:
-                        cfg.trading.gate_policy_max_soft_fail = int(t_data["gate_policy_max_soft_fail"])
-                    except (TypeError, ValueError) as exc:
-                        logger.warning(f"Ignoring invalid gate_policy_max_soft_fail={t_data['gate_policy_max_soft_fail']!r}: {exc}")
-                if "gate_policy_min_recent_win_rate" in t_data:
-                    try:
-                        cfg.trading.gate_policy_min_recent_win_rate = float(t_data["gate_policy_min_recent_win_rate"])
-                    except (TypeError, ValueError) as exc:
-                        logger.warning(f"Ignoring invalid gate_policy_min_recent_win_rate={t_data['gate_policy_min_recent_win_rate']!r}: {exc}")
-                if "max_daily_entries_per_symbol" in t_data:
-                    try:
-                        cfg.trading.max_daily_entries_per_symbol = int(t_data["max_daily_entries_per_symbol"])
-                    except (TypeError, ValueError) as exc:
-                        logger.warning(f"Ignoring invalid max_daily_entries_per_symbol={t_data['max_daily_entries_per_symbol']!r}: {exc}")
-                for _qk, _qcast in (("quarantine_expectancy_r", float), ("quarantine_window", int)):
-                    if _qk in t_data:
-                        try:
-                            setattr(cfg.trading, _qk, _qcast(t_data[_qk]))
-                        except (TypeError, ValueError) as exc:
-                            logger.warning(f"Ignoring invalid {_qk}={t_data[_qk]!r}: {exc}")
+                _apply_keys(cfg.trading, t_data, _TRADING_KEYS_HEAD)
+                if not isinstance(t_data, dict):
+                    raise AttributeError(f"'{type(t_data).__name__}' object has no attribute 'get'")
+                _apply_keys(cfg.trading, t_data, _TRADING_KEYS)
                 for _section in ("gates", "verifier", "monitor", "forward_tests", "governance", "monitor_layers"):
                     _sec = data.get(_section, {})
                     if isinstance(_sec, dict):
                         _load_section(getattr(cfg, _section), _section, _sec)
                     else:
                         logger.warning(f"Ignoring config section {_section!r}: expected an object")
-                m_data = data.get("ml", {})
-                ml_keys = (
-                    ("sgd_learning_rate", "sgd_learning_rate", float),
-                    ("sgd_l2_regularization", "sgd_l2_regularization", float),
-                    ("brier_score_drift_threshold", "brier_score_drift_threshold", float),
-                )
-                for json_key, attr, caster in ml_keys:
-                    if json_key in m_data and m_data[json_key] is not None:
-                        try:
-                            setattr(cfg.ml, attr, caster(m_data[json_key]))
-                        except (TypeError, ValueError) as exc:
-                            logger.warning(
-                                f"Ignoring invalid ml.{json_key}={m_data[json_key]!r}: {exc}"
-                            )
+                _apply_keys(cfg.ml, data.get("ml", {}), _ML_KEYS, "ml.")
             except Exception as e:
                 logger.warning(f"Could not load config/settings.json: {e}")
 
@@ -495,9 +494,7 @@ class JarvisConfig:
             cfg.trading.symbols = [s.strip().upper() for s in env_symbols.split(",") if s.strip()]
         env_calibrated = os.environ.get("JARVIS_CALIBRATED_ENTRY")
         if env_calibrated:
-            cfg.trading.use_calibrated_entry_policy = env_calibrated.strip().lower() in {
-                "1", "true", "yes", "on",
-            }
+            cfg.trading.use_calibrated_entry_policy = _truthy(env_calibrated)
         env_risk = os.environ.get("JARVIS_MAX_RISK_PCT")
         if env_risk:
             try:
