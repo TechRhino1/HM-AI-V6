@@ -36,3 +36,4 @@ def test_backtest_per_bar_spread_converts_points_to_pips():
     assert abs(bar_spread_pips({"spread": 12}, eur, 9.9) - 1.2) < 1e-9
     assert bar_spread_pips({}, eur, 9.9) == 9.9                          # no column: the run's median
     assert bar_spread_pips({"spread": float("nan")}, eur, 9.9) == 9.9
+    assert bar_spread_pips({"spread": 0}, eur, 9.9) == 9.9                # XM history: 0 = not recorded

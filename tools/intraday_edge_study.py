@@ -46,7 +46,10 @@ def load(sym: str, data_dir: str) -> Optional[pd.DataFrame]:
         raise SystemExit(f"{sym}: no manifest proving real MT5 data")
     df = pd.read_parquet(files[-1])
     df["time"] = pd.to_datetime(df["time"], utc=True)
-    df["spread_px"] = df["spread"].astype(float) * 10.0 ** (-int(resolve(sym).digits))
+    from tools.strategy_lab import fill_missing_spread      # XM history has years of spread = 0
+    point = 10.0 ** (-int(resolve(sym).digits))
+    df = fill_missing_spread(df, point)
+    df["spread_px"] = df["spread"].astype(float) * point
     return df.set_index("time").sort_index()
 
 

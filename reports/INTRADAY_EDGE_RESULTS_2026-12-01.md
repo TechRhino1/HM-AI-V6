@@ -4,25 +4,30 @@ Pre-registration: `reports/INTRADAY_EDGE_PREREG_2026-12-01.md`. Tool: `tools/int
 Real XM MT5 M5 bars: FX and indices 2011-12-05 → 2026-12-01, BTCUSD from 2013, ETHUSD from 2016,
 SOLUSD from 2021. Holdout 2025-12-01 onward. Net = real per-bar spread + 0.5 pip slippage.
 
+**Corrected 2026-12-01 (after the first results):** XM history records spread = 0 for years on many
+symbols (GER40 to 2021, NAS100/US30/UK100 to 2015, gold and silver to 2018, early crypto), which the first
+run charged as free. Zero spreads are now filled with the symbol's median recorded spread as a fraction
+of price (`strategy_lab.fill_missing_spread`); this only raises cost. Numbers below are the corrected run.
+
 ## Verdict: all three rejected at this broker's costs
 
 | Study | gross train (bp/trade) | net train | net holdout | years net + | Accept |
 |---|---|---|---|---|---|
-| S1 index opening-range breakout (n 9,252 / 1,019) | **+1.84, t +3.35** | +0.16, t +0.29 | +0.96, t +0.61 | 6/11 | no |
+| S1 index opening-range breakout (n 9,252 / 1,019) | **+1.84, t +3.35** | +0.03, t +0.05 | +0.96, t +0.61 | 5/11 | no |
 | S2 London 4pm fix reversal (n 24,760 / 1,791) | **+0.42, t +2.73** | −2.08, t −13.5 | −2.28, t −4.76 | 2/16 | no |
-| S3 crypto 08:00 UTC reversal (n 6,462 / 1,092) | −11.9, t −2.92 | −310.5 | −22.4 | 0/11 | no |
+| S3 crypto 08:00 UTC reversal (n 6,462 / 1,092) | −11.9, t −2.92 | −312.5 | −22.4 | 0/11 | no |
 
 S1 and S2 reproduce the published effects **before costs** on this broker's own prices; XM's spread is
-larger than the effect. S3 has no gross effect here. Early crypto spreads on XM are very wide
-(BTCUSD/ETHUSD train net −345/−441 bp), so S3 would fail even with a gross edge.
+larger than the effect. S3 has no gross effect here, and XM's early crypto spreads are hundreds of bp
+per round trip, so it would fail even with one.
 
 ## Cost what-if (report only; acceptance stays at the real spread)
 
 | Cost vs XM today | S1 net train | S1 net holdout | S1 years + | S1 Accept | S2 net train |
 |---|---|---|---|---|---|
-| 100% | +0.16bp, t +0.29 | +0.96bp | 6/11 | no | −2.08bp |
-| 50% | +1.00bp, t +1.82 | +1.56bp | 8/11 | no | −0.83bp |
-| 25% | +1.42bp, t +2.59 (+0.089R) | +1.86bp | 8/11 | **yes** | −0.21bp |
+| 100% | +0.03bp, t +0.05 | +0.96bp | 5/11 | no | −2.08bp |
+| 50% | +0.93bp, t +1.70 | +1.56bp | 7/11 | no | −0.83bp |
+| 25% | +1.39bp, t +2.53 (+0.086R) | +1.86bp | 8/11 | **yes** | −0.21bp |
 
 The index ORB would pass every pre-registered rule if a round trip cost about a quarter of what XM
 charges today (≈0.4bp all-in, roughly one index point on NAS100). That is an account/venue question,

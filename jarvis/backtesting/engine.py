@@ -37,7 +37,7 @@ def bar_spread_pips(bar, spec, fallback: float) -> float:
         v = float(bar["spread"])
     except (KeyError, TypeError, ValueError):
         return fallback
-    if v != v or v < 0 or not spec.pip_size:
+    if v != v or v <= 0 or not spec.pip_size:   # XM history records 0 where it kept no spread
         return fallback
     return v * 10.0 ** (-int(spec.digits)) / spec.pip_size
 
