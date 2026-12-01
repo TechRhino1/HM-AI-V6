@@ -58,3 +58,30 @@ Deliberately **not** in the plan: renaming packages, moving classes between modu
 ## Cost
 
 Each step takes one ~10-minute suite run plus about 5 minutes of parity grid. Steps 1–8 add up to roughly 2–3 hours of verification time. The work ends as one PR from `refactor/architecture` onto `feat/profit-research`, with one commit per step.
+
+## Result (2026-12-01)
+
+Steps 1–8 are done, one commit each (`42a45dd`..`336e3ad`).
+
+| Method | Lines before → after |
+|---|---|
+| `DecisionEngine.evaluate` | 1,128 → 189 |
+| `DecisionEngine._apply_quality_gate` | 683 → 137 |
+| `DynamicRiskAndLevelsEngine.calculate_levels` | 1,644 → 623 |
+| `JarvisOrchestrator.run_cycle_for_symbol` | 846 → 92 |
+| `PositionMonitorEngine._manage_single_position` | 890 → 68 |
+| `JarvisRequestHandler.do_GET` / `do_POST` | 690 / 671 → 110 / 193 |
+
+Verification:
+- Parity grid (4 symbols × SWING / DAY_TRADING / SCALP): baseline run twice, identical (12 cells, 814 trades); the refactored tree is identical to both.
+- Full suite: 4,703 passed, 0 failed, 17 skipped.
+- `tools/audit_endpoints.py --start-server`: 96/96 UI endpoints dispatched.
+- Every split was made by a script that moves statements verbatim and refuses any cut it cannot prove safe (a name that might be unbound, a closure that would see another binding, an exception handler that reads a moved name); each moved statement re-parses to the original AST.
+
+Where the work differs from the plan:
+- Step 1 added two characterization cases (a non-object `trading` block) before the loader change: a broken loader passed the original 53.
+- Step 4 keeps the MTF refinement block and the HOLD branch inside `calculate_levels`; it splits the BUY and SELL branches.
+- Step 5 and 6 phases that can return early return `PhaseDone(outputs)` (`jarvis/common/phases.py`) when they finish; any other value is the original method's early return, passed on unchanged.
+- Step 6 needed one behaviour change, approved and committed on its own (`e13d876`): `spec = None` when the symbol lookup fails, which used to leave `spec` unbound and crash that position's tick.
+- Step 7 keeps the `if/elif` chain (one line per route, same matching order) instead of a `(matcher, handler)` list; each branch body is now a `_get_*` / `_post_*` method.
+- Two source-pin tests now read the phase method that holds the code they pin (`_phase_post_selection_gates`, `_cycle_authorize_entry`).
