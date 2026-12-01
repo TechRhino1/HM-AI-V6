@@ -28,6 +28,7 @@ from jarvis.application.state_manager import StateManager, GLOBAL_STATE
 from jarvis.application.event_bus import EventBus, GLOBAL_EVENT_BUS
 from jarvis.market.market_context import MarketContextEngine
 from jarvis.market.data_feed import DataFeedEngine
+from jarvis.common.phases import PhaseDone
 
 
 def _style_from_comment(comment) -> str:
@@ -1251,6 +1252,68 @@ class PositionMonitorEngine:
     ):
         # Forward-test positions (comment "FT_...") follow their own pre-registered
         # rules (jarvis/forward_tests); discretionary layers here would change them.
+        _phase_ret = self._pos_refresh_state(pos)
+        if not isinstance(_phase_ret, PhaseDone):
+            return _phase_ret
+        (symbol, canon_sym, is_manual, regime, ctx, c_price, atr, spread, spec, typical_spread,
+         pip_size, digits, new_sl, new_tp, actions) = _phase_ret
+        (effective_manual_mode, new_sl, new_tp, spread_blowout, open_dur_sec,
+         in_grace_period, brake_floor) = self._pos_protocols(
+            pos, is_manual, ctx, c_price, atr, equity, spec, digits, pip_size, new_sl, actions, new_tp,
+            spread, typical_spread, emergency_brake
+        )
+
+        # The brake used to REPLACE everything below (no evaluate_exit, no peak tracking),
+        # freezing the trail during the worst moments. The policy now always runs; the
+        # brake's breakeven is re-applied afterwards as a one-way floor.
+        _run_policy = True
+        if _run_policy:
+            _phase_ret = self._pos_partials_and_shield(
+                pos, atr, pip_size, in_grace_period, is_manual, effective_manual_mode, symbol, regime,
+                c_price, spec, digits, new_sl, actions, ctx, open_dur_sec
+            )
+            if not isinstance(_phase_ret, PhaseDone):
+                return _phase_ret
+            spec, new_sl, _lock = _phase_ret
+            _phase_ret = self._pos_exit_policy(
+                pos, atr, pip_size, spec, regime, symbol, digits, canon_sym, c_price, ctx, new_sl,
+                open_dur_sec, actions
+            )
+            if not isinstance(_phase_ret, PhaseDone):
+                return _phase_ret
+            risk_dist, pos_style, policy, favorable_dist, new_sl = _phase_ret
+            _phase_ret = self._pos_milestones_and_locks(
+                c_price, pos, risk_dist, policy, favorable_dist, digits, pos_style, effective_manual_mode,
+                is_manual, in_grace_period, spread, pip_size, atr, symbol, canon_sym, new_sl, actions, ctx,
+                open_dur_sec
+            )
+            if not isinstance(_phase_ret, PhaseDone):
+                return _phase_ret
+            discretionary, new_sl = _phase_ret
+            new_sl, ml_prob, style, current_r, new_tp = self._pos_ml_adaptation(
+                discretionary, new_sl, pos, ctx, regime, c_price, atr, digits, pip_size, actions, symbol,
+                risk_dist, new_tp, policy
+            )
+            _phase_ret = self._pos_time_decay(
+                pos, style, current_r, _lock, regime, ctx, balance, policy, risk_dist, digits, c_price,
+                new_sl, actions, symbol
+            )
+            if not isinstance(_phase_ret, PhaseDone):
+                return _phase_ret
+            new_sl = _phase_ret[0]
+        _phase_ret = self._pos_broker_clamp(
+            pos, new_sl, symbol, pip_size, spread, c_price, digits, new_tp, spec, brake_floor
+        )
+        if not isinstance(_phase_ret, PhaseDone):
+            return _phase_ret
+        new_sl, new_tp = _phase_ret
+        self._pos_dispatch(
+            new_sl, pos, pip_size, new_tp, is_manual, effective_manual_mode, digits, spread_blowout, actions,
+            ml_prob, c_price, risk_dist, symbol
+        )
+
+    def _pos_refresh_state(self, pos):
+        """Forward-test hand-off, cached context, live price, ATR / spread, starting SL / TP."""
         if str(getattr(pos, "comment", "") or "").startswith("FT_"):
             return
         symbol  = pos.symbol
@@ -1302,6 +1365,16 @@ class PositionMonitorEngine:
         new_sl  = pos.sl
         new_tp  = pos.tp
         actions = []
+        return PhaseDone((
+            symbol, canon_sym, is_manual, regime, ctx, c_price, atr, spread, spec, typical_spread, pip_size,
+            digits, new_sl, new_tp, actions
+        ))
+
+    def _pos_protocols(
+        self, pos, is_manual, ctx, c_price, atr, equity, spec, digits, pip_size, new_sl, actions, new_tp,
+        spread, typical_spread, emergency_brake
+    ):
+        """Manual-trade isolation, spread-blowout flag, grace period and the emergency brake."""
 
         # ── Manual Trade Isolation & Trailing (Master Trader AI Engine) ──────
         effective_manual_mode = self.get_manual_mode(pos.ticket) if is_manual else "ALGO"
@@ -1382,617 +1455,656 @@ class PositionMonitorEngine:
             if new_sl != pos.sl:
                 brake_floor = new_sl
                 actions.append(f"EMERGENCY_BRAKE→BE@{new_sl:.4f}")
+        return (
+            effective_manual_mode, new_sl, new_tp, spread_blowout, open_dur_sec, in_grace_period,
+            brake_floor
+        )
 
-        # The brake used to REPLACE everything below (no evaluate_exit, no peak tracking),
-        # freezing the trail during the worst moments. The policy now always runs; the
-        # brake's breakeven is re-applied afterwards as a one-way floor.
-        _run_policy = True
-        if _run_policy:
-            if pos.ticket not in self._initial_risk_dist:
-                self._recover_open_state(pos, atr, pip_size)
-            # ── 0. Partial Profit-Taking (§B-2 / §B-3, Suppressed in Grace Period) ──
-            if not in_grace_period and (not is_manual or effective_manual_mode in ("AUTO_PILOT", "FULL")) and pos.ticket not in self._partially_closed_tickets:  # split checked at the broker's min lot/step below
-                decision_obj = self.state_manager.latest_decisions.get(symbol)
-                pos_style = self._extract_position_trade_style(pos, atr=atr)
-                reg_name = (regime.primary_regime.value if hasattr(regime, "primary_regime") else str(regime)) if regime else None
-                _p = self._exit_policy.get(pos.ticket) or ExitPolicy.for_symbol(symbol, spec, trade_style=pos_style, regime=reg_name)
-                first_target = _decision_first_target(decision_obj, pos.type, pos_style, pos.open_price)
-                target_pct = self._coerce_positive_float(
-                    getattr(decision_obj, "first_target_volume_pct", None),
-                    default=getattr(_p, "fast_cash_volume_pct", PARTIAL_CLOSE_PCT),
-                )
-                if not (0.0 < target_pct < 1.0):
-                    target_pct = getattr(_p, "fast_cash_volume_pct", PARTIAL_CLOSE_PCT)
-
-                # Frozen 1R: the live stop has already been ratcheted by milestones,
-                # and measuring R against it fired the partial ~5x too early.
-                risk_dist_init = self._initial_risk_dist.get(pos.ticket) or (
-                    abs(pos.open_price - pos.sl) if pos.sl > 0 else (atr * 1.5)
-                )
-                current_r = ((c_price - pos.open_price) if pos.type == "BUY" else (pos.open_price - c_price)) / max(risk_dist_init, 1e-6)
-                p_trigger_r = getattr(_p, "fast_cash_r", PARTIAL_TP_TRIGGER_R)
-                if first_target is None:
-                    first_target = (pos.open_price + (risk_dist_init * p_trigger_r)) if pos.type == "BUY" else (pos.open_price - (risk_dist_init * p_trigger_r))
-
-                is_target_hit = getattr(_p, "profit_locks", True) and ((c_price >= first_target) if pos.type == "BUY" else (c_price <= first_target))
-                if is_target_hit:
-                    spec = self.mt5_client.get_symbol_trading_spec(pos.symbol) if hasattr(self.mt5_client, "get_symbol_trading_spec") else {}
-                    vol_min = spec.get("volume_min", 0.01) if isinstance(spec, dict) else 0.01
-                    vol_step = spec.get("volume_step", 0.01) if isinstance(spec, dict) else 0.01
-                    if not isinstance(vol_min, (int, float)) or vol_min <= 0:
-                        vol_min = 0.01
-                    if not isinstance(vol_step, (int, float)) or vol_step <= 0:
-                        vol_step = 0.01
-                    close_volume = round(round((pos.volume * target_pct) / vol_step) * vol_step, 2)
-                    remaining_volume = round(pos.volume - close_volume, 2)
-                    if close_volume >= vol_min and remaining_volume >= vol_min:
-                        p_res = self.mt5_client.close_position(pos.ticket, volume=close_volume)
-                        if p_res and p_res.get("status") in ("PARTIALLY_CLOSED", "CLOSED"):
-                            self._partially_closed_tickets.add(pos.ticket)
-                            # CRITICAL FIX: Do NOT set self._be_locked here!
-                            # Locking full breakeven (+buffer) immediately upon partial take chokes 40% of runners on minor pullbacks.
-                            # Instead, de-risk the remaining runner by moving SL to -0.25R cushion (75% risk reduction).
-                            # Because 33%-50% profit was banked at fast_cash_r (1.50R), the trade is GUARANTEED net positive:
-                            # e.g., (0.33 * +1.5R) - (0.67 * 0.25R) = +0.33R net profit even on a worst-case stop-out.
-                            # True breakeven (+buffer) is locked only when price achieves policy.be_trigger_r (1.80R+).
-                            cushion_dist = risk_dist_init * 0.25
-                            cushion_sl = round(
-                                pos.open_price - cushion_dist if pos.type == "BUY" else pos.open_price + cushion_dist,
-                                digits,
-                            )
-                            if pos.type == "BUY" and cushion_sl > new_sl and cushion_sl < c_price:
-                                new_sl = cushion_sl
-                                actions.append(f"PARTIAL_DERISK_SL@{new_sl:.4f}")
-                            elif pos.type == "SELL" and (new_sl == 0 or cushion_sl < new_sl) and cushion_sl > c_price:
-                                new_sl = cushion_sl
-                                actions.append(f"PARTIAL_DERISK_SL@{new_sl:.4f}")
-                    else:
-                        # Unsplittable at broker min lot (e.g. 0.01 lot position).
-                        # Synthetic profit lock: ratchet SL to lock +0.20R cushion (or breakeven + buffer)
-                        # so gains at TP1/Fast-cash R do not round-trip back into a full loss.
-                        cushion_dist = risk_dist_init * 0.20
-                        synth_sl = round(
-                            pos.open_price + cushion_dist if pos.type == "BUY" else pos.open_price - cushion_dist,
-                            digits,
-                        )
-                        if pos.type == "BUY" and synth_sl > new_sl and synth_sl < c_price:
-                            new_sl = synth_sl
-                            actions.append(f"SYNTH_PROFIT_LOCK_SL@{new_sl:.4f}")
-                            self._partially_closed_tickets.add(pos.ticket)
-                        elif pos.type == "SELL" and (new_sl == 0 or synth_sl < new_sl) and synth_sl > c_price:
-                            new_sl = synth_sl
-                            actions.append(f"SYNTH_PROFIT_LOCK_SL@{new_sl:.4f}")
-                            self._partially_closed_tickets.add(pos.ticket)
-
-            # ── 1.5 Adversarial Order Flow Shield (Suppressed in Grace Period) ────
-            # The institutional lock (trading.exit_mode) manages the stop by one measured rule only.
-            # Lock mode read from config too: the per-ticket policy is created further below,
-            # so on a ticket's first tick the shield used to act in lock mode.
-            from jarvis.config.settings import SETTINGS as _S
-            _lock = (getattr(self._exit_policy.get(pos.ticket), "lock_floor_r", None) is not None
-                     or str(getattr(_S.trading, "exit_mode", "")).lower() == "institutional_lock")
-            if not in_grace_period and not _lock:
-                shield_triggered, shield_action = self._check_adversarial_order_flow_shield(pos, ctx, c_price, atr, digits)
-                if shield_triggered:
-                    if shield_action == "CLOSE":
-                        logger.warning(
-                            f"🛡️ ADVERSARIAL ORDER FLOW SHIELD: Closing underwater/flat #{pos.ticket} ({pos.symbol} {pos.type}) "
-                            f"to prevent full stop-out."
-                        )
-                        self._execute_exit(pos, reason="ADVERSARIAL_ORDER_FLOW_SHIELD")
-                        return
-                    elif shield_action is not None and isinstance(shield_action, (int, float)):
-                        shield_sl = float(shield_action)
-                        if pos.type == "BUY" and shield_sl > new_sl and shield_sl < c_price:
-                            new_sl = shield_sl
-                            actions.append(f"ADVERSARIAL_SHIELD@{new_sl:.4f}")
-                        elif pos.type == "SELL" and (new_sl == 0 or shield_sl < new_sl) and shield_sl > c_price:
-                            new_sl = shield_sl
-                            actions.append(f"ADVERSARIAL_SHIELD@{new_sl:.4f}")
-            else:
-                logger.debug(f"🛡️ [GRACE_PERIOD] #{pos.ticket} ({symbol}): Discretionary shield suppressed ({open_dur_sec:.1f}s / {DISCRETIONARY_GRACE_PERIOD_SEC:.0f}s).")
-
-            # ── 2. Canonical R-multiple stop management ─────────────────────────
-            # ALL stop-ratchet arithmetic is delegated to
-            # jarvis.execution.exit_policy.evaluate_exit(), which the backtester
-            # also calls. Previously this block held its own horizon-adaptive
-            # Stage 0/1/2 table with values that disagreed with both the backtest
-            # and order_manager, so live results could never reproduce a backtest.
-            #
-            # 1R is frozen here on first sight of the position and never
-            # recomputed, otherwise every ratchet would rescale R against the
-            # *current* stop and the thresholds would silently drift.
-            if pos.ticket not in self._initial_risk_dist or self._initial_risk_dist[pos.ticket] <= 1e-6:
-                self._ensure_valid_initial_sl_dist(pos, pos.sl, atr, pip_size)
-            risk_dist = max(self._initial_risk_dist[pos.ticket], pip_size * 5)
-
-            # Freeze the original stop, which defines 1R for the policy.
-            if pos.ticket not in self._initial_sl or self._initial_sl[pos.ticket] == 0.0:
-                self._initial_sl[pos.ticket] = (
-                    pos.sl if pos.sl > 0
-                    else (pos.open_price - risk_dist if pos.type == "BUY"
-                          else pos.open_price + risk_dist)
-                )
-
-            # Freeze initial Take Profit and initial monetary risk ceiling
-            if pos.ticket not in self._initial_tp:
-                self._initial_tp[pos.ticket] = pos.tp
-            if pos.ticket not in self._initial_risk_usd:
-                _pip_val = float(getattr(spec, "pip_value_per_lot", 10.0) or 10.0) if spec else 10.0
-                _p_sz = float(getattr(spec, "pip_size", pip_size) or pip_size)
-                _d_unit = (_pip_val / max(_p_sz, 1e-9)) if _p_sz > 0 else 100_000.0
-                self._initial_risk_usd[pos.ticket] = risk_dist * _d_unit * pos.volume
-
+    def _pos_partials_and_shield(
+        self, pos, atr, pip_size, in_grace_period, is_manual, effective_manual_mode, symbol, regime, c_price,
+        spec, digits, new_sl, actions, ctx, open_dur_sec
+    ):
+        """Steps 0-1.5: partial profit-taking and the adversarial order-flow shield."""
+        if pos.ticket not in self._initial_risk_dist:
+            self._recover_open_state(pos, atr, pip_size)
+        # ── 0. Partial Profit-Taking (§B-2 / §B-3, Suppressed in Grace Period) ──
+        if not in_grace_period and (not is_manual or effective_manual_mode in ("AUTO_PILOT", "FULL")) and pos.ticket not in self._partially_closed_tickets:  # split checked at the broker's min lot/step below
+            decision_obj = self.state_manager.latest_decisions.get(symbol)
             pos_style = self._extract_position_trade_style(pos, atr=atr)
             reg_name = (regime.primary_regime.value if hasattr(regime, "primary_regime") else str(regime)) if regime else None
-            if pos.ticket not in self._exit_policy:
-                self._exit_policy[pos.ticket] = ExitPolicy.for_symbol(symbol, spec, trade_style=pos_style, regime=reg_name)
-            policy = self._exit_policy[pos.ticket]
-
-            if pos.ticket not in self._position_milestones:
-                # 3-Tier AI Milestone initialization (TP1: Scale-Out / Fast Cash, TP2: Structure / Take Profit, TP3: Macro Runner)
-                m_tp1 = (pos.open_price + (risk_dist * policy.fast_cash_r)) if pos.type == "BUY" else (pos.open_price - (risk_dist * policy.fast_cash_r))
-                tp2_ratio = getattr(policy, "tp2_r", 2.0)
-                tp3_ratio = getattr(policy, "tp3_r", 3.5)
-                m_tp2 = pos.tp if pos.tp > 0 else ((pos.open_price + (risk_dist * tp2_ratio)) if pos.type == "BUY" else (pos.open_price - (risk_dist * tp2_ratio)))
-                # A broker TP wider than tp3_r used to put the runner target BELOW TP2; keep the ladder ordered.
-                tp2_dist = abs(m_tp2 - pos.open_price)
-                tp3_dist = max(risk_dist * tp3_ratio, tp2_dist + 0.5 * risk_dist)
-                m_tp3 = (pos.open_price + tp3_dist) if pos.type == "BUY" else (pos.open_price - tp3_dist)
-                _rd = max(risk_dist, 1e-9)
-                self._position_milestones[pos.ticket] = {
-                    "tp1": round(m_tp1, digits),
-                    "tp2": round(m_tp2, digits),
-                    "tp3": round(m_tp3, digits),
-                    "tp2_r": tp2_dist / _rd,
-                    "tp3_r": tp3_dist / _rd,
-                    "status": "OPEN"
-                }
-
-            # Fold real M1 high/low since entry into the excursion (the research the lock
-            # was tuned on replayed M1 bars; a 2 s sample misses spikes, and a restart
-            # used to reset the peak to the open price).
-            self._fold_bar_extremes(pos, canon_sym)
-
-            # Track the running favourable excursion in price units.
-            if pos.type == "BUY":
-                prev_high = self._highest_favorable_price.get(pos.ticket, pos.open_price)
-                high_price = max(prev_high, c_price)
-                self._highest_favorable_price[pos.ticket] = high_price
-                self._peak_favorable_price[pos.ticket] = high_price
-                favorable_dist = max(0.0, high_price - pos.open_price)
-
-                prev_low = self._lowest_adverse_price.get(pos.ticket, pos.open_price)
-                low_price = min(prev_low, c_price)
-                self._lowest_adverse_price[pos.ticket] = low_price
-                adverse_dist = max(0.0, pos.open_price - low_price)
-            else:
-                prev_low = self._highest_favorable_price.get(pos.ticket, pos.open_price)
-                low_price = min(prev_low, c_price)
-                self._highest_favorable_price[pos.ticket] = low_price
-                self._peak_favorable_price[pos.ticket] = low_price
-                favorable_dist = max(0.0, pos.open_price - low_price)
-
-                prev_high = self._lowest_adverse_price.get(pos.ticket, pos.open_price)
-                high_price = max(prev_high, c_price)
-                self._lowest_adverse_price[pos.ticket] = high_price
-                adverse_dist = max(0.0, high_price - pos.open_price)
-
-            # D19 — accumulate both excursions for the life of the position.
-            #
-            # These are SAMPLED at monitor cadence, not read from bar high/low, so
-            # a spike between two scans is missed: the result is a LOWER BOUND on
-            # the true intrabar extreme. That is still a measurement. The 0.0 the
-            # close handler used to write was a fabricated one, and it read to any
-            # downstream learner as "measured, no excursion".
-            self._peak_mfe[pos.ticket] = max(self._peak_mfe.get(pos.ticket, 0.0), favorable_dist)
-            self._peak_mae[pos.ticket] = max(self._peak_mae.get(pos.ticket, 0.0), adverse_dist)
-
-            # Structural reference for the ratchet (higher-low support for a BUY,
-            # lower-high resistance for a SELL). Falls back to None when the
-            # structure context is unavailable, in which case the ATR trail and
-            # the R-milestones still provide progressive locking.
-            from jarvis.execution.exit_policy import struct_level_for
-            struct_level = struct_level_for(pos.type, pos.open_price, getattr(ctx, "structure", None))
-
-            regime_str = (regime.primary_regime.value if hasattr(regime, "primary_regime") else str(regime)) if regime else None
-            exit_dec = evaluate_exit(
-                side=pos.type,
-                entry=pos.open_price,
-                initial_sl=self._initial_sl[pos.ticket],
-                current_sl=new_sl,
-                tp=pos.tp,
-                price=c_price,
-                favorable_dist=favorable_dist,
-                atr=atr,
-                policy=policy,
-                partial_already_taken=pos.ticket in self._partially_closed_tickets,
-                be_already_locked=pos.ticket in self._be_locked,
-                struct_level=struct_level,
-                regime=regime_str,
-                partial_executable=self._partial_executable(pos, policy),
-                hold_minutes=(open_dur_sec / 60.0) if open_dur_sec else None,
-                peak_favorable_dist=self._peak_mfe.get(pos.ticket),
+            _p = self._exit_policy.get(pos.ticket) or ExitPolicy.for_symbol(symbol, spec, trade_style=pos_style, regime=reg_name)
+            first_target = _decision_first_target(decision_obj, pos.type, pos_style, pos.open_price)
+            target_pct = self._coerce_positive_float(
+                getattr(decision_obj, "first_target_volume_pct", None),
+                default=getattr(_p, "fast_cash_volume_pct", PARTIAL_CLOSE_PCT),
             )
-            self.exit_shadow.update(
-                ticket=pos.ticket, symbol=symbol, style=pos_style, side=pos.type, entry=pos.open_price,
-                initial_sl=self._initial_sl[pos.ticket], price=c_price, favorable_dist=favorable_dist, atr=atr,
-                policy=policy, struct_level=struct_level, regime=regime_str,
-                partial_executable=self._partial_executable(pos, policy), open_dur_sec=open_dur_sec,
-                peak_favorable_dist=self._peak_mfe.get(pos.ticket))
+            if not (0.0 < target_pct < 1.0):
+                target_pct = getattr(_p, "fast_cash_volume_pct", PARTIAL_CLOSE_PCT)
 
-            if exit_dec.should_close:
-                _ts_r = favorable_dist / max(risk_dist, 1e-6)
-                logger.info(
-                    f"⏰ TIME_STOP: closing #{pos.ticket} ({symbol} {pos.type}) at market "
-                    f"(R={_ts_r:.2f}, age={open_dur_sec/60.0:.0f} min >= policy limit "
-                    f"{policy.time_stop_minutes:.0f} min). Reason: {exit_dec.close_reason}"
-                )
-                if self._execute_exit(pos, reason="TIME_STOP"):
-                    return
+            # Frozen 1R: the live stop has already been ratcheted by milestones,
+            # and measuring R against it fired the partial ~5x too early.
+            risk_dist_init = self._initial_risk_dist.get(pos.ticket) or (
+                abs(pos.open_price - pos.sl) if pos.sl > 0 else (atr * 1.5)
+            )
+            current_r = ((c_price - pos.open_price) if pos.type == "BUY" else (pos.open_price - c_price)) / max(risk_dist_init, 1e-6)
+            p_trigger_r = getattr(_p, "fast_cash_r", PARTIAL_TP_TRIGGER_R)
+            if first_target is None:
+                first_target = (pos.open_price + (risk_dist_init * p_trigger_r)) if pos.type == "BUY" else (pos.open_price - (risk_dist_init * p_trigger_r))
 
-            if exit_dec.partial_close_pct > 0.0 and pos.ticket not in self._partially_closed_tickets:
-                if getattr(policy, "lock_partial_pct", 0.0) > 0.0:
-                    # Institutional lock: bank the half here (step 0's TP1 partial is off in this mode).
-                    _spec = self.mt5_client.get_symbol_trading_spec(pos.symbol) if hasattr(self.mt5_client, "get_symbol_trading_spec") else {}
-                    _vmin = float((_spec or {}).get("volume_min", 0.01) or 0.01) if isinstance(_spec, dict) else 0.01
-                    _vstep = float((_spec or {}).get("volume_step", 0.01) or 0.01) if isinstance(_spec, dict) else 0.01
-                    _close = round(int(pos.volume * exit_dec.partial_close_pct / _vstep + 1e-9) * _vstep, 8)
-                    if _close >= _vmin and pos.volume - _close >= _vmin - 1e-9:
-                        _res = self.mt5_client.close_position(pos.ticket, volume=_close)
-                        if _res and _res.get("status") in ("PARTIALLY_CLOSED", "CLOSED"):
-                            self._partially_closed_tickets.add(pos.ticket)
-                            actions.append(f"LOCK_PARTIAL_CLOSED_{_close}")
-                else:
-                    # evaluate_exit signals *that* a partial is due; the actual lot
-                    # split is executed in step 0 above, so only record the intent.
-                    actions.append(f"PARTIAL_DUE_{exit_dec.partial_close_pct:.2f}")
-
-            if exit_dec.new_sl and exit_dec.new_sl != new_sl:
-                # Ratchets are one-way; evaluate_exit already enforces this, but we
-                # re-assert it because new_sl may have been tightened upstream by
-                # the emergency-brake / manual-SL / adversarial-shield steps.
-                if pos.type == "BUY":
-                    new_sl = max(new_sl, exit_dec.new_sl) if new_sl > 0 else exit_dec.new_sl
-                else:
-                    new_sl = min(new_sl, exit_dec.new_sl) if new_sl > 0 else exit_dec.new_sl
-
-            if exit_dec.be_locked:
-                self._be_locked.add(pos.ticket)
-
-            for act in exit_dec.actions:
-                actions.append(f"{act}@{new_sl:.{digits}f}")
-
-            # Compute current R-multiple for early defense and milestone evaluation
-            current_r = ((c_price - pos.open_price) if pos.type == "BUY" else (pos.open_price - c_price)) / max(risk_dist, 1e-6)
-
-            # ── 6. 3-Tier Milestone Progression Tracking ────────────────────
-            if pos.ticket in self._position_milestones:
-                # Status must follow the milestone PRICES shown to the user, not the generic policy ratios.
-                _ms = self._position_milestones[pos.ticket]
-                tp3_thresh = _ms.get("tp3_r", getattr(policy, "tp3_r", 3.0))
-                tp2_thresh = _ms.get("tp2_r", getattr(policy, "tp2_r", 2.0))
-                if current_r >= tp3_thresh:
-                    self._position_milestones[pos.ticket]["status"] = "TP3_RUNNER_TRAILING"
-                elif current_r >= tp2_thresh:
-                    self._position_milestones[pos.ticket]["status"] = "TP2_HIT_PROFIT_LOCKED"
-                elif current_r >= policy.fast_cash_r or pos.ticket in self._be_locked or pos.ticket in self._partially_closed_tickets:
-                    self._position_milestones[pos.ticket]["status"] = "TP1_HIT_BE_LOCKED"
-                else:
-                    self._position_milestones[pos.ticket]["status"] = "OPEN"
-
-                pos.tp1 = self._position_milestones[pos.ticket]["tp1"]
-                pos.tp2 = self._position_milestones[pos.ticket]["tp2"]
-                pos.tp3 = self._position_milestones[pos.ticket]["tp3"]
-                pos.milestone_status = self._position_milestones[pos.ticket]["status"]
-
-            # Push live algorithmic telemetry to StateManager so API & UI always display active status
-            if self.state_manager:
-                mfe_val = round(max(0.0, favorable_dist), digits)
-                mae_val = round(max(0.0, self._peak_mae.get(pos.ticket, 0.0)), digits)
-                self.state_manager.enrich_position_telemetry(pos.ticket, {
-                    "tp1": pos.tp1,
-                    "tp2": pos.tp2,
-                    "tp3": pos.tp3,
-                    "milestone_status": pos.milestone_status,
-                    "is_be_locked": pos.ticket in self._be_locked,
-                    "mfe": mfe_val,
-                    "mae": mae_val,
-                    "current_r": round(current_r, 2),
-                    "trade_style": pos_style,
-                    "monitoring_mode": effective_manual_mode,
-                    "is_manual": is_manual,
-                })
-
-            # ── 3.2 Near-TP Proximity Harvesting & Lock (Institutional TP Protection) ────
-            # When price achieves >= 94% of the planned target move OR comes within proximity buffer
-            # of TP (e.g. 1.5x spread or 0.10x ATR), prevent missed fills and sudden givebacks.
-            #
-            # A fixed-target policy (profit_locks=False, e.g. gold's 2.5R) is what the
-            # backtest validated: stop and target stay put. Every discretionary lock,
-            # harvest, reversal exit and TP rewrite below is live-only and would make
-            # the live trade a different strategy from the one that was tested.
-            locks_on = getattr(policy, "profit_locks", True)
-            discretionary = locks_on and not in_grace_period
-            if locks_on and pos.tp > 0:
-                tp_distance = abs(pos.tp - pos.open_price)
-                if tp_distance > 1e-6:
-                    dist_to_tp = (pos.tp - c_price) if pos.type == "BUY" else (c_price - pos.tp)
-                    tp_prog = favorable_dist / tp_distance
-                    spread_dist_val = spread * pip_size if pip_size > 0 else 0.0001
-                    prox_thresh = max(pip_size * 2.5, spread_dist_val * 1.5, atr * 0.10)
-                    if "XAU" in symbol or "GOLD" in symbol:
-                        prox_thresh = max(prox_thresh, 0.40, atr * 0.12)
-
-                    target_r = tp_distance / max(risk_dist, 1e-6)
-                    # Issue 1 Institutional Fix: Proximity Harvesting Guard
-                    # Fetch latest closed bar open and close to detect stall/rejection
-                    last_bar_open = 0.0
-                    last_bar_close = 0.0
-                    try:
-                        now_mono = time.monotonic()
-                        cached_entry = self._m5_bar_cache.get(canon_sym)
-                        if cached_entry and (now_mono - cached_entry[0] < 15.0):
-                            _, last_bar_open, last_bar_close = cached_entry
-                        elif self.data_feed:
-                            df_m5 = self.data_feed.fetch_rates(canon_sym, timeframe="M5", num_bars=2, include_current_bar=False)
-                            if df_m5 is not None and not df_m5.empty:
-                                last_bar_open = float(df_m5["open"].iloc[-1])
-                                last_bar_close = float(df_m5["close"].iloc[-1])
-                                self._m5_bar_cache[canon_sym] = (now_mono, last_bar_open, last_bar_close)
-                    except Exception:
-                        pass
-
-                    if self._should_harvest_proximity(
-                        progress_to_tp=tp_prog,
-                        current_r=current_r,
-                        bias=pos.type,
-                        last_bar_open=last_bar_open,
-                        last_bar_close=last_bar_close,
-                    ):
-                        logger.info(
-                            f"🎯 PROXIMITY_TP_HARVEST: #{pos.ticket} ({pos.symbol} {pos.type}) "
-                            f"within {dist_to_tp:.4f} of TP (progress={tp_prog*100:.1f}%, gain={current_r:.2f}R). "
-                            f"Harvesting at market {c_price:.{digits}f} to bank profits."
-                        )
-                        if self._execute_exit(pos, reason="PROXIMITY_TP_HARVEST"):
-                            return
-                    elif (dist_to_tp <= prox_thresh) or (tp_prog >= 0.92):
-                        # Tight Proximity Ratchet: Lock at least 82% of target move
-                        raw_prox_sl = round(
-                            pos.open_price + (tp_distance * 0.82) if pos.type == "BUY"
-                            else pos.open_price - (tp_distance * 0.82),
+            is_target_hit = getattr(_p, "profit_locks", True) and ((c_price >= first_target) if pos.type == "BUY" else (c_price <= first_target))
+            if is_target_hit:
+                spec = self.mt5_client.get_symbol_trading_spec(pos.symbol) if hasattr(self.mt5_client, "get_symbol_trading_spec") else {}
+                vol_min = spec.get("volume_min", 0.01) if isinstance(spec, dict) else 0.01
+                vol_step = spec.get("volume_step", 0.01) if isinstance(spec, dict) else 0.01
+                if not isinstance(vol_min, (int, float)) or vol_min <= 0:
+                    vol_min = 0.01
+                if not isinstance(vol_step, (int, float)) or vol_step <= 0:
+                    vol_step = 0.01
+                close_volume = round(round((pos.volume * target_pct) / vol_step) * vol_step, 2)
+                remaining_volume = round(pos.volume - close_volume, 2)
+                if close_volume >= vol_min and remaining_volume >= vol_min:
+                    p_res = self.mt5_client.close_position(pos.ticket, volume=close_volume)
+                    if p_res and p_res.get("status") in ("PARTIALLY_CLOSED", "CLOSED"):
+                        self._partially_closed_tickets.add(pos.ticket)
+                        # CRITICAL FIX: Do NOT set self._be_locked here!
+                        # Locking full breakeven (+buffer) immediately upon partial take chokes 40% of runners on minor pullbacks.
+                        # Instead, de-risk the remaining runner by moving SL to -0.25R cushion (75% risk reduction).
+                        # Because 33%-50% profit was banked at fast_cash_r (1.50R), the trade is GUARANTEED net positive:
+                        # e.g., (0.33 * +1.5R) - (0.67 * 0.25R) = +0.33R net profit even on a worst-case stop-out.
+                        # True breakeven (+buffer) is locked only when price achieves policy.be_trigger_r (1.80R+).
+                        cushion_dist = risk_dist_init * 0.25
+                        cushion_sl = round(
+                            pos.open_price - cushion_dist if pos.type == "BUY" else pos.open_price + cushion_dist,
                             digits,
                         )
-                        _buf = policy.buffer_distance(risk_dist)
-                        if pos.type == "BUY":
-                            prox_locked_sl = min(raw_prox_sl, round(c_price - _buf, digits))
-                            if prox_locked_sl > new_sl and prox_locked_sl > pos.open_price:
-                                new_sl = prox_locked_sl
-                                actions.append(f"PROX_LOCK_82%@{new_sl:.{digits}f}")
-                        else:
-                            prox_locked_sl = max(raw_prox_sl, round(c_price + _buf, digits))
-                            if (new_sl == 0 or prox_locked_sl < new_sl) and prox_locked_sl < pos.open_price:
-                                new_sl = prox_locked_sl
-                                actions.append(f"PROX_LOCK_82%@{new_sl:.{digits}f}")
-
-            # ── 3.5 Live MFE Scale-Out & Retracement Protection (E2) ───────────
-            if not locks_on:
-                pass
-            elif pos.type == "BUY":
-                peak_mfe = self._peak_favorable_price[pos.ticket] - pos.open_price
-                if peak_mfe >= (atr * 1.5):
-                    current_gain = c_price - pos.open_price
-                    giveback_pct = (peak_mfe - current_gain) / (peak_mfe + 1e-9)
-                    if giveback_pct >= 0.40:
-                        mfe_locked_sl = round(pos.open_price + (peak_mfe * 0.50), digits)
-                        if mfe_locked_sl > new_sl and mfe_locked_sl < c_price:
-                            new_sl = mfe_locked_sl
-                            actions.append(f"MFE_RETRACE_50%_LOCK@{new_sl:.4f}")
-            elif pos.type == "SELL":
-                peak_mfe = pos.open_price - self._peak_favorable_price[pos.ticket]
-                if peak_mfe >= (atr * 1.5):
-                    current_gain = pos.open_price - c_price
-                    giveback_pct = (peak_mfe - current_gain) / (peak_mfe + 1e-9)
-                    if giveback_pct >= 0.40:
-                        mfe_locked_sl = round(pos.open_price - (peak_mfe * 0.50), digits)
-                        if (new_sl == 0 or mfe_locked_sl < new_sl) and mfe_locked_sl > c_price:
-                            new_sl = mfe_locked_sl
-                            actions.append(f"MFE_RETRACE_50%_LOCK@{new_sl:.4f}")
-
-            # ── 3.8 Market Direction Reversal & Structural Invalidation Guard ────
-            if discretionary:
-                rev_sl, rev_act, should_close, rev_reason = self._check_market_direction_reversal(
-                    pos=pos,
-                    ctx=ctx,
-                    c_price=c_price,
-                    atr=atr,
-                    risk_dist=risk_dist,
-                    current_r=current_r,
-                    digits=digits,
-                    current_sl=new_sl,
-                    policy=policy,
-                    open_dur_sec=open_dur_sec,
-                )
-                if should_close:
-                    logger.warning(
-                        f"🚨 MARKET DIRECTION REVERSAL EXIT: Closing #{pos.ticket} {pos.symbol} {pos.type} "
-                        f"at {c_price:.5f} | Profit: +{current_r:.2f}R | Reason: {rev_reason}"
-                    )
-                    if self._execute_exit(pos, reason=rev_reason):
-                        return
-                elif rev_sl != new_sl and rev_act:
-                    new_sl = rev_sl
-                    actions.append(rev_act)
-
-            # ── 4. Regime, VWAP & Momentum discretionary checks (Suppressed in Grace Period) ──
-            if discretionary:
-                new_sl, act = self._check_regime_invalidation(
-                    pos, ctx, regime, c_price, atr, new_sl, digits=digits, pip_size=pip_size
-                )
-                if act:
-                    actions.append(act)
-
-                new_sl, act = self._check_vwap_cross(pos, ctx, c_price, atr, new_sl)
-                if act:
-                    actions.append(act)
-
-                new_sl, act = self._check_momentum_exhaustion(pos, ctx, c_price, atr, new_sl)
-                if act:
-                    actions.append(act)
-
-            # ── 5. Live ML Prediction & Dynamic SL/TP Adaptation ────────────
-            ml_prob: Optional[float] = None
-            style = self._determine_position_style(pos, ctx)
-            if self.ml_predictor is not None and ctx is not None:
-                try:
-                    ml_feats = self.ml_predictor.extract_features(
-                        context=ctx,
-                        regime=regime,
-                        trade_style=style,
-                        tentative_bias=pos.type,
-                    )
-                    ml_prob = float(self.ml_predictor.predict_probability(ml_feats))
-                    if pos.ticket not in self._entry_ml_prob:
-                        self._entry_ml_prob[pos.ticket] = ml_prob
-                except Exception as e:
-                    logger.debug(f"Live ML prediction failed for #{pos.ticket} ({symbol}): {e}")
-                    ml_prob = None
-
-            # ── 5.1 Dynamic Take Profit (TP) Adaptation ─────────────────────
-            current_r = ((c_price - pos.open_price) if pos.type == "BUY" else (pos.open_price - c_price)) / max(risk_dist, 1e-6)
-            if discretionary and ml_prob is not None:
-                init_tp = self._initial_tp.get(pos.ticket, pos.tp)
-                init_tp_r = abs(init_tp - pos.open_price) / max(risk_dist, 1e-6) if init_tp > 0 else 2.5
-                adx_val = float(getattr(ctx.momentum, "adx", 20.0) or 20.0)
-                trend_score = float(getattr(ctx.momentum, "trend_score", 0.0) or 0.0)
-                trend_aligned = (pos.type == "BUY" and trend_score > 25.0) or (pos.type == "SELL" and trend_score < -25.0)
-
-                # High ML Confidence (>=0.68) + Strong Trend: Extend TP to let winners run
-                if ml_prob >= 0.68 and adx_val >= 25.0 and trend_aligned and current_r >= 1.0:
-                    extension_r = max(init_tp_r, min(4.5, current_r + 2.0))
-                    extended_tp = round(
-                        pos.open_price + (risk_dist * extension_r) if pos.type == "BUY"
-                        else pos.open_price - (risk_dist * extension_r),
+                        if pos.type == "BUY" and cushion_sl > new_sl and cushion_sl < c_price:
+                            new_sl = cushion_sl
+                            actions.append(f"PARTIAL_DERISK_SL@{new_sl:.4f}")
+                        elif pos.type == "SELL" and (new_sl == 0 or cushion_sl < new_sl) and cushion_sl > c_price:
+                            new_sl = cushion_sl
+                            actions.append(f"PARTIAL_DERISK_SL@{new_sl:.4f}")
+                else:
+                    # Unsplittable at broker min lot (e.g. 0.01 lot position).
+                    # Synthetic profit lock: ratchet SL to lock +0.20R cushion (or breakeven + buffer)
+                    # so gains at TP1/Fast-cash R do not round-trip back into a full loss.
+                    cushion_dist = risk_dist_init * 0.20
+                    synth_sl = round(
+                        pos.open_price + cushion_dist if pos.type == "BUY" else pos.open_price - cushion_dist,
                         digits,
                     )
-                    if pos.type == "BUY" and (new_tp == 0 or extended_tp > new_tp):
-                        new_tp = extended_tp
-                        actions.append(f"ML_TP_EXTEND_{extension_r:.1f}R(p={ml_prob:.2f})")
-                    elif pos.type == "SELL" and (new_tp == 0 or extended_tp < new_tp):
-                        new_tp = extended_tp
-                        actions.append(f"ML_TP_EXTEND_{extension_r:.1f}R(p={ml_prob:.2f})")
+                    if pos.type == "BUY" and synth_sl > new_sl and synth_sl < c_price:
+                        new_sl = synth_sl
+                        actions.append(f"SYNTH_PROFIT_LOCK_SL@{new_sl:.4f}")
+                        self._partially_closed_tickets.add(pos.ticket)
+                    elif pos.type == "SELL" and (new_sl == 0 or synth_sl < new_sl) and synth_sl > c_price:
+                        new_sl = synth_sl
+                        actions.append(f"SYNTH_PROFIT_LOCK_SL@{new_sl:.4f}")
+                        self._partially_closed_tickets.add(pos.ticket)
 
-                # (Micro runner TP extension removed: planned TP target must remain reachable)
+        # ── 1.5 Adversarial Order Flow Shield (Suppressed in Grace Period) ────
+        # The institutional lock (trading.exit_mode) manages the stop by one measured rule only.
+        # Lock mode read from config too: the per-ticket policy is created further below,
+        # so on a ticket's first tick the shield used to act in lock mode.
+        from jarvis.config.settings import SETTINGS as _S
+        _lock = (getattr(self._exit_policy.get(pos.ticket), "lock_floor_r", None) is not None
+                 or str(getattr(_S.trading, "exit_mode", "")).lower() == "institutional_lock")
+        if not in_grace_period and not _lock:
+            shield_triggered, shield_action = self._check_adversarial_order_flow_shield(pos, ctx, c_price, atr, digits)
+            if shield_triggered:
+                if shield_action == "CLOSE":
+                    logger.warning(
+                        f"🛡️ ADVERSARIAL ORDER FLOW SHIELD: Closing underwater/flat #{pos.ticket} ({pos.symbol} {pos.type}) "
+                        f"to prevent full stop-out."
+                    )
+                    self._execute_exit(pos, reason="ADVERSARIAL_ORDER_FLOW_SHIELD")
+                    return
+                elif shield_action is not None and isinstance(shield_action, (int, float)):
+                    shield_sl = float(shield_action)
+                    if pos.type == "BUY" and shield_sl > new_sl and shield_sl < c_price:
+                        new_sl = shield_sl
+                        actions.append(f"ADVERSARIAL_SHIELD@{new_sl:.4f}")
+                    elif pos.type == "SELL" and (new_sl == 0 or shield_sl < new_sl) and shield_sl > c_price:
+                        new_sl = shield_sl
+                        actions.append(f"ADVERSARIAL_SHIELD@{new_sl:.4f}")
+        else:
+            logger.debug(f"🛡️ [GRACE_PERIOD] #{pos.ticket} ({symbol}): Discretionary shield suppressed ({open_dur_sec:.1f}s / {DISCRETIONARY_GRACE_PERIOD_SEC:.0f}s).")
+        return PhaseDone((spec, new_sl, _lock))
 
-                # Low ML Confidence (<=0.45) or Macro Divergence Check: Contract TP when in profit (>=1.0R) to bank gains before reversal
-                elif (ml_prob <= 0.45 or (getattr(ctx.momentum, "divergence", "NONE") not in ("NONE", None, ""))) and current_r >= 1.0:
-                    contracted_r = max(current_r + 0.40, 1.50)
-                    if contracted_r < init_tp_r:
-                        contracted_tp = round(
-                            pos.open_price + (risk_dist * contracted_r) if pos.type == "BUY"
-                            else pos.open_price - (risk_dist * contracted_r),
-                            digits,
-                        )
-                        if pos.type == "BUY" and (new_tp == 0 or (contracted_tp < new_tp and contracted_tp > c_price)):
-                            new_tp = contracted_tp
-                            actions.append(f"ML_TP_CONTRACT_{contracted_r:.1f}R(p={ml_prob:.2f})")
-                        elif pos.type == "SELL" and (new_tp == 0 or (contracted_tp > new_tp and contracted_tp < c_price)):
-                            new_tp = contracted_tp
-                            actions.append(f"ML_TP_CONTRACT_{contracted_r:.1f}R(p={ml_prob:.2f})")
+    def _pos_exit_policy(
+        self, pos, atr, pip_size, spec, regime, symbol, digits, canon_sym, c_price, ctx, new_sl,
+        open_dur_sec, actions
+    ):
+        """Step 2: canonical R-multiple stop management through the exit policy."""
 
-            # ── 5.2 Dynamic ML Stop Loss (SL) Tightening ───────────────────
-            if discretionary and ml_prob is not None:
-                entry_prob = self._entry_ml_prob.get(pos.ticket, ml_prob)
-                prob_deteriorated = (ml_prob < 0.40) or (entry_prob - ml_prob >= 0.18)
+        # ── 2. Canonical R-multiple stop management ─────────────────────────
+        # ALL stop-ratchet arithmetic is delegated to
+        # jarvis.execution.exit_policy.evaluate_exit(), which the backtester
+        # also calls. Previously this block held its own horizon-adaptive
+        # Stage 0/1/2 table with values that disagreed with both the backtest
+        # and order_manager, so live results could never reproduce a backtest.
+        #
+        # 1R is frozen here on first sight of the position and never
+        # recomputed, otherwise every ratchet would rescale R against the
+        # *current* stop and the thresholds would silently drift.
+        if pos.ticket not in self._initial_risk_dist or self._initial_risk_dist[pos.ticket] <= 1e-6:
+            self._ensure_valid_initial_sl_dist(pos, pos.sl, atr, pip_size)
+        risk_dist = max(self._initial_risk_dist[pos.ticket], pip_size * 5)
 
-                if prob_deteriorated:
-                    # Require minimum +1.50R profit before allowing ML deterioration BE lock
-                    if current_r >= 1.50:
-                        be_buf = policy.buffer_distance(risk_dist)
-                        be_level = round(
-                            pos.open_price + be_buf if pos.type == "BUY" else pos.open_price - be_buf,
-                            digits,
-                        )
-                        if pos.type == "BUY" and be_level > new_sl and be_level < c_price:
-                            new_sl = be_level
-                            actions.append(f"ML_DETERIORATION_BE@{new_sl:.4f}(p={ml_prob:.2f})")
-                        elif pos.type == "SELL" and (new_sl == 0 or be_level < new_sl) and be_level > c_price:
-                            new_sl = be_level
-                            actions.append(f"ML_DETERIORATION_BE@{new_sl:.4f}(p={ml_prob:.2f})")
-                    # (Underwater SL halving removed: trades must be allowed structural breathing room)
+        # Freeze the original stop, which defines 1R for the policy.
+        if pos.ticket not in self._initial_sl or self._initial_sl[pos.ticket] == 0.0:
+            self._initial_sl[pos.ticket] = (
+                pos.sl if pos.sl > 0
+                else (pos.open_price - risk_dist if pos.type == "BUY"
+                      else pos.open_price + risk_dist)
+            )
 
+        # Freeze initial Take Profit and initial monetary risk ceiling
+        if pos.ticket not in self._initial_tp:
+            self._initial_tp[pos.ticket] = pos.tp
+        if pos.ticket not in self._initial_risk_usd:
+            _pip_val = float(getattr(spec, "pip_value_per_lot", 10.0) or 10.0) if spec else 10.0
+            _p_sz = float(getattr(spec, "pip_size", pip_size) or pip_size)
+            _d_unit = (_pip_val / max(_p_sz, 1e-9)) if _p_sz > 0 else 100_000.0
+            self._initial_risk_usd[pos.ticket] = risk_dist * _d_unit * pos.volume
 
-            # ── 7. Horizon-Adaptive Stagnation & Time-Decay Auto-Exit ────────
-            open_dur_sec = self._get_position_duration_sec(pos)
-            if open_dur_sec > 0:
-                # Scalp: 45 min max hold without progress (R <= 0.0) -> Close position
-                from jarvis.config.settings import SETTINGS as _S
-                _stag_sec = 60.0 * float(getattr(_S.trading, "scalp_stagnation_minutes", 45))  # 0 = hold to SL/TP
-                if style == "SCALP" and 0 < _stag_sec <= open_dur_sec and current_r <= 0.0:
-                    if self._execute_exit(pos, reason="SCALP_STAGNATION"):
-                        return
-                    # Refused (layer shadow/off, or the close failed): keep managing the stop this tick.
+        pos_style = self._extract_position_trade_style(pos, atr=atr)
+        reg_name = (regime.primary_regime.value if hasattr(regime, "primary_regime") else str(regime)) if regime else None
+        if pos.ticket not in self._exit_policy:
+            self._exit_policy[pos.ticket] = ExitPolicy.for_symbol(symbol, spec, trade_style=pos_style, regime=reg_name)
+        policy = self._exit_policy[pos.ticket]
 
-                # Institutional lock: only the scalp stagnation exit above is kept (measured helpful).
-                elif _lock:
+        if pos.ticket not in self._position_milestones:
+            # 3-Tier AI Milestone initialization (TP1: Scale-Out / Fast Cash, TP2: Structure / Take Profit, TP3: Macro Runner)
+            m_tp1 = (pos.open_price + (risk_dist * policy.fast_cash_r)) if pos.type == "BUY" else (pos.open_price - (risk_dist * policy.fast_cash_r))
+            tp2_ratio = getattr(policy, "tp2_r", 2.0)
+            tp3_ratio = getattr(policy, "tp3_r", 3.5)
+            m_tp2 = pos.tp if pos.tp > 0 else ((pos.open_price + (risk_dist * tp2_ratio)) if pos.type == "BUY" else (pos.open_price - (risk_dist * tp2_ratio)))
+            # A broker TP wider than tp3_r used to put the runner target BELOW TP2; keep the ladder ordered.
+            tp2_dist = abs(m_tp2 - pos.open_price)
+            tp3_dist = max(risk_dist * tp3_ratio, tp2_dist + 0.5 * risk_dist)
+            m_tp3 = (pos.open_price + tp3_dist) if pos.type == "BUY" else (pos.open_price - tp3_dist)
+            _rd = max(risk_dist, 1e-9)
+            self._position_milestones[pos.ticket] = {
+                "tp1": round(m_tp1, digits),
+                "tp2": round(m_tp2, digits),
+                "tp3": round(m_tp3, digits),
+                "tp2_r": tp2_dist / _rd,
+                "tp3_r": tp3_dist / _rd,
+                "status": "OPEN"
+            }
+
+        # Fold real M1 high/low since entry into the excursion (the research the lock
+        # was tuned on replayed M1 bars; a 2 s sample misses spikes, and a restart
+        # used to reset the peak to the open price).
+        self._fold_bar_extremes(pos, canon_sym)
+
+        # Track the running favourable excursion in price units.
+        if pos.type == "BUY":
+            prev_high = self._highest_favorable_price.get(pos.ticket, pos.open_price)
+            high_price = max(prev_high, c_price)
+            self._highest_favorable_price[pos.ticket] = high_price
+            self._peak_favorable_price[pos.ticket] = high_price
+            favorable_dist = max(0.0, high_price - pos.open_price)
+
+            prev_low = self._lowest_adverse_price.get(pos.ticket, pos.open_price)
+            low_price = min(prev_low, c_price)
+            self._lowest_adverse_price[pos.ticket] = low_price
+            adverse_dist = max(0.0, pos.open_price - low_price)
+        else:
+            prev_low = self._highest_favorable_price.get(pos.ticket, pos.open_price)
+            low_price = min(prev_low, c_price)
+            self._highest_favorable_price[pos.ticket] = low_price
+            self._peak_favorable_price[pos.ticket] = low_price
+            favorable_dist = max(0.0, pos.open_price - low_price)
+
+            prev_high = self._lowest_adverse_price.get(pos.ticket, pos.open_price)
+            high_price = max(prev_high, c_price)
+            self._lowest_adverse_price[pos.ticket] = high_price
+            adverse_dist = max(0.0, high_price - pos.open_price)
+
+        # D19 — accumulate both excursions for the life of the position.
+        #
+        # These are SAMPLED at monitor cadence, not read from bar high/low, so
+        # a spike between two scans is missed: the result is a LOWER BOUND on
+        # the true intrabar extreme. That is still a measurement. The 0.0 the
+        # close handler used to write was a fabricated one, and it read to any
+        # downstream learner as "measured, no excursion".
+        self._peak_mfe[pos.ticket] = max(self._peak_mfe.get(pos.ticket, 0.0), favorable_dist)
+        self._peak_mae[pos.ticket] = max(self._peak_mae.get(pos.ticket, 0.0), adverse_dist)
+
+        # Structural reference for the ratchet (higher-low support for a BUY,
+        # lower-high resistance for a SELL). Falls back to None when the
+        # structure context is unavailable, in which case the ATR trail and
+        # the R-milestones still provide progressive locking.
+        from jarvis.execution.exit_policy import struct_level_for
+        struct_level = struct_level_for(pos.type, pos.open_price, getattr(ctx, "structure", None))
+
+        regime_str = (regime.primary_regime.value if hasattr(regime, "primary_regime") else str(regime)) if regime else None
+        exit_dec = evaluate_exit(
+            side=pos.type,
+            entry=pos.open_price,
+            initial_sl=self._initial_sl[pos.ticket],
+            current_sl=new_sl,
+            tp=pos.tp,
+            price=c_price,
+            favorable_dist=favorable_dist,
+            atr=atr,
+            policy=policy,
+            partial_already_taken=pos.ticket in self._partially_closed_tickets,
+            be_already_locked=pos.ticket in self._be_locked,
+            struct_level=struct_level,
+            regime=regime_str,
+            partial_executable=self._partial_executable(pos, policy),
+            hold_minutes=(open_dur_sec / 60.0) if open_dur_sec else None,
+            peak_favorable_dist=self._peak_mfe.get(pos.ticket),
+        )
+        self.exit_shadow.update(
+            ticket=pos.ticket, symbol=symbol, style=pos_style, side=pos.type, entry=pos.open_price,
+            initial_sl=self._initial_sl[pos.ticket], price=c_price, favorable_dist=favorable_dist, atr=atr,
+            policy=policy, struct_level=struct_level, regime=regime_str,
+            partial_executable=self._partial_executable(pos, policy), open_dur_sec=open_dur_sec,
+            peak_favorable_dist=self._peak_mfe.get(pos.ticket))
+
+        if exit_dec.should_close:
+            _ts_r = favorable_dist / max(risk_dist, 1e-6)
+            logger.info(
+                f"⏰ TIME_STOP: closing #{pos.ticket} ({symbol} {pos.type}) at market "
+                f"(R={_ts_r:.2f}, age={open_dur_sec/60.0:.0f} min >= policy limit "
+                f"{policy.time_stop_minutes:.0f} min). Reason: {exit_dec.close_reason}"
+            )
+            if self._execute_exit(pos, reason="TIME_STOP"):
+                return
+
+        if exit_dec.partial_close_pct > 0.0 and pos.ticket not in self._partially_closed_tickets:
+            if getattr(policy, "lock_partial_pct", 0.0) > 0.0:
+                # Institutional lock: bank the half here (step 0's TP1 partial is off in this mode).
+                _spec = self.mt5_client.get_symbol_trading_spec(pos.symbol) if hasattr(self.mt5_client, "get_symbol_trading_spec") else {}
+                _vmin = float((_spec or {}).get("volume_min", 0.01) or 0.01) if isinstance(_spec, dict) else 0.01
+                _vstep = float((_spec or {}).get("volume_step", 0.01) or 0.01) if isinstance(_spec, dict) else 0.01
+                _close = round(int(pos.volume * exit_dec.partial_close_pct / _vstep + 1e-9) * _vstep, 8)
+                if _close >= _vmin and pos.volume - _close >= _vmin - 1e-9:
+                    _res = self.mt5_client.close_position(pos.ticket, volume=_close)
+                    if _res and _res.get("status") in ("PARTIALLY_CLOSED", "CLOSED"):
+                        self._partially_closed_tickets.add(pos.ticket)
+                        actions.append(f"LOCK_PARTIAL_CLOSED_{_close}")
+            else:
+                # evaluate_exit signals *that* a partial is due; the actual lot
+                # split is executed in step 0 above, so only record the intent.
+                actions.append(f"PARTIAL_DUE_{exit_dec.partial_close_pct:.2f}")
+
+        if exit_dec.new_sl and exit_dec.new_sl != new_sl:
+            # Ratchets are one-way; evaluate_exit already enforces this, but we
+            # re-assert it because new_sl may have been tightened upstream by
+            # the emergency-brake / manual-SL / adversarial-shield steps.
+            if pos.type == "BUY":
+                new_sl = max(new_sl, exit_dec.new_sl) if new_sl > 0 else exit_dec.new_sl
+            else:
+                new_sl = min(new_sl, exit_dec.new_sl) if new_sl > 0 else exit_dec.new_sl
+
+        if exit_dec.be_locked:
+            self._be_locked.add(pos.ticket)
+
+        for act in exit_dec.actions:
+            actions.append(f"{act}@{new_sl:.{digits}f}")
+        return PhaseDone((risk_dist, pos_style, policy, favorable_dist, new_sl))
+
+    def _pos_milestones_and_locks(
+        self, c_price, pos, risk_dist, policy, favorable_dist, digits, pos_style, effective_manual_mode,
+        is_manual, in_grace_period, spread, pip_size, atr, symbol, canon_sym, new_sl, actions, ctx,
+        open_dur_sec
+    ):
+        """Steps 6, 3.2-3.8: milestones, telemetry, TP locks, MFE scale-out, reversal guard."""
+
+        # Compute current R-multiple for early defense and milestone evaluation
+        current_r = ((c_price - pos.open_price) if pos.type == "BUY" else (pos.open_price - c_price)) / max(risk_dist, 1e-6)
+
+        # ── 6. 3-Tier Milestone Progression Tracking ────────────────────
+        if pos.ticket in self._position_milestones:
+            # Status must follow the milestone PRICES shown to the user, not the generic policy ratios.
+            _ms = self._position_milestones[pos.ticket]
+            tp3_thresh = _ms.get("tp3_r", getattr(policy, "tp3_r", 3.0))
+            tp2_thresh = _ms.get("tp2_r", getattr(policy, "tp2_r", 2.0))
+            if current_r >= tp3_thresh:
+                self._position_milestones[pos.ticket]["status"] = "TP3_RUNNER_TRAILING"
+            elif current_r >= tp2_thresh:
+                self._position_milestones[pos.ticket]["status"] = "TP2_HIT_PROFIT_LOCKED"
+            elif current_r >= policy.fast_cash_r or pos.ticket in self._be_locked or pos.ticket in self._partially_closed_tickets:
+                self._position_milestones[pos.ticket]["status"] = "TP1_HIT_BE_LOCKED"
+            else:
+                self._position_milestones[pos.ticket]["status"] = "OPEN"
+
+            pos.tp1 = self._position_milestones[pos.ticket]["tp1"]
+            pos.tp2 = self._position_milestones[pos.ticket]["tp2"]
+            pos.tp3 = self._position_milestones[pos.ticket]["tp3"]
+            pos.milestone_status = self._position_milestones[pos.ticket]["status"]
+
+        # Push live algorithmic telemetry to StateManager so API & UI always display active status
+        if self.state_manager:
+            mfe_val = round(max(0.0, favorable_dist), digits)
+            mae_val = round(max(0.0, self._peak_mae.get(pos.ticket, 0.0)), digits)
+            self.state_manager.enrich_position_telemetry(pos.ticket, {
+                "tp1": pos.tp1,
+                "tp2": pos.tp2,
+                "tp3": pos.tp3,
+                "milestone_status": pos.milestone_status,
+                "is_be_locked": pos.ticket in self._be_locked,
+                "mfe": mfe_val,
+                "mae": mae_val,
+                "current_r": round(current_r, 2),
+                "trade_style": pos_style,
+                "monitoring_mode": effective_manual_mode,
+                "is_manual": is_manual,
+            })
+
+        # ── 3.2 Near-TP Proximity Harvesting & Lock (Institutional TP Protection) ────
+        # When price achieves >= 94% of the planned target move OR comes within proximity buffer
+        # of TP (e.g. 1.5x spread or 0.10x ATR), prevent missed fills and sudden givebacks.
+        #
+        # A fixed-target policy (profit_locks=False, e.g. gold's 2.5R) is what the
+        # backtest validated: stop and target stay put. Every discretionary lock,
+        # harvest, reversal exit and TP rewrite below is live-only and would make
+        # the live trade a different strategy from the one that was tested.
+        locks_on = getattr(policy, "profit_locks", True)
+        discretionary = locks_on and not in_grace_period
+        if locks_on and pos.tp > 0:
+            tp_distance = abs(pos.tp - pos.open_price)
+            if tp_distance > 1e-6:
+                dist_to_tp = (pos.tp - c_price) if pos.type == "BUY" else (c_price - pos.tp)
+                tp_prog = favorable_dist / tp_distance
+                spread_dist_val = spread * pip_size if pip_size > 0 else 0.0001
+                prox_thresh = max(pip_size * 2.5, spread_dist_val * 1.5, atr * 0.10)
+                if "XAU" in symbol or "GOLD" in symbol:
+                    prox_thresh = max(prox_thresh, 0.40, atr * 0.12)
+
+                target_r = tp_distance / max(risk_dist, 1e-6)
+                # Issue 1 Institutional Fix: Proximity Harvesting Guard
+                # Fetch latest closed bar open and close to detect stall/rejection
+                last_bar_open = 0.0
+                last_bar_close = 0.0
+                try:
+                    now_mono = time.monotonic()
+                    cached_entry = self._m5_bar_cache.get(canon_sym)
+                    if cached_entry and (now_mono - cached_entry[0] < 15.0):
+                        _, last_bar_open, last_bar_close = cached_entry
+                    elif self.data_feed:
+                        df_m5 = self.data_feed.fetch_rates(canon_sym, timeframe="M5", num_bars=2, include_current_bar=False)
+                        if df_m5 is not None and not df_m5.empty:
+                            last_bar_open = float(df_m5["open"].iloc[-1])
+                            last_bar_close = float(df_m5["close"].iloc[-1])
+                            self._m5_bar_cache[canon_sym] = (now_mono, last_bar_open, last_bar_close)
+                except Exception:
                     pass
-                # Day: 14 hours (full session) max hold without progress (R < 0.10R) -> Close position
-                elif style in ("DAY_TRADING", "DAY", "INTRADAY") and open_dur_sec >= 50400.0 and current_r < 0.10:
-                    self._execute_exit(pos, reason="DAY_STAGNATION")
+
+                if self._should_harvest_proximity(
+                    progress_to_tp=tp_prog,
+                    current_r=current_r,
+                    bias=pos.type,
+                    last_bar_open=last_bar_open,
+                    last_bar_close=last_bar_close,
+                ):
+                    logger.info(
+                        f"🎯 PROXIMITY_TP_HARVEST: #{pos.ticket} ({pos.symbol} {pos.type}) "
+                        f"within {dist_to_tp:.4f} of TP (progress={tp_prog*100:.1f}%, gain={current_r:.2f}R). "
+                        f"Harvesting at market {c_price:.{digits}f} to bank profits."
+                    )
+                    if self._execute_exit(pos, reason="PROXIMITY_TP_HARVEST"):
+                        return
+                elif (dist_to_tp <= prox_thresh) or (tp_prog >= 0.92):
+                    # Tight Proximity Ratchet: Lock at least 82% of target move
+                    raw_prox_sl = round(
+                        pos.open_price + (tp_distance * 0.82) if pos.type == "BUY"
+                        else pos.open_price - (tp_distance * 0.82),
+                        digits,
+                    )
+                    _buf = policy.buffer_distance(risk_dist)
+                    if pos.type == "BUY":
+                        prox_locked_sl = min(raw_prox_sl, round(c_price - _buf, digits))
+                        if prox_locked_sl > new_sl and prox_locked_sl > pos.open_price:
+                            new_sl = prox_locked_sl
+                            actions.append(f"PROX_LOCK_82%@{new_sl:.{digits}f}")
+                    else:
+                        prox_locked_sl = max(raw_prox_sl, round(c_price + _buf, digits))
+                        if (new_sl == 0 or prox_locked_sl < new_sl) and prox_locked_sl < pos.open_price:
+                            new_sl = prox_locked_sl
+                            actions.append(f"PROX_LOCK_82%@{new_sl:.{digits}f}")
+
+        # ── 3.5 Live MFE Scale-Out & Retracement Protection (E2) ───────────
+        if not locks_on:
+            pass
+        elif pos.type == "BUY":
+            peak_mfe = self._peak_favorable_price[pos.ticket] - pos.open_price
+            if peak_mfe >= (atr * 1.5):
+                current_gain = c_price - pos.open_price
+                giveback_pct = (peak_mfe - current_gain) / (peak_mfe + 1e-9)
+                if giveback_pct >= 0.40:
+                    mfe_locked_sl = round(pos.open_price + (peak_mfe * 0.50), digits)
+                    if mfe_locked_sl > new_sl and mfe_locked_sl < c_price:
+                        new_sl = mfe_locked_sl
+                        actions.append(f"MFE_RETRACE_50%_LOCK@{new_sl:.4f}")
+        elif pos.type == "SELL":
+            peak_mfe = pos.open_price - self._peak_favorable_price[pos.ticket]
+            if peak_mfe >= (atr * 1.5):
+                current_gain = pos.open_price - c_price
+                giveback_pct = (peak_mfe - current_gain) / (peak_mfe + 1e-9)
+                if giveback_pct >= 0.40:
+                    mfe_locked_sl = round(pos.open_price - (peak_mfe * 0.50), digits)
+                    if (new_sl == 0 or mfe_locked_sl < new_sl) and mfe_locked_sl > c_price:
+                        new_sl = mfe_locked_sl
+                        actions.append(f"MFE_RETRACE_50%_LOCK@{new_sl:.4f}")
+
+        # ── 3.8 Market Direction Reversal & Structural Invalidation Guard ────
+        if discretionary:
+            rev_sl, rev_act, should_close, rev_reason = self._check_market_direction_reversal(
+                pos=pos,
+                ctx=ctx,
+                c_price=c_price,
+                atr=atr,
+                risk_dist=risk_dist,
+                current_r=current_r,
+                digits=digits,
+                current_sl=new_sl,
+                policy=policy,
+                open_dur_sec=open_dur_sec,
+            )
+            if should_close:
+                logger.warning(
+                    f"🚨 MARKET DIRECTION REVERSAL EXIT: Closing #{pos.ticket} {pos.symbol} {pos.type} "
+                    f"at {c_price:.5f} | Profit: +{current_r:.2f}R | Reason: {rev_reason}"
+                )
+                if self._execute_exit(pos, reason=rev_reason):
+                    return
+            elif rev_sl != new_sl and rev_act:
+                new_sl = rev_sl
+                actions.append(rev_act)
+        return PhaseDone((discretionary, new_sl))
+
+    def _pos_ml_adaptation(
+        self, discretionary, new_sl, pos, ctx, regime, c_price, atr, digits, pip_size, actions, symbol,
+        risk_dist, new_tp, policy
+    ):
+        """Steps 4-5.2: regime / VWAP checks and ML-driven SL / TP adaptation."""
+
+        # ── 4. Regime, VWAP & Momentum discretionary checks (Suppressed in Grace Period) ──
+        if discretionary:
+            new_sl, act = self._check_regime_invalidation(
+                pos, ctx, regime, c_price, atr, new_sl, digits=digits, pip_size=pip_size
+            )
+            if act:
+                actions.append(act)
+
+            new_sl, act = self._check_vwap_cross(pos, ctx, c_price, atr, new_sl)
+            if act:
+                actions.append(act)
+
+            new_sl, act = self._check_momentum_exhaustion(pos, ctx, c_price, atr, new_sl)
+            if act:
+                actions.append(act)
+
+        # ── 5. Live ML Prediction & Dynamic SL/TP Adaptation ────────────
+        ml_prob: Optional[float] = None
+        style = self._determine_position_style(pos, ctx)
+        if self.ml_predictor is not None and ctx is not None:
+            try:
+                ml_feats = self.ml_predictor.extract_features(
+                    context=ctx,
+                    regime=regime,
+                    trade_style=style,
+                    tentative_bias=pos.type,
+                )
+                ml_prob = float(self.ml_predictor.predict_probability(ml_feats))
+                if pos.ticket not in self._entry_ml_prob:
+                    self._entry_ml_prob[pos.ticket] = ml_prob
+            except Exception as e:
+                logger.debug(f"Live ML prediction failed for #{pos.ticket} ({symbol}): {e}")
+                ml_prob = None
+
+        # ── 5.1 Dynamic Take Profit (TP) Adaptation ─────────────────────
+        current_r = ((c_price - pos.open_price) if pos.type == "BUY" else (pos.open_price - c_price)) / max(risk_dist, 1e-6)
+        if discretionary and ml_prob is not None:
+            init_tp = self._initial_tp.get(pos.ticket, pos.tp)
+            init_tp_r = abs(init_tp - pos.open_price) / max(risk_dist, 1e-6) if init_tp > 0 else 2.5
+            adx_val = float(getattr(ctx.momentum, "adx", 20.0) or 20.0)
+            trend_score = float(getattr(ctx.momentum, "trend_score", 0.0) or 0.0)
+            trend_aligned = (pos.type == "BUY" and trend_score > 25.0) or (pos.type == "SELL" and trend_score < -25.0)
+
+            # High ML Confidence (>=0.68) + Strong Trend: Extend TP to let winners run
+            if ml_prob >= 0.68 and adx_val >= 25.0 and trend_aligned and current_r >= 1.0:
+                extension_r = max(init_tp_r, min(4.5, current_r + 2.0))
+                extended_tp = round(
+                    pos.open_price + (risk_dist * extension_r) if pos.type == "BUY"
+                    else pos.open_price - (risk_dist * extension_r),
+                    digits,
+                )
+                if pos.type == "BUY" and (new_tp == 0 or extended_tp > new_tp):
+                    new_tp = extended_tp
+                    actions.append(f"ML_TP_EXTEND_{extension_r:.1f}R(p={ml_prob:.2f})")
+                elif pos.type == "SELL" and (new_tp == 0 or extended_tp < new_tp):
+                    new_tp = extended_tp
+                    actions.append(f"ML_TP_EXTEND_{extension_r:.1f}R(p={ml_prob:.2f})")
+
+            # (Micro runner TP extension removed: planned TP target must remain reachable)
+
+            # Low ML Confidence (<=0.45) or Macro Divergence Check: Contract TP when in profit (>=1.0R) to bank gains before reversal
+            elif (ml_prob <= 0.45 or (getattr(ctx.momentum, "divergence", "NONE") not in ("NONE", None, ""))) and current_r >= 1.0:
+                contracted_r = max(current_r + 0.40, 1.50)
+                if contracted_r < init_tp_r:
+                    contracted_tp = round(
+                        pos.open_price + (risk_dist * contracted_r) if pos.type == "BUY"
+                        else pos.open_price - (risk_dist * contracted_r),
+                        digits,
+                    )
+                    if pos.type == "BUY" and (new_tp == 0 or (contracted_tp < new_tp and contracted_tp > c_price)):
+                        new_tp = contracted_tp
+                        actions.append(f"ML_TP_CONTRACT_{contracted_r:.1f}R(p={ml_prob:.2f})")
+                    elif pos.type == "SELL" and (new_tp == 0 or (contracted_tp > new_tp and contracted_tp < c_price)):
+                        new_tp = contracted_tp
+                        actions.append(f"ML_TP_CONTRACT_{contracted_r:.1f}R(p={ml_prob:.2f})")
+
+        # ── 5.2 Dynamic ML Stop Loss (SL) Tightening ───────────────────
+        if discretionary and ml_prob is not None:
+            entry_prob = self._entry_ml_prob.get(pos.ticket, ml_prob)
+            prob_deteriorated = (ml_prob < 0.40) or (entry_prob - ml_prob >= 0.18)
+
+            if prob_deteriorated:
+                # Require minimum +1.50R profit before allowing ML deterioration BE lock
+                if current_r >= 1.50:
+                    be_buf = policy.buffer_distance(risk_dist)
+                    be_level = round(
+                        pos.open_price + be_buf if pos.type == "BUY" else pos.open_price - be_buf,
+                        digits,
+                    )
+                    if pos.type == "BUY" and be_level > new_sl and be_level < c_price:
+                        new_sl = be_level
+                        actions.append(f"ML_DETERIORATION_BE@{new_sl:.4f}(p={ml_prob:.2f})")
+                    elif pos.type == "SELL" and (new_sl == 0 or be_level < new_sl) and be_level > c_price:
+                        new_sl = be_level
+                        actions.append(f"ML_DETERIORATION_BE@{new_sl:.4f}(p={ml_prob:.2f})")
+        return new_sl, ml_prob, style, current_r, new_tp
+
+    def _pos_time_decay(
+        self, pos, style, current_r, _lock, regime, ctx, balance, policy, risk_dist, digits, c_price, new_sl,
+        actions, symbol
+    ):
+        """Step 7: horizon-adaptive stagnation and time-decay exit."""
+                # (Underwater SL halving removed: trades must be allowed structural breathing room)
+
+
+        # ── 7. Horizon-Adaptive Stagnation & Time-Decay Auto-Exit ────────
+        open_dur_sec = self._get_position_duration_sec(pos)
+        if open_dur_sec > 0:
+            # Scalp: 45 min max hold without progress (R <= 0.0) -> Close position
+            from jarvis.config.settings import SETTINGS as _S
+            _stag_sec = 60.0 * float(getattr(_S.trading, "scalp_stagnation_minutes", 45))  # 0 = hold to SL/TP
+            if style == "SCALP" and 0 < _stag_sec <= open_dur_sec and current_r <= 0.0:
+                if self._execute_exit(pos, reason="SCALP_STAGNATION"):
+                    return
+                # Refused (layer shadow/off, or the close failed): keep managing the stop this tick.
+
+            # Institutional lock: only the scalp stagnation exit above is kept (measured helpful).
+            elif _lock:
+                pass
+            # Day: 14 hours (full session) max hold without progress (R < 0.10R) -> Close position
+            elif style in ("DAY_TRADING", "DAY", "INTRADAY") and open_dur_sec >= 50400.0 and current_r < 0.10:
+                self._execute_exit(pos, reason="DAY_STAGNATION")
+                return
+
+            # Swing: 48 hours max hold in compression -> Close position
+            elif style == "SWING" and open_dur_sec >= 172800.0:
+                is_comp = (
+                    getattr(ctx.volatility, "state", "").upper() == "COMPRESSION"
+                    or (regime and hasattr(regime, "primary_regime") and regime.primary_regime in (
+                        MarketRegime.COMPRESSION, MarketRegime.CONSOLIDATION, MarketRegime.LOW_VOLATILITY, MarketRegime.RANGE
+                    ))
+                    or getattr(ctx.momentum, "adx", 0.0) < 18.0
+                )
+                if is_comp:
+                    self._execute_exit(pos, reason="SWING_COMPRESSION_STAGNATION")
                     return
 
-                # Swing: 48 hours max hold in compression -> Close position
-                elif style == "SWING" and open_dur_sec >= 172800.0:
-                    is_comp = (
-                        getattr(ctx.volatility, "state", "").upper() == "COMPRESSION"
-                        or (regime and hasattr(regime, "primary_regime") and regime.primary_regime in (
-                            MarketRegime.COMPRESSION, MarketRegime.CONSOLIDATION, MarketRegime.LOW_VOLATILITY, MarketRegime.RANGE
-                        ))
-                        or getattr(ctx.momentum, "adx", 0.0) < 18.0
-                    )
-                    if is_comp:
-                        self._execute_exit(pos, reason="SWING_COMPRESSION_STAGNATION")
-                        return
-
-                # Fallback Regime-Adaptive Time-Decay Stale Trade Exit
-                try:
-                    if _lock:
-                        pass  # institutional lock: no time-decay exit or time-decay breakeven
+            # Fallback Regime-Adaptive Time-Decay Stale Trade Exit
+            try:
+                if _lock:
+                    pass  # institutional lock: no time-decay exit or time-decay breakeven
+                else:
+                    regime_str = getattr(regime, "primary_regime", None)
+                    r_name = getattr(regime_str, "value", str(regime_str or "DEFAULT")).upper()
+                    if "TREND" in r_name:
+                        max_stall_sec = 43200.0
+                    elif "RANGE" in r_name or "LOW_VOLATILITY" in r_name:
+                        max_stall_sec = 28800.0
+                    elif "BREAKOUT" in r_name:
+                        max_stall_sec = 21600.0
                     else:
-                        regime_str = getattr(regime, "primary_regime", None)
-                        r_name = getattr(regime_str, "value", str(regime_str or "DEFAULT")).upper()
-                        if "TREND" in r_name:
-                            max_stall_sec = 43200.0
-                        elif "RANGE" in r_name or "LOW_VOLATILITY" in r_name:
-                            max_stall_sec = 28800.0
-                        elif "BREAKOUT" in r_name:
-                            max_stall_sec = 21600.0
-                        else:
-                            max_stall_sec = 86400.0
+                        max_stall_sec = 86400.0
 
-                        if open_dur_sec >= max_stall_sec:
-                            trend_score = getattr(ctx.momentum, "trend_score", 0.0)
-                            profit_ratio = abs(pos.profit / (balance + 1e-9))
-                            if profit_ratio < 0.005 and abs(trend_score) < 20.0:
-                                self._execute_exit(pos, reason=f"REGIME_TIME_DECAY_{r_name}")
-                                return
-                            elif profit_ratio >= 0.005:
-                                # Protect a stale-but-profitable trade with a breakeven floor
-                                be_buffer = policy.buffer_distance(risk_dist)
-                                be_cand = round(
-                                    pos.open_price + be_buffer if pos.type == "BUY"
-                                    else pos.open_price - be_buffer,
-                                    digits,
-                                )
-                                if pos.type == "BUY" and be_cand > new_sl and be_cand < c_price:
-                                    new_sl = be_cand
-                                    actions.append(f"TIME_DECAY_BE@{new_sl:.4f}")
-                                elif pos.type == "SELL" and (new_sl == 0 or be_cand < new_sl) and be_cand > c_price:
-                                    new_sl = be_cand
-                                    actions.append(f"TIME_DECAY_BE@{new_sl:.4f}")
-                except Exception as e:
-                    logger.debug(f"Regime time-decay evaluation failed for #{pos.ticket} ({symbol}): {e}")
+                    if open_dur_sec >= max_stall_sec:
+                        trend_score = getattr(ctx.momentum, "trend_score", 0.0)
+                        profit_ratio = abs(pos.profit / (balance + 1e-9))
+                        if profit_ratio < 0.005 and abs(trend_score) < 20.0:
+                            self._execute_exit(pos, reason=f"REGIME_TIME_DECAY_{r_name}")
+                            return
+                        elif profit_ratio >= 0.005:
+                            # Protect a stale-but-profitable trade with a breakeven floor
+                            be_buffer = policy.buffer_distance(risk_dist)
+                            be_cand = round(
+                                pos.open_price + be_buffer if pos.type == "BUY"
+                                else pos.open_price - be_buffer,
+                                digits,
+                            )
+                            if pos.type == "BUY" and be_cand > new_sl and be_cand < c_price:
+                                new_sl = be_cand
+                                actions.append(f"TIME_DECAY_BE@{new_sl:.4f}")
+                            elif pos.type == "SELL" and (new_sl == 0 or be_cand < new_sl) and be_cand > c_price:
+                                new_sl = be_cand
+                                actions.append(f"TIME_DECAY_BE@{new_sl:.4f}")
+            except Exception as e:
+                logger.debug(f"Regime time-decay evaluation failed for #{pos.ticket} ({symbol}): {e}")
+        return PhaseDone((new_sl,))
+
+    def _pos_broker_clamp(
+        self, pos, new_sl, symbol, pip_size, spread, c_price, digits, new_tp, spec, brake_floor
+    ):
+        """Step 8: monotonic ratchet, broker stop / freeze levels, risk ceiling and brake floor."""
 
         # Monotonic ratchet enforcement (SL can only move closer to price, NEVER loosen or move backward)
         if pos.type == "BUY":
@@ -2074,6 +2186,13 @@ class PositionMonitorEngine:
         # Brake floor is one-way on top of whatever the policy produced.
         if brake_floor is not None and brake_floor > 0:
             new_sl = max(new_sl, brake_floor) if pos.type == "BUY" else (min(new_sl, brake_floor) if new_sl > 0 else brake_floor)
+        return PhaseDone((new_sl, new_tp))
+
+    def _pos_dispatch(
+        self, new_sl, pos, pip_size, new_tp, is_manual, effective_manual_mode, digits, spread_blowout,
+        actions, ml_prob, c_price, risk_dist, symbol
+    ):
+        """Send the SL / TP modification when it moved enough, honouring the manual mode."""
 
         # ── Apply modifications if SL changes by >= 1.0 pip or TP changes by >= 2.0 pips ────
         sl_pip_diff = abs(new_sl - pos.sl) / (pip_size if pip_size > 0 else 1.0)
