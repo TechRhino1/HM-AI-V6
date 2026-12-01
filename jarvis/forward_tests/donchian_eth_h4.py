@@ -27,6 +27,8 @@ from typing import Any, Dict
 import numpy as np
 import pandas as pd
 
+from jarvis.forward_tests.base import _LeadBase
+
 logger = logging.getLogger("JARVIS_ForwardTest")
 
 SYMBOL = "ETHUSD"
@@ -89,11 +91,7 @@ class DonchianForwardTest:
                     pass
         return out
 
-    def _halted(self) -> bool:
-        acct = self.orch.mt5_client.get_account_snapshot()
-        if self.orch.circuit_breaker.check_status().get("active"):
-            return True
-        return not self.orch.drawdown_guard.check_limits(acct.equity, acct.balance).get("passed", False)
+    _halted = _LeadBase._halted  # the same check, one copy (forward_tests.base)
 
     def _on_bar(self, sig: Dict[str, Any]) -> None:
         client, close, atr = self.orch.mt5_client, sig["close"], sig["atr"]
