@@ -714,11 +714,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             _request_timer.stop()
 
     def _get_health(self):
-        """GET path in ('/health', '/ready')"""
+        """GET /health, /ready"""
         self._send_health()
 
     def _get_root(self):
-        """GET path in ('/', '/index.html', '/dashboard', '/dashboard.html')"""
+        """GET /, /index.html, /dashboard, /dashboard.html"""
         self._serve_dashboard_ui()
 
     def _get_path_in_legacy_page_redirects(self, path):
@@ -726,17 +726,17 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._redirect(LEGACY_PAGE_REDIRECTS[path])
 
     def _get_static_prefix(self, path):
-        """GET path.startswith('/static/')"""
+        """GET /static/*"""
         self._serve_static_file(path)
 
     def _get_markets_prefix(self, path, query):
-        """GET path.startswith('/api/markets/')"""
+        """GET /api/markets/*"""
         from jarvis.markets.api import handle_request as markets_request
         if not markets_request(path, query, self):
             self.send_error(404, f"Markets API {path} not found")
 
     def _get_admin_users(self):
-        """GET path == '/api/admin/users'"""
+        """GET /api/admin/users"""
         ok, _ = self._require_role("ADMIN")
         if not ok:
             return
@@ -744,13 +744,13 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json({"status": "SUCCESS", "users": users})
 
     def _get_intelligence_prefix(self, path, query):
-        """GET path.startswith('/api/intelligence/') or path.startswith('/api/backtest/')"""
+        """GET /api/intelligence/*, /api/backtest/*"""
         from jarvis.api.intelligence_api import INTELLIGENCE
         if not INTELLIGENCE.handle_get(path, query, self):
             self.send_error(404, f"Intelligence API {path} not found")
 
     def _get_telemetry_state(self, query):
-        """GET path in ('/api/telemetry_state', '/api/telemetry')"""
+        """GET /api/telemetry_state, /api/telemetry"""
         snap = self.state_manager.get_state_snapshot()
         acc_dict = snap.get("account")
         # Refresh from broker if: no account data, zero balance, OR MT5 is connected in live/demo mode
@@ -780,11 +780,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(snap)
 
     def _get_monitor(self, path, query):
-        """GET path in ('/api/monitor', '/api/gates/stats', '/api/decisions', '/api/verifier/re"""
+        """GET /api/monitor, /api/gates/stats, /api/decisions, /api/verifier/recent"""
         self._send_monitoring(path, query)
 
     def _get_alerts(self, query):
-        """GET path == '/api/alerts'"""
+        """GET /api/alerts"""
         # `alerts`/`count` are the system (observability) alerts as before; `rules` are user market alert rules.
         from jarvis.observability.alerting import ALERT_MANAGER
         from jarvis.markets import alerts as market_alerts
@@ -794,7 +794,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                          "rule_types": market_alerts.RULE_TYPES})
 
     def _get_alerts_fired(self, query):
-        """GET path == '/api/alerts/fired'"""
+        """GET /api/alerts/fired"""
         from jarvis.markets import alerts as market_alerts
         try:
             since = float(query.get("since", ["0"])[0] or 0)
@@ -804,29 +804,29 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json({"fired": rows, "count": len(rows)})
 
     def _get_ai_prefix(self, path, query):
-        """GET path.startswith('/api/ai/')"""
+        """GET /api/ai/*"""
         self._ai_get(path, query)
 
     def _get_market_status(self, query):
-        """GET path == '/api/market-status'"""
+        """GET /api/market-status"""
         sym = query.get("symbol", ["XAUUSD"])[0]
         status = SessionEngine.get_market_trading_status(sym)
         self._send_json(status)
 
     def _get_historical_manifest(self):
-        """GET path == '/api/historical/manifest'"""
+        """GET /api/historical/manifest"""
         from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
         datasets = HISTORICAL_DATA_ENGINE.list_datasets()
         stats = HISTORICAL_DATA_ENGINE.get_engine_stats()
         self._send_json({"datasets": datasets, "stats": stats})
 
     def _get_historical_status(self):
-        """GET path == '/api/historical/status'"""
+        """GET /api/historical/status"""
         from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
         self._send_json(HISTORICAL_DATA_ENGINE.get_engine_stats())
 
     def _get_historical_data(self, query):
-        """GET path == '/api/historical/data'"""
+        """GET /api/historical/data"""
         from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
         sym = query.get("symbol", ["XAUUSD"])[0]
         tf = query.get("timeframe", query.get("tf", ["H1"]))[0]
@@ -840,7 +840,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json({"symbol": sym, "timeframe": tf, "count": len(records), "data": records})
 
     def _get_tunnel_info(self):
-        """GET path == '/api/tunnel_info'"""
+        """GET /api/tunnel_info"""
         tunnel_url = ""
         provider = "None"
         status = "DISCONNECTED"
@@ -872,7 +872,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         })
 
     def _get_candles(self, query):
-        """GET path == '/api/candles'"""
+        """GET /api/candles"""
         sym = query.get("symbol", ["XAUUSD"])[0]
         # Accept `timeframe` as well as `tf`, matching /api/rates and
         # /api/historical/data below. A caller that sends the longer name
@@ -917,7 +917,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(payload)
 
     def _get_rates(self, query):
-        """GET path == '/api/rates'"""
+        """GET /api/rates"""
         sym = query.get("symbol", ["XAUUSD"])[0]
         tf = query.get("tf", query.get("timeframe", ["H1"]))[0]
         trade_style = query.get("trade_style", [None])[0]
@@ -937,7 +937,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                              "prov": {"source": "mt5", "kind": "live", "as_of": None} if ok else _bars_unavailable(df)})
 
     def _get_radar(self, query):
-        """GET path == '/api/radar'"""
+        """GET /api/radar"""
         style_filter = query.get("trade_style", query.get("style", [None]))[0]
         opps = list(self.state_manager.radar_opportunities)
 
@@ -964,7 +964,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json({"opportunities": opps})
 
     def _get_analytics_performance(self, query):
-        """GET path == '/api/analytics/performance'"""
+        """GET /api/analytics/performance"""
         from jarvis.analytics.performance import performance_report, GROUPS
         from jarvis.data.database import TRADE_DB
         by = (query.get("by", ["symbol"])[0] or "symbol").strip()
@@ -977,7 +977,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._send_json(performance_report(TRADE_DB, group_by=by, execution_mode=mode, account_login=acct))
 
     def _get_calibration_deployment(self):
-        """GET path == '/api/calibration/deployment'"""
+        """GET /api/calibration/deployment"""
         # Read-only: each traded symbol's calibrated out-of-sample evidence and
         # whether the live deployment gate lets it trade.
         from jarvis.backtesting import exit_geometry as _eg
@@ -1008,7 +1008,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                          "min_oos_trades": _eg.MIN_OOS_TRADES, "symbols": rows})
 
     def _get_history(self, query):
-        """GET path == '/api/history'"""
+        """GET /api/history"""
         try:
             from jarvis.data.database import TRADE_DB
 
@@ -1140,7 +1140,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(e)})
 
     def _get_news(self):
-        """GET path == '/api/news'"""
+        """GET /api/news"""
         # Institutional Macro News & Economic Calendar (Unified State)
         from jarvis.market.news import GLOBAL_NEWS_ENGINE
         open_pos = getattr(self.state_manager, "positions", []) if self.state_manager else []
@@ -1154,7 +1154,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(macro_state)
 
     def _get_news_headlines(self, query):
-        """GET path == '/api/news/headlines'"""
+        """GET /api/news/headlines"""
         from jarvis.market.news import GLOBAL_NEWS_ENGINE
         curr = query.get("currency", ["ALL"])[0]
         asset = query.get("asset_class", ["ALL"])[0]
@@ -1174,12 +1174,12 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         })
 
     def _get_pending_orders(self):
-        """GET path == '/api/pending_orders'"""
+        """GET /api/pending_orders"""
         pending = self.mt5_client.get_pending_orders()
         self._send_json(pending)
 
     def _get_auth_me(self):
-        """GET path in ['/api/auth/me', '/api/auth/verify']"""
+        """GET /api/auth/me, /api/auth/verify"""
         user = self._get_auth_user()
         if user:
             # Never echo the session token: it is HttpOnly for a reason (POST /verify strips it too).
@@ -1189,7 +1189,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"status": "UNAUTHORIZED", "valid": False, "error": "Not authenticated"}, status_code=401)
 
     def _get_stream_telemetry(self):
-        """GET path == '/api/stream/telemetry'"""
+        """GET /api/stream/telemetry"""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
@@ -1239,7 +1239,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         return
 
     def _get_diagnostics(self):
-        """GET path == '/api/diagnostics'"""
+        """GET /api/diagnostics"""
         snap = self.state_manager.get_state_snapshot()
         self._send_json({
             "status": "SAFE_MODE" if snap["safe_mode"] else "OPERATIONAL",
@@ -1249,7 +1249,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         })
 
     def _get_risk_status(self):
-        """GET path in ('/api/risk_status', '/api/risk/portfolio-heat')"""
+        """GET /api/risk_status, /api/risk/portfolio-heat"""
         try:
             acc = self.mt5_client.get_account_snapshot() if (hasattr(self, "mt5_client") and self.mt5_client) else None
             pos = self.mt5_client.get_open_positions() if (hasattr(self, "mt5_client") and self.mt5_client) else []
@@ -1274,11 +1274,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
 
     def _get_metrics(self, query):
-        """GET path == '/api/metrics'"""
+        """GET /api/metrics"""
         self._send_metrics(query)
 
     def _get_symbols_intelligence(self):
-        """GET path == '/api/symbols/intelligence'"""
+        """GET /api/symbols/intelligence"""
         try:
             orch = self.orchestrator or JarvisRequestHandler.get_orchestrator()
             active_symbols = set(orch.get_active_symbols() if orch and hasattr(orch, "get_active_symbols") else (SETTINGS.trading.symbols or []))
@@ -1633,7 +1633,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             _request_timer.stop()
 
     def _post_copilot_ask(self, data):
-        """POST path == '/api/copilot/ask'"""
+        """POST /api/copilot/ask"""
         query = data.get("query", "")
         # The page tells us which instrument the trader is looking at so
         # "why?" is answered about the chart on screen. Extra keys are
@@ -1663,29 +1663,29 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         })
 
     def _post_system_alerts_ack(self, data):
-        """POST path == '/api/system-alerts/ack'"""
+        """POST /api/system-alerts/ack"""
         # System (monitor/self-heal) alerts; /api/alerts/ack is for the user's market alert rules.
         from jarvis.observability.alerting import ALERT_MANAGER
         ids = data.get("ids") if isinstance(data.get("ids"), list) else [data.get("id")]
         self._send_json({"acked": ALERT_MANAGER.acknowledge([str(i) for i in ids if i])})
 
     def _post_ai_prefix(self, path, data):
-        """POST path.startswith('/api/ai/') or path in ('/api/alerts', '/api/alerts/delete', '/a"""
+        """POST /api/ai/*, /api/alerts, /api/alerts/delete, /api/alerts/ack"""
         self._ai_post(path, data)
 
     def _post_action_auto_select_prefix(self, path, data):
-        """POST path == '/api/action/auto-select' or path.startswith('/api/backtest/') or path.s"""
+        """POST /api/action/auto-select, /api/backtest/*, /api/intelligence/*"""
         from jarvis.api.intelligence_api import INTELLIGENCE
         if not INTELLIGENCE.handle_post(path, data, self):
             self.send_error(404, f"Intelligence API {path} not found")
 
     def _post_action_toggle_safe_mode(self):
-        """POST path == '/api/action/toggle_safe_mode'"""
+        """POST /api/action/toggle_safe_mode"""
         is_safe = self.state_manager.toggle_safe_mode()
         self._send_json({"safe_mode": is_safe})
 
     def _post_action_set_trade_style(self, data):
-        """POST path == '/api/action/set_trade_style'"""
+        """POST /api/action/set_trade_style"""
         style = str(data.get("trade_style", "SWING")).strip().upper()
         if style not in ("ALL", "AUTO", "SCALP", "DAY_TRADING", "SWING", "H4_SWING", "D1_SWING"):
             self._send_json({"status": "ERROR", "error": f"Unknown trade style {style!r}"}, 400)
@@ -1712,7 +1712,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         })
 
     def _post_action_toggle_symbol(self, data):
-        """POST path == '/api/action/toggle_symbol'"""
+        """POST /api/action/toggle_symbol"""
         sym = str(data.get("symbol", "")).strip().upper()
         enabled = bool(data.get("enabled", True))
         if not sym:
@@ -1742,7 +1742,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         })
 
     def _post_action_batch_symbols(self, data):
-        """POST path == '/api/action/batch_symbols'"""
+        """POST /api/action/batch_symbols"""
         action = str(data.get("action", "")).strip().upper()
         asset_class = str(data.get("asset_class", "ALL")).strip().upper()
         target_symbols = data.get("symbols", None)
@@ -1833,7 +1833,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
 
     def _post_historical_download(self, data):
-        """POST path == '/api/historical/download'"""
+        """POST /api/historical/download"""
         from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
         sym = data.get("symbol", "XAUUSD").upper()
         tf = data.get("timeframe", "H1").upper()
@@ -1845,7 +1845,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(res)
 
     def _post_historical_replay(self, data):
-        """POST path == '/api/historical/replay'"""
+        """POST /api/historical/replay"""
         from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
         from jarvis.historical.replay_engine import MarketReplayEngine, RealisticExecutionSimulator
         sym = data.get("symbol", "XAUUSD").upper()
@@ -1860,7 +1860,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(res)
 
     def _post_action_set_mode(self, data):
-        """POST path == '/api/action/set_mode'"""
+        """POST /api/action/set_mode"""
         mode_str = data.get("mode", "PAPER").upper()
         if mode_str == "LIVE":
             env_confirm = os.environ.get("JARVIS_CONFIRM_LIVE", "").strip().lower() in ("1", "true", "yes")
@@ -1887,7 +1887,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"status": "FAILED", "error": str(e)}, status_code=400)
 
     def _post_action_close_position(self, data):
-        """POST path == '/api/action/close_position'"""
+        """POST /api/action/close_position"""
         ticket = int(data.get("ticket", 0))
         if ticket <= 0:
             self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
@@ -1900,7 +1900,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(res)
 
     def _post_action_close_all_positions(self):
-        """POST path == '/api/action/close_all_positions'"""
+        """POST /api/action/close_all_positions"""
         results = self.mt5_client.close_all_positions()
         fresh_pos = self.mt5_client.get_open_positions()
         fresh_acc = self.mt5_client.get_account_snapshot()
@@ -1908,7 +1908,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json({"status": "SUCCESS", "closed_count": len(results), "details": results})
 
     def _post_action_emergency_stop(self, data):
-        """POST path == '/api/action/emergency_stop'"""
+        """POST /api/action/emergency_stop"""
         reason = str(data.get("reason") or "OPERATOR_EMERGENCY_STOP: Trading manually halted by user")
         close_pos = bool(data.get("close_positions", False))
         if hasattr(self, "orchestrator") and self.orchestrator:
@@ -1927,7 +1927,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(res)
 
     def _post_action_resume_trading(self):
-        """POST path in ('/api/action/resume_trading', '/api/action/reset_drawdown')"""
+        """POST /api/action/resume_trading, /api/action/reset_drawdown"""
         if hasattr(self, "orchestrator") and self.orchestrator:
             res = self.orchestrator.resume_trading()
         else:
@@ -1938,7 +1938,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(res)
 
     def _post_action_cancel_pending_order(self, data):
-        """POST path == '/api/action/cancel_pending_order'"""
+        """POST /api/action/cancel_pending_order"""
         ticket = int(data.get("ticket", 0))
         if ticket <= 0:
             self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
@@ -1947,7 +1947,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(res)
 
     def _post_action_place_pending_order(self, data):
-        """POST path == '/api/action/place_pending_order'"""
+        """POST /api/action/place_pending_order"""
         sym = str(data.get("symbol", "") or "").strip().upper()
         otype = str(data.get("order_type", data.get("type", "")) or "").strip().upper()
         valid_types = {"BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP"}
@@ -1997,7 +1997,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(res)
 
     def _post_action_modify_pending_order(self, data):
-        """POST path == '/api/action/modify_pending_order'"""
+        """POST /api/action/modify_pending_order"""
         ticket = int(data.get("ticket", 0) or 0)
         if ticket <= 0:
             self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
@@ -2024,7 +2024,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(res)
 
     def _post_action_manual_trade(self, data):
-        """POST path in ('/api/action/manual_trade', '/api/action/place_order')"""
+        """POST /api/action/manual_trade, /api/action/place_order"""
         sym = data.get("symbol", "XAUUSD")
         action = data.get("action", data.get("order_type", data.get("side", "BUY"))).upper()
         lots = float(data.get("lots", data.get("volume", 0.01)))
@@ -2150,7 +2150,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(res)
 
     def _post_action_news_refresh(self):
-        """POST path in ('/api/action/news_refresh', '/api/news/refresh')"""
+        """POST /api/action/news_refresh, /api/news/refresh"""
         from jarvis.market.news import GLOBAL_NEWS_ENGINE
         open_pos = getattr(self.state_manager, "positions", []) if self.state_manager else []
         # Wait on a REAL fetch (bounded), rather than asking a
@@ -2178,7 +2178,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self._send_json(payload)
 
     def _post_action_set_manual_mode(self, data):
-        """POST path == '/api/action/set_manual_mode'"""
+        """POST /api/action/set_manual_mode"""
         ticket_raw = data.get("ticket")
         ticket = int(ticket_raw) if ticket_raw is not None and str(ticket_raw).strip() != "" else None
         mode = str(data.get("mode", "AUTO_PILOT")).upper().strip()
