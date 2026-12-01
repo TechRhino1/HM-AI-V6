@@ -314,6 +314,9 @@ class JarvisOrchestrator:
         # Demo-only probation run of KN-Adaptive on GBPUSD H4 (reports/KN_ADAPTIVE_RESEARCH_2026-11-24.md).
         from jarvis.forward_tests.kn_adaptive import build as _build_kn
         self.research_leads += _build_kn(self)
+        # Demo-only D1 index dip buying, shadow + min-lot real (forward_tests/index_dipbuy.py); forward_tests.index_dipbuy.
+        from jarvis.forward_tests.index_dipbuy import build as _build_index_dipbuy
+        self.research_leads += _build_index_dipbuy(self)
         self.context_engine = MarketContextEngine()
         self.regime_classifier = MarketRegimeClassifier()
         self.analyst_cluster = ParallelAnalystCluster()

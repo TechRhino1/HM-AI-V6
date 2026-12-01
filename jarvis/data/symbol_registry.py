@@ -131,6 +131,27 @@ _REGISTRY: Dict[str, SymbolSpec] = {
         typical_spread_pips=0.6, max_spread_pips=6.0,
         typical_atr_pct=0.8, margin_pct=0.2, digits=2
     ),
+    # Index dip-buy forward test (forward_tests/index_dipbuy.py), 2026-12-01. Specs from XM Ultra Low
+    # symbol_info; spreads in index points from 20k M5 bars (median / p95): NETH25 0.37/0.40, CA60 0.88/1.28,
+    # CHN50 7.7/7.7. Daily range % from 300 D1 bars.
+    "NETH25": SymbolSpec(
+        canonical="NETH25", asset_class="INDEX",
+        contract_size=1.0, pip_size=1.0, pip_value_per_lot=1.0,
+        typical_spread_pips=0.4, max_spread_pips=1.5,
+        typical_atr_pct=1.3, margin_pct=0.2, digits=2
+    ),
+    "CA60": SymbolSpec(
+        canonical="CA60", asset_class="INDEX",
+        contract_size=1.0, pip_size=1.0, pip_value_per_lot=1.0,
+        typical_spread_pips=0.9, max_spread_pips=3.0,
+        typical_atr_pct=1.2, margin_pct=0.2, digits=2
+    ),
+    "CHN50": SymbolSpec(
+        canonical="CHN50", asset_class="INDEX",
+        contract_size=1.0, pip_size=1.0, pip_value_per_lot=1.0,
+        typical_spread_pips=7.7, max_spread_pips=15.0,
+        typical_atr_pct=1.6, margin_pct=0.2, digits=2
+    ),
     "USDCHF": SymbolSpec(
         canonical="USDCHF", asset_class="FOREX",
         contract_size=100_000.0, pip_size=0.0001, pip_value_per_lot=11.90,  # 10 CHF at ~0.84
@@ -173,6 +194,7 @@ _ALIAS_MAP: Dict[str, str] = {
     "US30#": "US30", "DJ30": "US30", "WALLSTREET": "US30", "US30.I#": "US30", "US30Cash#": "US30",
     "NAS100#": "NAS100", "USTECH": "NAS100", "NDX100": "NAS100", "US100": "NAS100",
     "US100Cash#": "NAS100", "NAS100.I#": "NAS100", "NAS100Cash#": "NAS100",
+    "NETH25Cash#": "NETH25", "CA60Cash#": "CA60", "CHN50Cash#": "CHN50",
     "GER40": "GER40", "GER40#": "GER40", "GER40Cash#": "GER40", "GER40.I#": "GER40",
     "DE40": "GER40", "DAX40": "GER40", "GER30": "GER40", "DE30": "GER40", "DAX": "GER40",
     "UK100#": "UK100", "UK100Cash#": "UK100", "UK100.I#": "UK100",

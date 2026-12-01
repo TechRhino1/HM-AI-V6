@@ -235,9 +235,26 @@ def _category_of(symbol: str) -> str:
             if asset_class is not None:
                 return _REGISTRY_CATEGORY.get(asset_class, "UNKNOWN")
 
+    # The broker files every instrument under a path ("Cryptocurrencies\Ultra Low\ADAUSD#"). Without this,
+    # any unregistered 6-letter coin ending in USD (ADAUSD, DOTUSD) fell to the FX guess below and its real
+    # weekend bars were rejected as impossible.
+    path = _broker_path(str(symbol).strip())
+    if path.startswith("crypto"):
+        return "CRYPTO"
     if len(base) == 6 and base.isalpha():
         return "FX_MAJOR" if base.endswith("USD") or base.startswith("USD") else "FX_CROSS"
     return "UNKNOWN"
+
+
+def _broker_path(name: str) -> str:
+    """The broker's symbol-tree path, lower case; "" when the terminal is not up or does not know it."""
+    try:
+        if mt5 is None or not _MT5_INITIALIZED:
+            return ""
+        info = mt5.symbol_info(name)
+        return str(getattr(info, "path", "") or "").lower() if info is not None else ""
+    except Exception:  # noqa: BLE001 - classification must never break a fetch
+        return ""
 
 
 _MT5_INITIALIZED = False

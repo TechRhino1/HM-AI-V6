@@ -262,6 +262,9 @@ class ForwardTestSettings:
     # Forward tests pass the shared hard risk gates and count toward symbol caps.
     gated: bool = True
     count_toward_symbol_caps: bool = True
+    # D1 index dip-buy forward test (forward_tests/index_dipbuy.py): shadow on every index, demo orders where
+    # the minimum lot fits the risk policy. Off by default.
+    index_dipbuy: bool = False
 
 
 @dataclass

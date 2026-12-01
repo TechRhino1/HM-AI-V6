@@ -233,8 +233,8 @@ def judge(blocks: List[Dict]) -> Dict:
             "holdout_pct": round(ho_net * 100, 2), "holdout_config": ho[0]["config"] if ho else None, "ACCEPT": ok}
 
 
-def load_m5(sym: str, point: float) -> pd.DataFrame:
-    p = os.path.join(DATA, sym, f"{sym}_M5_5475d.parquet")
+def load_m5(sym: str, point: float, data_dir: str = DATA) -> pd.DataFrame:
+    p = os.path.join(data_dir, sym, f"{sym}_M5_5475d.parquet")
     man = json.load(open(p.replace(".parquet", ".manifest.json"), encoding="utf-8"))
     if man.get("provenance") != "MT5_TERMINAL_REAL" or man.get("synthetic"):
         raise SystemExit(f"{sym}: not real MT5 bars")

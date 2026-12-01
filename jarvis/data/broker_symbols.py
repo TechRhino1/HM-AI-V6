@@ -66,6 +66,12 @@ BROKER_ALIASES: Dict[str, List[str]] = {
     "GER40":  ["GER40Cash#", "GER40-SEP26", "DE40Cash#", "GER40"],
     "UK100":  ["UK100Cash#", "UK100-SEP26", "UK100"],
     "US500":  ["US500Cash#", "SPXUSD", "US500"],
+    "NETH25": ["NETH25Cash#"],
+    "CA60":   ["CA60Cash#"],
+    "CHN50":  ["CHN50Cash#"],
+    "NETH25CASH#": ["NETH25Cash#"],
+    "CA60CASH#": ["CA60Cash#"],
+    "CHN50CASH#": ["CHN50Cash#"],
     "GOLD.I#": ["GOLD.i#"],
     "SILVER.I#": ["SILVER.i#"],
     # Uppercased broker names reach resolution from position/order symbols; map them exactly so
