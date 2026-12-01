@@ -11,11 +11,15 @@
       "ETHUSD",
       "EURUSD",
       "GBPUSD",
+      "GER40",
+      "NAS100",
       "NZDUSD",
       "SOLUSD",
       "UK100",
       "US30",
+      "US500",
       "USDCHF",
+      "USDJPY",
       "XAGUSD",
       "XAUUSD"
     ],
@@ -57,6 +61,9 @@
     "index_dipbuy": true,
     "index_dipbuy_real": false,
     "gold_asia": true,
+    "index_ibs": true,
+    "index_ibs_real": true,
+    "usdjpy_carry": true,
     "legacy_leads": false
   }
 }

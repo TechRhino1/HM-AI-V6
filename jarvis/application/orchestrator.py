@@ -328,6 +328,12 @@ class JarvisOrchestrator:
         # Demo-only gold long 18:00-03:00 New York, shadow + min-lot real (forward_tests/gold_asia.py); forward_tests.gold_asia.
         from jarvis.forward_tests.gold_asia import build as _build_gold_asia
         self.research_leads += _build_gold_asia(self)
+        # Demo-only D1 equity-index IBS<0.25 mean reversion (forward_tests/index_ibs.py); forward_tests.index_ibs.
+        from jarvis.forward_tests.index_ibs import build as _build_index_ibs
+        self.research_leads += _build_index_ibs(self)
+        # Demo-only USDJPY H1 carry-aligned SuperTrend(10,3.0) (forward_tests/usdjpy_carry.py); forward_tests.usdjpy_carry.
+        from jarvis.forward_tests.usdjpy_carry import build as _build_usdjpy_carry
+        self.research_leads += _build_usdjpy_carry(self)
         self.context_engine = MarketContextEngine()
         self.regime_classifier = MarketRegimeClassifier()
         self.analyst_cluster = ParallelAnalystCluster()

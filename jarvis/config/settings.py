@@ -277,6 +277,11 @@ class ForwardTestSettings:
     index_dipbuy_real: bool = True
     # Gold long 18:00-03:00 New York forward test (forward_tests/gold_asia.py). Off by default.
     gold_asia: bool = False
+    # D1 equity-index IBS<0.25 mean-reversion forward test (forward_tests/index_ibs.py). Off by default.
+    index_ibs: bool = False
+    index_ibs_real: bool = True
+    # USDJPY H1 carry-aligned SuperTrend(10, 3.0) forward test (forward_tests/usdjpy_carry.py). Off by default.
+    usdjpy_carry: bool = False
     # Unproven research-book forward tests (SMC/ESW/trend router/session leads/KN/Donchian). Off by default:
     # they have no accepted edge and their min-lot orders compete for the same slots as the accepted gold rule.
     legacy_leads: bool = False
