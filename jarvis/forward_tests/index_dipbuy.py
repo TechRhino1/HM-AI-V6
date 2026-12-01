@@ -15,6 +15,8 @@ Two layers, both on live MT5 prices:
    the broker minimum lot inside the risk policy (target max_risk_per_trade_pct / 4; a minimum lot may
    risk up to min_lot_max_risk_pct, else skipped), through gated_forward_entry (the shared hard risk gates).
    A protective stop 3 x ATR14 below entry is added (the research rule has none); at most MAX_REAL_OPEN.
+   The real layer is additionally gated by forward_tests.index_dipbuy_real (default true); set it false
+   to keep collecting the shadow sample without an unproven min-lot book.
 
 Pre-registered reading: after >= 40 closed shadow trades, the rule is worth keeping only if the mean net
 return per trade is > 0 and the real layer's live mean is >= 0 (GET /api/analytics/performance?by=strategy).
@@ -222,6 +224,9 @@ class IndexDipBuyForwardTest:
         return not self.orch.drawdown_guard.check_limits(acct.equity, acct.balance).get("passed", False)
 
     def _real_entry(self, sym: str, ask: float, atr: float) -> None:
+        from jarvis.config.settings import SETTINGS
+        if not bool(getattr(SETTINGS.forward_tests, "index_dipbuy_real", True)):
+            return                                                       # shadow only: unproven real book
         from jarvis.data.symbol_registry import asset_class_of
         if asset_class_of(sym) != "INDEX":
             return                                                       # shadow only: no registered spec

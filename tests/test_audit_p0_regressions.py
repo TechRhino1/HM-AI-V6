@@ -75,7 +75,10 @@ def test_live_loss_cooldown_expires_and_daily_counters_roll_over():
     # and the counter resets underneath the assertion.
     today = datetime.now(timezone.utc).date()
     tomorrow = today + timedelta(days=1)
-    with patch("jarvis.config.runtime.is_offline", return_value=False):
+    # The daily counters rehydrate from the live history DB when not offline. A unit test must
+    # not inherit whatever the demo book closed today, so pin the history source to empty.
+    with patch("jarvis.config.runtime.is_offline", return_value=False), \
+            patch("jarvis.risk.loss_cooldown.closed_today_from_history", return_value=(0.0, 0, {})):
         for i in range(3):
             mgr.record_trade_result(
                 pnl=-1.0,

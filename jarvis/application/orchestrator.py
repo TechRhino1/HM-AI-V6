@@ -299,24 +299,35 @@ class JarvisOrchestrator:
             magic_number=SETTINGS.trading.magic_number if magic_number is None else magic_number,
             mode=self.mode, auto_init=False)
         self.data_feed = DataFeedEngine(self.mt5_client)
-        # Demo-only forward test of the ETHUSD Donchian H4 ensemble (research rank 1).
-        from jarvis.forward_tests.donchian_eth_h4 import DonchianForwardTest
-        self.forward_test = DonchianForwardTest(self)
-        # Demo-only forward tests of the three 2026-11-17 research leads (jarvis/forward_tests/research_leads.py).
-        from jarvis.forward_tests.research_leads import build_all as _build_research_leads
-        self.research_leads = _build_research_leads(self)
-        # Demo-only trend router: the 11 components that passed the edge tests (forward_tests/trend_router.py).
-        from jarvis.forward_tests.trend_router import build as _build_trend_router
-        self.research_leads += _build_trend_router(self)
-        # Demo-only session leads (ORB / anchored VWAP); empty until research clears them (session_leads.py).
-        from jarvis.forward_tests.session_leads import build as _build_session_leads
-        self.research_leads += _build_session_leads(self)
-        # Demo-only probation run of KN-Adaptive on GBPUSD H4 (reports/KN_ADAPTIVE_RESEARCH_2026-11-24.md).
-        from jarvis.forward_tests.kn_adaptive import build as _build_kn
-        self.research_leads += _build_kn(self)
+        # Research forward tests that have not cleared an out-of-sample bar are OFF by default
+        # (forward_tests.legacy_leads). On a $449 account their 0.33%-risk min-lot orders are a drag,
+        # and they can occupy the slots the accepted gold-session edge needs. The switches are kept
+        # so the operator can re-enable the research book deliberately.
+        self.forward_test = None
+        self.research_leads = []
+        _legacy = bool(getattr(SETTINGS.forward_tests, "legacy_leads", False))
+        if _legacy:
+            # Demo-only forward test of the ETHUSD Donchian H4 ensemble (research rank 1).
+            from jarvis.forward_tests.donchian_eth_h4 import DonchianForwardTest
+            self.forward_test = DonchianForwardTest(self)
+            # Demo-only forward tests of the three 2026-11-17 research leads (jarvis/forward_tests/research_leads.py).
+            from jarvis.forward_tests.research_leads import build_all as _build_research_leads
+            self.research_leads = _build_research_leads(self)
+            # Demo-only trend router: the 11 components that passed the edge tests (forward_tests/trend_router.py).
+            from jarvis.forward_tests.trend_router import build as _build_trend_router
+            self.research_leads += _build_trend_router(self)
+            # Demo-only session leads (ORB / anchored VWAP); empty until research clears them (session_leads.py).
+            from jarvis.forward_tests.session_leads import build as _build_session_leads
+            self.research_leads += _build_session_leads(self)
+            # Demo-only probation run of KN-Adaptive on GBPUSD H4 (reports/KN_ADAPTIVE_RESEARCH_2026-11-24.md).
+            from jarvis.forward_tests.kn_adaptive import build as _build_kn
+            self.research_leads += _build_kn(self)
         # Demo-only D1 index dip buying, shadow + min-lot real (forward_tests/index_dipbuy.py); forward_tests.index_dipbuy.
         from jarvis.forward_tests.index_dipbuy import build as _build_index_dipbuy
         self.research_leads += _build_index_dipbuy(self)
+        # Demo-only gold long 18:00-03:00 New York, shadow + min-lot real (forward_tests/gold_asia.py); forward_tests.gold_asia.
+        from jarvis.forward_tests.gold_asia import build as _build_gold_asia
+        self.research_leads += _build_gold_asia(self)
         self.context_engine = MarketContextEngine()
         self.regime_classifier = MarketRegimeClassifier()
         self.analyst_cluster = ParallelAnalystCluster()
@@ -2986,7 +2997,14 @@ class JarvisOrchestrator:
         and order submission while leaving the decision and every authorization
         gate intact.
         """
-        active_styles = list(styles) if styles else ["SWING", "H4_SWING", "D1_SWING", "DAY_TRADING", "SCALP"]
+        if styles:
+            # An explicit caller request (preview, test, operator) is authoritative; disabled_styles
+            # is the default for the unattended live sweep, not a hard ban on a named style.
+            active_styles = list(styles)
+        else:
+            active_styles = ["SWING", "H4_SWING", "D1_SWING", "DAY_TRADING", "SCALP"]
+            _off = set(SETTINGS.trading.disabled_styles or [])
+            active_styles = [s for s in active_styles if s.upper() not in _off]
         active_symbols = list(symbols) if symbols else list(self.symbols)
 
         # 2026-10-20 gold priority: premium-profile symbols (XAUUSD) are
@@ -3153,8 +3171,10 @@ class JarvisOrchestrator:
         if (self.trade_style or "").upper() == "AUTO" and ranked_candidates:
             dispatch_candidates = self._apply_auto_style(ranked_candidates)
 
-        # Autonomous Multi-Style Execution Dispatch over actionable ranked candidates
-        if dispatch_candidates and not dry_run:
+        # Autonomous Multi-Style Execution Dispatch over actionable ranked candidates.
+        # `trading.engine_dispatch` is the operator master switch: false keeps the scan and the
+        # radar alive but sends no engine order (the paper book keeps only accepted FT_ edges).
+        if dispatch_candidates and not dry_run and bool(getattr(SETTINGS.trading, "engine_dispatch", True)):
             from jarvis.observability import decision_journal as _dj
             for candidate in dispatch_candidates:
                 d_action = getattr(candidate.decision_obj, "decision", "") if candidate.decision_obj else ""

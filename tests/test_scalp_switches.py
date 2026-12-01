@@ -12,6 +12,19 @@ def test_defaults_are_the_behaviour_before():
     assert t.scalp_disabled_strategies == []          # H3: every strategy still a SCALP candidate
 
 
+def test_disabled_styles_are_never_scanned(monkeypatch):
+    from types import SimpleNamespace
+    from jarvis.application.orchestrator import JarvisOrchestrator
+    seen = []
+    fake = SimpleNamespace(symbols=["EURUSD"],
+                           run_cycle_for_symbol=lambda s, st, d: seen.append(st) or {"decision": None},
+                           opportunity_arbiter=SimpleNamespace(rank_and_select_best=lambda c: (None, [])))
+    assert TradingSettings().disabled_styles == []                     # default: all five styles
+    monkeypatch.setattr(SETTINGS.trading, "disabled_styles", ["SCALP"])
+    JarvisOrchestrator.scan_all_modes(fake, dry_run=True, symbols=["EURUSD"])
+    assert sorted(seen) == sorted(["SWING", "H4_SWING", "D1_SWING", "DAY_TRADING"])
+
+
 def test_spread_to_stop():
     # NAS100: 1.5 pip spread, pip 0.1, 6-point stop -> 0.15 / 6 = 2.5%
     assert abs(spread_to_stop(1.5, 0.1, 6.0) - 0.025) < 1e-12

@@ -8,6 +8,16 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from jarvis.config.settings import SETTINGS
+
+
+@pytest.fixture(autouse=True)
+def _engine_dispatch_on(monkeypatch):
+    """The SAR test asserts a dispatched reversal; the live deployment switch is off by design."""
+    monkeypatch.setattr(SETTINGS.trading, "engine_dispatch", True)
+
 from jarvis.data.schemas import (
     PositionSnapshot,
     MarketContext,

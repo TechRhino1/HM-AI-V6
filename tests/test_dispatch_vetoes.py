@@ -2,7 +2,16 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from jarvis.application.orchestrator import JarvisOrchestrator
+from jarvis.config.settings import SETTINGS
+
+
+@pytest.fixture(autouse=True)
+def _engine_dispatch_on(monkeypatch):
+    """These tests pin the dispatch path; the live deployment switch is off by design."""
+    monkeypatch.setattr(SETTINGS.trading, "engine_dispatch", True)
 
 
 def _orch():

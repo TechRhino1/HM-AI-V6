@@ -115,6 +115,8 @@ class TradingSettings:
     # Strategies never selected (code kept; empty = all). FRESH_BASELINE_2026-11-30 filter A:
     # ["CHOCH_STRUCTURAL_REVERSAL", "BEAR_MARKET_SHORT"].
     disabled_strategies: List[str] = field(default_factory=list)
+    # Styles never scanned by the live loop (e.g. ["SCALP"]); empty = all five.
+    disabled_styles: List[str] = field(default_factory=list)
     # SCALP (M5) switches, pre-registered in reports/SCALP_M5_PREREG_2026-11-30.md; defaults = before.
     # H1: skip a SCALP entry when spread (price) / stop distance exceeds this fraction (0 = off).
     scalp_max_spread_to_stop: float = 0.0
@@ -127,6 +129,11 @@ class TradingSettings:
     # Modes in which the FT_ forward tests (trend_router, donchian_eth_h4, research_leads) trade.
     # Demo only by default; config/settings.json can extend it to paper/live.
     forward_test_modes: List[str] = field(default_factory=lambda: ["demo"])
+    # Master switch for the main engine's live dispatch. The loop still scans and the API still
+    # previews, but no engine order is sent while this is false. Forward tests (`FT_`) are a
+    # separate book and are not affected. Set false while no engine style has an accepted
+    # out-of-sample edge (reports/STRATEGY_LAB_RESULTS_2026-12-01.md).
+    engine_dispatch: bool = True
     # AdaptiveGatePolicy knobs. The SOFTEN pathway historically never fired
     # because the decision engine always passed recent_win_rate=None; with the
     # pathway now live, these two knobs decide how permissive it is.
@@ -265,6 +272,14 @@ class ForwardTestSettings:
     # D1 index dip-buy forward test (forward_tests/index_dipbuy.py): shadow on every index, demo orders where
     # the minimum lot fits the risk policy. Off by default.
     index_dipbuy: bool = False
+    # Index dip-buy real layer (the shadow always runs while index_dipbuy is on). Default true keeps the
+    # historical behaviour; false collects the shadow sample without risking an unproven min-lot book.
+    index_dipbuy_real: bool = True
+    # Gold long 18:00-03:00 New York forward test (forward_tests/gold_asia.py). Off by default.
+    gold_asia: bool = False
+    # Unproven research-book forward tests (SMC/ESW/trend router/session leads/KN/Donchian). Off by default:
+    # they have no accepted edge and their min-lot orders compete for the same slots as the accepted gold rule.
+    legacy_leads: bool = False
 
 
 @dataclass
@@ -421,6 +436,13 @@ class JarvisConfig:
                     cfg.trading.probability_layer = str(t_data["probability_layer"]).lower()
                 if isinstance(t_data.get("disabled_strategies"), list):
                     cfg.trading.disabled_strategies = [str(s).upper() for s in t_data["disabled_strategies"]]
+                if isinstance(t_data.get("disabled_styles"), list):
+                    cfg.trading.disabled_styles = [str(s).upper() for s in t_data["disabled_styles"]]
+                if "engine_dispatch" in t_data:
+                    raw = t_data["engine_dispatch"]
+                    cfg.trading.engine_dispatch = (
+                        raw if isinstance(raw, bool) else str(raw).strip().lower() in {"1", "true", "yes", "on"}
+                    )
                 if isinstance(t_data.get("scalp_max_spread_to_stop"), (int, float)) and t_data["scalp_max_spread_to_stop"] >= 0:
                     cfg.trading.scalp_max_spread_to_stop = float(t_data["scalp_max_spread_to_stop"])
                 if isinstance(t_data.get("scalp_stagnation_minutes"), int) and t_data["scalp_stagnation_minutes"] >= 0:

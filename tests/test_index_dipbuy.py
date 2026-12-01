@@ -54,6 +54,7 @@ def test_shadow_result_pays_the_spread_and_swap():
 
 def test_off_by_default(monkeypatch):
     from jarvis.config.settings import SETTINGS
+    monkeypatch.setattr(SETTINGS.forward_tests, "index_dipbuy", False, raising=False)   # settings.json may switch it on
     assert idb.build(object()) == []
     monkeypatch.setattr(SETTINGS.forward_tests, "index_dipbuy", True, raising=False)
     assert len(idb.build(SimpleNamespace(mode="demo"))) == 1

@@ -615,6 +615,15 @@ class TestOrchestratorMultiStyleRadar(unittest.TestCase):
         self._cap.start()
         self.addCleanup(self._cap.stop)
 
+        # Same rationale: `disabled_styles` is a live deployment decision (SCALP is off while it
+        # has no accepted edge). This test pins the five-style radar/arbiter plumbing, so it must
+        # not depend on whatever the operator currently has switched on.
+        from jarvis.config.settings import SETTINGS
+
+        self._styles = patch.object(SETTINGS.trading, "disabled_styles", [])
+        self._styles.start()
+        self.addCleanup(self._styles.stop)
+
         self.orchestrator = JarvisOrchestrator(
             symbols=["XAUUSD", "EURUSD"],
             mode="paper",
