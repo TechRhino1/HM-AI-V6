@@ -367,6 +367,8 @@ class BacktestEngine:
         # 2 bars). Bar-counted limits below were calibrated on H1 and are scaled
         # to the real bar length with _bar_scale.
         _tf_minutes = int(_TF_MINUTES.get(str(timeframe or "H1").upper(), 60))
+        from jarvis.config.settings import SETTINGS as _S
+        _scalp_stag_min = int(getattr(_S.trading, "scalp_stagnation_minutes", SCALP_STAGNATION_MINUTES))  # 0 = off
         _bar_scale = 60.0 / _tf_minutes
 
         cooldown_mgr = LossCooldownManager()
@@ -451,7 +453,8 @@ class BacktestEngine:
                 _cur_r = ((float(current_bar["close"]) - open_trade["entry"]) if open_trade["type"] == "BUY"
                           else (open_trade["entry"] - float(current_bar["close"]))) / max(risk_dist, 1e-9)
                 _scalp_stall = (str(open_trade.get("trade_style", "")).upper() == "SCALP"
-                                and open_trade["bars_held"] * _tf_minutes >= SCALP_STAGNATION_MINUTES
+                                and _scalp_stag_min > 0
+                                and open_trade["bars_held"] * _tf_minutes >= _scalp_stag_min
                                 and _cur_r <= 0.0)
                 if (open_trade["bars_held"] >= stag_limit and open_trade["mfe"] < (risk_dist * 0.25)) or _scalp_stall:
                     # A stagnation exit is a market order, so it takes adverse

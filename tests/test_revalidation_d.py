@@ -188,6 +188,7 @@ def test_runner_replays_the_live_exit_reuses_cells_and_promotes(ev_env, monkeypa
     write(_report([_row("EURUSD", 0.10)]))
     monkeypatch.setattr(rv, "STAGING", str(tmp / "staging"))
     monkeypatch.setattr(rv, "data_gaps", lambda s, e: [])
+    monkeypatch.setattr(rv, "m1_reaches", lambda syms, start, data_dir=None: False)  # M1 short of train start
     calls = []
 
     def fake(cmd, log):
@@ -248,3 +249,17 @@ def test_data_gaps_checks_every_timeframe(tmp_path):
                 d / f"EURUSD_{tf}_{rv.CACHE_DAYS}d.parquet")
     assert rv.data_gaps(["EURUSD"], END, data_dir=str(tmp_path)) == [
         "EURUSD: no 365d M1 bars", "EURUSD H4: bars end 2026-11-10"]
+
+
+def test_m1_reaches_needs_every_symbol_back_to_the_start(tmp_path):
+    import datetime as dt
+    import pandas as pd
+    import tools.revalidate as rv
+    for sym, first in (("EURUSD", "2025-11-30"), ("XAUUSD", "2026-09-21")):
+        os.makedirs(tmp_path / sym)
+        pd.DataFrame({"time": pd.to_datetime([first, "2026-11-30"], utc=True)}).to_parquet(
+            tmp_path / sym / f"{sym}_M1_{rv.CACHE_DAYS}d.parquet")
+    start = dt.date(2025, 12, 20)
+    assert rv.m1_reaches(["EURUSD"], start, str(tmp_path))
+    assert not rv.m1_reaches(["EURUSD", "XAUUSD"], start, str(tmp_path))   # one short symbol: no train
+    assert not rv.m1_reaches(["GBPUSD"], start, str(tmp_path))             # no cache: no train
