@@ -24,3 +24,15 @@ def test_cost_gate_only_for_scalp(monkeypatch):
     assert _scalp_cost_cap("SCALP") == 0.05
     assert _scalp_cost_cap("DAY_TRADING") == 0.0
     assert _scalp_cost_cap("") == 0.0
+
+
+def test_backtest_per_bar_spread_converts_points_to_pips():
+    from jarvis.backtesting.engine import bar_spread_pips
+    from jarvis.data.symbol_registry import resolve
+    assert TradingSettings().backtest_per_bar_spread is False           # default: one median spread per run
+    eth = resolve("ETHUSD")                                              # digits 2, pip 0.01: points == pips
+    assert abs(bar_spread_pips({"spread": 345}, eth, 9.9) - 345.0) < 1e-9
+    eur = resolve("EURUSD")                                              # digits 5, pip 0.0001: 10 points = 1 pip
+    assert abs(bar_spread_pips({"spread": 12}, eur, 9.9) - 1.2) < 1e-9
+    assert bar_spread_pips({}, eur, 9.9) == 9.9                          # no column: the run's median
+    assert bar_spread_pips({"spread": float("nan")}, eur, 9.9) == 9.9

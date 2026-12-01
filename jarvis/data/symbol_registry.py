@@ -146,13 +146,13 @@ _REGISTRY: Dict[str, SymbolSpec] = {
     "EURJPY": SymbolSpec(
         canonical="EURJPY", asset_class="FOREX",
         contract_size=100_000.0, pip_size=0.01, pip_value_per_lot=6.80,
-        typical_spread_pips=1.0, max_spread_pips=2.5,
+        typical_spread_pips=1.0, max_spread_pips=3.0,  # cap: XM M1 365d p95 2.7
         typical_atr_pct=0.5, margin_pct=0.1, digits=3, is_jpy_quote=True
     ),
     "GBPJPY": SymbolSpec(
         canonical="GBPJPY", asset_class="FOREX",
         contract_size=100_000.0, pip_size=0.01, pip_value_per_lot=6.80,
-        typical_spread_pips=1.2, max_spread_pips=3.0,
+        typical_spread_pips=1.2, max_spread_pips=4.5,  # cap: XM M1 365d p95 4.4
         typical_atr_pct=0.6, margin_pct=0.1, digits=3, is_jpy_quote=True
     ),
 }

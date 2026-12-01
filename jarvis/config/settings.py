@@ -122,6 +122,8 @@ class TradingSettings:
     scalp_stagnation_minutes: int = 45
     # H3: strategies never selected for SCALP only (e.g. ["TREND_PULLBACK", "TREND_FOLLOWING"]).
     scalp_disabled_strategies: List[str] = field(default_factory=list)
+    # Backtest only: charge each bar's real spread (MT5 `spread` column) instead of one median per run.
+    backtest_per_bar_spread: bool = False
     # Modes in which the FT_ forward tests (trend_router, donchian_eth_h4, research_leads) trade.
     # Demo only by default; config/settings.json can extend it to paper/live.
     forward_test_modes: List[str] = field(default_factory=lambda: ["demo"])
@@ -420,6 +422,8 @@ class JarvisConfig:
                     cfg.trading.scalp_max_spread_to_stop = float(t_data["scalp_max_spread_to_stop"])
                 if isinstance(t_data.get("scalp_stagnation_minutes"), int) and t_data["scalp_stagnation_minutes"] >= 0:
                     cfg.trading.scalp_stagnation_minutes = int(t_data["scalp_stagnation_minutes"])
+                if isinstance(t_data.get("backtest_per_bar_spread"), bool):
+                    cfg.trading.backtest_per_bar_spread = t_data["backtest_per_bar_spread"]
                 if isinstance(t_data.get("scalp_disabled_strategies"), list):
                     cfg.trading.scalp_disabled_strategies = [str(s).upper() for s in t_data["scalp_disabled_strategies"]]
                 if isinstance(t_data.get("exit_hold_symbols"), list):

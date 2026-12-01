@@ -15,8 +15,13 @@ holdout 2026-05-29 → 2026-11-28, 16 symbols, live exit policy. Baseline finger
 2. **The 45-minute stall exit cuts trades before they can work.** It closes 63% (train) / 69% (holdout) of
    trades, for −295R / −387R (it hides behind the `STAGNATION_TIME_STOP_192/240/360BAR` labels).
 3. **Costs.** At M5 the stop is a few spreads wide; ETHUSD loses −0.31R/trade on holdout. ETHUSD has
-   0 train trades: its train-window median spread (345 pips) is 1.8× the holdout's, and the backtest
-   charges one median spread per window (the rejecting gate was not traced).
+   0 train trades (traced 2026-12-01): every decision (3,920/3,920 in a sampled fortnight) is vetoed by
+   `scalping/microstructure_engine` "Spread expanded 1.8x". XM quoted ETHUSD at ~345 pips through the
+   train window against the registry's fixed `typical_spread_pips` 190, so the guard read a 5-month
+   broker pricing level as unstable liquidity. A rolling baseline would be the textbook fix, but it would
+   let ETH SCALP trade at those costs (−0.31R/trade when it does trade), so the guard is left as is.
+   A per-bar spread backtest switch (`trading.backtest_per_bar_spread`, default off) was added and
+   measured on 4 symbols × SCALP/DAY_TRADING train: within ±6R of the registry-spread runs.
 
 ## New settings (`config/settings.json` → `trading`; defaults = behaviour before)
 
