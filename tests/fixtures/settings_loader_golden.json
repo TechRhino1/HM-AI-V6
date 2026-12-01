@@ -1,0 +1,424 @@
+{
+ "allowed_symbols_none_aborts": {
+  "changed": {},
+  "logs": [
+   "WARNING Could not load config/settings.json: 'NoneType' object is not iterable"
+  ]
+ },
+ "allowed_symbols_string": {
+  "changed": {
+   "trading.magic_number": 7,
+   "trading.symbols": [
+    "X",
+    "A",
+    "U"
+   ]
+  },
+  "logs": []
+ },
+ "auto_tune_invalid": {
+  "changed": {},
+  "logs": []
+ },
+ "backtest_spread_string": {
+  "changed": {},
+  "logs": []
+ },
+ "calibrated_entry_bool": {
+  "changed": {
+   "trading.use_calibrated_entry_policy": true
+  },
+  "logs": []
+ },
+ "calibrated_entry_number": {
+  "changed": {
+   "trading.use_calibrated_entry_policy": true
+  },
+  "logs": []
+ },
+ "calibrated_entry_off_string": {
+  "changed": {},
+  "logs": []
+ },
+ "calibrated_trader_bool_false": {
+  "changed": {},
+  "logs": []
+ },
+ "calibrated_trader_none": {
+  "changed": {},
+  "logs": []
+ },
+ "default_mode_invalid": {
+  "changed": {
+   "trading.primary_timeframe": "H4"
+  },
+  "logs": []
+ },
+ "default_mode_live_upper": {
+  "changed": {
+   "trading.default_mode": "live"
+  },
+  "logs": []
+ },
+ "default_mode_none": {
+  "changed": {},
+  "logs": []
+ },
+ "disabled_strategies_mixed": {
+  "changed": {
+   "trading.disabled_strategies": [
+    "A",
+    "1",
+    "NONE"
+   ]
+  },
+  "logs": []
+ },
+ "disabled_strategies_not_list": {
+  "changed": {},
+  "logs": []
+ },
+ "empty": {
+  "changed": {},
+  "logs": []
+ },
+ "exit_cells_empty": {
+  "changed": {},
+  "logs": []
+ },
+ "exit_cells_not_dict": {
+  "changed": {},
+  "logs": []
+ },
+ "exit_hold_not_list": {
+  "changed": {},
+  "logs": []
+ },
+ "exit_mode_invalid": {
+  "changed": {},
+  "logs": []
+ },
+ "exit_mode_legacy": {
+  "changed": {},
+  "logs": []
+ },
+ "forward_modes_not_list": {
+  "changed": {},
+  "logs": []
+ },
+ "full_combo": {
+  "changed": {
+   "ml.sgd_learning_rate": 0.3,
+   "risk.breakeven_clears_correlation": false,
+   "risk.correlation_scaling_enabled": false,
+   "risk.correlation_scaling_floor": 0.5,
+   "risk.max_daily_loss_pct": 4.0,
+   "risk.max_drawdown_pct": 15.0,
+   "risk.max_open_positions": 4,
+   "risk.max_portfolio_risk_pct": 3.0,
+   "risk.max_risk_per_trade_pct": 0.5,
+   "risk.max_sector_exposure_count": 1,
+   "risk.max_symbol_positions": 3,
+   "risk.max_weekly_loss_pct": 8.0,
+   "risk.min_lot_max_risk_pct": 2.0,
+   "risk.recovery_channel_enabled": true,
+   "risk.recovery_max_attempts_per_day": 2,
+   "risk.recovery_max_daily_loss_pct": 6.0,
+   "risk.recovery_risk_pct": 0.4,
+   "trading.auto_tune": "dynamic",
+   "trading.backtest_per_bar_spread": true,
+   "trading.calibrated_policy_trader": true,
+   "trading.default_mode": "paper",
+   "trading.disabled_strategies": [
+    "CHOCH_STRUCTURAL_REVERSAL"
+   ],
+   "trading.exit_cells": {
+    "XAUUSD|SCALP": "legacy"
+   },
+   "trading.exit_hold_symbols": [
+    "BTCUSD"
+   ],
+   "trading.exit_mode": "institutional_lock",
+   "trading.forward_test_modes": [
+    "paper",
+    "demo"
+   ],
+   "trading.gate_policy_max_soft_fail": 5,
+   "trading.gate_policy_min_recent_win_rate": 0.5,
+   "trading.magic_number": 123,
+   "trading.max_daily_entries_per_symbol": 2,
+   "trading.primary_timeframe": "M15",
+   "trading.probability_layer": "logodds",
+   "trading.quarantine_expectancy_r": -0.3,
+   "trading.quarantine_window": 40,
+   "trading.scalp_disabled_strategies": [
+    "TREND_PULLBACK"
+   ],
+   "trading.scalp_max_spread_to_stop": 0.25,
+   "trading.scalp_stagnation_minutes": 30,
+   "trading.stand_down_when_no_candidate": true,
+   "trading.symbols": [
+    "XAUUSD",
+    "eurusd"
+   ],
+   "trading.trade_style": "SCALP",
+   "trading.use_calibrated_entry_policy": true
+  },
+  "logs": [
+   "ERROR trading.exit_cells: ignored 'bad' -> 'legacy' (mode must be one of ('legacy', 'institutional_lock', 'hold', 'chandelier', 'early_protect', 'ratchet', 'early_ratchet'))",
+   "ERROR trading.exit_cells: ignored 'EURUSD|SWING' -> 'nonsense' (mode must be one of ('legacy', 'institutional_lock', 'hold', 'chandelier', 'early_protect', 'ratchet', 'early_ratchet'))"
+  ]
+ },
+ "gate_policy_bool": {
+  "changed": {
+   "trading.gate_policy_max_soft_fail": 1,
+   "trading.max_daily_entries_per_symbol": 0
+  },
+  "logs": []
+ },
+ "gate_policy_invalid": {
+  "changed": {
+   "trading.trade_style": "SWING"
+  },
+  "logs": [
+   "WARNING Ignoring invalid gate_policy_max_soft_fail='x': invalid literal for int() with base 10: 'x'",
+   "WARNING Ignoring invalid gate_policy_min_recent_win_rate=None: float() argument must be a string or a real number, not 'NoneType'",
+   "WARNING Ignoring invalid max_daily_entries_per_symbol='two': invalid literal for int() with base 10: 'two'"
+  ]
+ },
+ "magic_number_bad_aborts": {
+  "changed": {},
+  "logs": [
+   "WARNING Could not load config/settings.json: invalid literal for int() with base 10: 'abc'"
+  ]
+ },
+ "magic_number_bool": {
+  "changed": {
+   "trading.magic_number": 1
+  },
+  "logs": []
+ },
+ "magic_number_float": {
+  "changed": {
+   "trading.magic_number": 12
+  },
+  "logs": []
+ },
+ "ml_all_valid": {
+  "changed": {
+   "ml.brier_score_drift_threshold": 1.0,
+   "ml.sgd_l2_regularization": 0.002,
+   "ml.sgd_learning_rate": 0.1
+  },
+  "logs": []
+ },
+ "ml_invalid_values": {
+  "changed": {},
+  "logs": [
+   "WARNING Ignoring invalid ml.sgd_learning_rate='fast': could not convert string to float: 'fast'"
+  ]
+ },
+ "primary_timeframe_number": {
+  "changed": {
+   "trading.primary_timeframe": "15"
+  },
+  "logs": []
+ },
+ "probability_layer_invalid": {
+  "changed": {},
+  "logs": []
+ },
+ "quarantine_invalid": {
+  "changed": {},
+  "logs": [
+   "WARNING Ignoring invalid quarantine_expectancy_r='bad': could not convert string to float: 'bad'",
+   "WARNING Ignoring invalid quarantine_window=None: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"
+  ]
+ },
+ "quarantine_valid": {
+  "changed": {
+   "trading.quarantine_expectancy_r": -1.0,
+   "trading.quarantine_window": 10
+  },
+  "logs": []
+ },
+ "repo_shape": {
+  "changed": {
+   "risk.max_open_positions": 2,
+   "trading.calibrated_policy_trader": true,
+   "trading.exit_mode": "institutional_lock",
+   "trading.forward_test_modes": [
+    "paper",
+    "demo"
+   ],
+   "trading.symbols": [
+    "BTCUSD"
+   ],
+   "trading.trade_style": "AUTO"
+  },
+  "logs": []
+ },
+ "risk_all_valid": {
+  "changed": {
+   "risk.breakeven_clears_correlation": false,
+   "risk.correlation_scaling_enabled": false,
+   "risk.correlation_scaling_floor": 0.5,
+   "risk.max_daily_loss_pct": 4.0,
+   "risk.max_drawdown_pct": 15.0,
+   "risk.max_open_positions": 4,
+   "risk.max_portfolio_risk_pct": 3.0,
+   "risk.max_risk_per_trade_pct": 0.5,
+   "risk.max_sector_exposure_count": 1,
+   "risk.max_symbol_positions": 3,
+   "risk.max_weekly_loss_pct": 8.0,
+   "risk.min_lot_max_risk_pct": 2.0,
+   "risk.recovery_channel_enabled": true,
+   "risk.recovery_max_attempts_per_day": 2,
+   "risk.recovery_max_daily_loss_pct": 6.0,
+   "risk.recovery_risk_pct": 0.4
+  },
+  "logs": []
+ },
+ "risk_breakeven_stale_key": {
+  "changed": {
+   "risk.max_open_positions": 5
+  },
+  "logs": [
+   "WARNING config/settings.json contains 'risk.breakeven_atr_trigger' which is IGNORED. Breakeven timing is defined in jarvis.execution.exit_policy (be_trigger_r, default +2R). Remove the stale key to avoid confusion."
+  ]
+ },
+ "risk_invalid_values": {
+  "changed": {
+   "risk.recovery_risk_pct": 1.0
+  },
+  "logs": [
+   "WARNING Ignoring invalid risk.max_risk_per_trade_pct='abc': could not convert string to float: 'abc'",
+   "WARNING Ignoring invalid risk.max_daily_loss_pct=[1]: float() argument must be a string or a real number, not 'list'",
+   "WARNING Ignoring invalid risk.max_open_positions='2.5': invalid literal for int() with base 10: '2.5'"
+  ]
+ },
+ "risk_not_dict_list": {
+  "changed": {},
+  "logs": [
+   "WARNING Could not load config/settings.json: list indices must be integers or slices, not str"
+  ]
+ },
+ "scalp_disabled_not_list": {
+  "changed": {},
+  "logs": []
+ },
+ "scalp_spread_bool": {
+  "changed": {
+   "trading.scalp_max_spread_to_stop": 1.0
+  },
+  "logs": []
+ },
+ "scalp_spread_int": {
+  "changed": {
+   "trading.scalp_max_spread_to_stop": 1.0
+  },
+  "logs": []
+ },
+ "scalp_spread_negative": {
+  "changed": {},
+  "logs": []
+ },
+ "scalp_spread_string": {
+  "changed": {},
+  "logs": []
+ },
+ "scalp_stagnation_bool": {
+  "changed": {
+   "trading.scalp_stagnation_minutes": 0
+  },
+  "logs": []
+ },
+ "scalp_stagnation_float": {
+  "changed": {},
+  "logs": []
+ },
+ "scalp_stagnation_negative": {
+  "changed": {},
+  "logs": []
+ },
+ "scalp_stagnation_zero": {
+  "changed": {
+   "trading.scalp_stagnation_minutes": 0
+  },
+  "logs": []
+ },
+ "sections_mixed": {
+  "changed": {},
+  "logs": [
+   "WARNING Ignoring config section 'monitor': expected an object"
+  ]
+ },
+ "stand_down_non_bool": {
+  "changed": {},
+  "logs": []
+ },
+ "trade_style_each": {
+  "changed": {
+   "trading.trade_style": "H4_SWING"
+  },
+  "logs": []
+ },
+ "trade_style_invalid": {
+  "changed": {},
+  "logs": []
+ },
+ "trading_all_valid": {
+  "changed": {
+   "trading.auto_tune": "dynamic",
+   "trading.backtest_per_bar_spread": true,
+   "trading.calibrated_policy_trader": true,
+   "trading.default_mode": "paper",
+   "trading.disabled_strategies": [
+    "CHOCH_STRUCTURAL_REVERSAL"
+   ],
+   "trading.exit_cells": {
+    "XAUUSD|SCALP": "legacy"
+   },
+   "trading.exit_hold_symbols": [
+    "BTCUSD"
+   ],
+   "trading.exit_mode": "institutional_lock",
+   "trading.forward_test_modes": [
+    "paper",
+    "demo"
+   ],
+   "trading.gate_policy_max_soft_fail": 5,
+   "trading.gate_policy_min_recent_win_rate": 0.5,
+   "trading.magic_number": 123,
+   "trading.max_daily_entries_per_symbol": 2,
+   "trading.primary_timeframe": "M15",
+   "trading.probability_layer": "logodds",
+   "trading.quarantine_expectancy_r": -0.3,
+   "trading.quarantine_window": 40,
+   "trading.scalp_disabled_strategies": [
+    "TREND_PULLBACK"
+   ],
+   "trading.scalp_max_spread_to_stop": 0.25,
+   "trading.scalp_stagnation_minutes": 30,
+   "trading.stand_down_when_no_candidate": true,
+   "trading.symbols": [
+    "XAUUSD",
+    "eurusd"
+   ],
+   "trading.trade_style": "SCALP",
+   "trading.use_calibrated_entry_policy": true
+  },
+  "logs": [
+   "ERROR trading.exit_cells: ignored 'bad' -> 'legacy' (mode must be one of ('legacy', 'institutional_lock', 'hold', 'chandelier', 'early_protect', 'ratchet', 'early_ratchet'))",
+   "ERROR trading.exit_cells: ignored 'EURUSD|SWING' -> 'nonsense' (mode must be one of ('legacy', 'institutional_lock', 'hold', 'chandelier', 'early_protect', 'ratchet', 'early_ratchet'))"
+  ]
+ },
+ "trading_not_dict": {
+  "changed": {
+   "risk.max_open_positions": 9
+  },
+  "logs": [
+   "WARNING Could not load config/settings.json: list indices must be integers or slices, not str"
+  ]
+ }
+}
