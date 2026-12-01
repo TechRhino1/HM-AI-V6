@@ -1294,6 +1294,7 @@ class PositionMonitorEngine:
             pip_size = spec.pip_size if spec.pip_size > 0 else 0.0001
             digits = spec.digits
         except Exception:
+            spec = None  # readers take None (ExitPolicy.for_symbol's default); unbound crashed the tick
             typical_spread = 3.0
             pip_size = 0.0001
             digits = 5
