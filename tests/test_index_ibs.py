@@ -94,3 +94,13 @@ def test_uk100_and_ger40_never_trade_real(tmp_path, monkeypatch):
     for sym in ("UK100Cash#", "GER40Cash#"):
         ft._real_entry(sym, 8000.0, 7800.0)  # returns before touching the (absent) MT5 client
     assert sent == [] and "US500Cash#" not in ibs.SHADOW_ONLY and "US100Cash#" not in ibs.SHADOW_ONLY
+
+
+def test_fill_quality_uses_the_quote_before_sending():
+    from jarvis.forward_tests.research_leads import fill_quality
+    q = fill_quality("US500", "BUY", 7400.0, {"status": "FILLED", "price": 7401.2},
+                     {"ask": 7400.9, "bid": 7400.3}, 38.44)
+    assert q["requested_price"] == 7400.9 and q["fill_price"] == 7401.2 and q["fill_latency_ms"] == 38.4
+    assert q["spread_at_fill"] is not None and q["spread_at_fill"] > 0
+    q = fill_quality("US500", "SELL", 7400.0, {"status": "BLOCKED"}, None, 5.0)   # no quote, no fill: no crash
+    assert q["requested_price"] == 7400.0 and q["fill_price"] is None

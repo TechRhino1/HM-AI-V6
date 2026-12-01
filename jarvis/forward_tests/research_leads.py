@@ -68,6 +68,25 @@ def _reprice(client, sym: str, order: str, stop: float, tp: float, ref: float):
     return float(stop) + shift, (float(tp) + shift if tp else 0.0), live, None
 
 
+def fill_quality(sym: str, order: str, ref: float, res: Dict[str, Any], tick0: Any, latency_ms: float) -> Dict[str, Any]:
+    """{requested_price, fill_price, spread_at_fill (pips, quoted just before sending), fill_latency_ms}
+    for TRADE_DB.log_trade, so live costs can calibrate the research cost model. Never raises."""
+    out: Dict[str, Any] = {"requested_price": None, "fill_price": None, "spread_at_fill": None, "fill_latency_ms": None}
+    try:
+        buy = str(order).upper().startswith("BUY")
+        if isinstance(tick0, dict):
+            out["requested_price"] = float(tick0["ask"] if buy else tick0["bid"])
+            from jarvis.data.symbol_registry import resolve
+            out["spread_at_fill"] = round((float(tick0["ask"]) - float(tick0["bid"])) / float(resolve(sym).pip_size), 2)
+        else:
+            out["requested_price"] = float(ref)
+        out["fill_price"] = float(res["price"]) if res.get("price") else None
+        out["fill_latency_ms"] = round(float(latency_ms), 1)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("fill quality not measured for %s: %s", sym, e)
+    return out
+
+
 def gated_forward_entry(orch, sym: str, order: str, lots: float, stop: float, tp: float,
                         ref: float, comment: str, style: str = "SWING", strategy: str = "") -> Optional[Dict[str, Any]]:
     """Send a forward-test entry through the SAME hard risk gates and execution path as the
@@ -116,8 +135,13 @@ def gated_forward_entry(orch, sym: str, order: str, lots: float, stop: float, tp
     if blocked is not None:
         _dj.record_attempt(trace, status="BLOCKED", lots=lots)
         return blocked
+    import time as _time
+    tick0 = client.get_tick(sym) if hasattr(client, "get_tick") else None
+    t0 = _time.perf_counter()
     res = client.send_market_order(sym, order, lots, sl_price=stop, tp_price=tp,
                                    comment=comment, reference_price=ref)
+    if isinstance(res, dict):
+        res["fill_quality"] = fill_quality(sym, order, ref, res, tick0, (_time.perf_counter() - t0) * 1000.0)
     if (res or {}).get("status") in _dj.SENT_STATUSES:
         try:  # telemetry must never cost the caller its TRADE_DB log of a real fill
             from jarvis.risk.trade_guard import note_sent
@@ -327,7 +351,7 @@ class _LeadBase:
                 regime="FORWARD_TEST", ev=None, origin="broker",
                 execution_mode=str(getattr(self.orch, "mode", "demo")).lower(),
                 account_login=getattr(acct, "login", None), server=getattr(acct, "server", None),
-                strategy=self.STRATEGY, trade_style=self.STYLE, planned_rr=tp_r,
+                strategy=self.STRATEGY, trade_style=self.STYLE, planned_rr=tp_r, **(res.get("fill_quality") or {}),
             )
         return res
 

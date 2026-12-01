@@ -259,7 +259,7 @@ class IndexDipBuyForwardTest:
                 regime="FORWARD_TEST", ev=None, origin="broker",
                 execution_mode=str(getattr(self.orch, "mode", "demo")).lower(),
                 account_login=getattr(acct, "login", None), server=getattr(acct, "server", None),
-                strategy=STRATEGY, trade_style=STYLE, planned_rr=None,
+                strategy=STRATEGY, trade_style=STYLE, planned_rr=None, **(res.get("fill_quality") or {}),
             )
 
 

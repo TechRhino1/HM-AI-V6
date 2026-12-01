@@ -107,15 +107,21 @@ def test_real_entry_sends_the_min_lot_with_the_account_sized_stop(monkeypatch, t
         circuit_breaker=SimpleNamespace(check_status=lambda: {"active": False}),
         drawdown_guard=SimpleNamespace(check_limits=lambda equity, balance: {"passed": True}),
     )
-    sent = {}
+    sent, logged = {}, {}
+    fq = {"requested_price": 3600.30, "fill_price": 3600.35, "spread_at_fill": 2.1, "fill_latency_ms": 41.0}
     monkeypatch.setattr(research_leads, "gated_forward_entry",
                         lambda o, sym, side, lots, stop, tp, ref, **kw:
                         sent.update(sym=sym, side=side, lots=lots, stop=stop, tp=tp, ref=ref, **kw)
-                        or {"status": "FILLED"})
+                        or {"status": "FILLED", "ticket": 7, "price": 3600.35, "fill_quality": fq})
+    from jarvis.data import database
+    monkeypatch.setattr(database.TRADE_DB, "log_trade", lambda **kw: logged.update(kw))
     t = ga.GoldAsiaForwardTest(orch, state_dir=str(tmp_path))
     ask, stop_pct = 3600.30, ga.stop_pct_for_equity(449.0, 3600.30, spec)
     t._real_entry(ask, stop_pct)
     assert sent["sym"] == ga.SYMBOL and sent["side"] == "BUY" and sent["comment"] == ga.TAG
+    # the fill is journaled with its strategy and the measured execution quality
+    assert logged["strategy"] == ga.STRATEGY and logged["ticket"] == 7 and logged["spread_at_fill"] == 2.1
+    assert logged["fill_price"] == 3600.35 and logged["fill_latency_ms"] == 41.0
     assert sent["lots"] == 0.01 and sent["tp"] == 0.0
     assert sent["stop"] == ask * (1 - stop_pct)
     risk_usd = (ask - sent["stop"]) * sent["lots"] * spec["trade_contract_size"]

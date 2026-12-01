@@ -223,6 +223,17 @@ class GoldAsiaForwardTest:
         from jarvis.forward_tests.research_leads import gated_forward_entry
         res = gated_forward_entry(self.orch, SYMBOL, "BUY", lots, stop, 0.0, ask, comment=TAG, style=STYLE, strategy=STRATEGY)
         logger.info("%s BUY %.2f lots @~%.2f stop %.2f (%.2f%%): %s", TAG, lots, ask, stop, stop_pct * 100, res)
+        if res and res.get("status") in ("FILLED", "PARTIAL", "POSITION_CONFIRMED"):
+            # tag the fill so performance-by-strategy and the cost calibration see it (it was never logged)
+            from jarvis.data import database
+            database.TRADE_DB.log_trade(
+                ticket=res.get("ticket"), position_id=res.get("position_id"), symbol=SYMBOL, action="BUY",
+                entry=float(res.get("price") or ask), sl=float(res.get("sl") or stop), tp=0.0, volume=lots, score=0.0,
+                regime="FORWARD_TEST", ev=None, origin="broker",
+                execution_mode=str(getattr(self.orch, "mode", "demo")).lower(),
+                account_login=getattr(acct, "login", None), server=getattr(acct, "server", None),
+                strategy=STRATEGY, trade_style=STYLE, planned_rr=None, **(res.get("fill_quality") or {}),
+            )
 
 
 def build(orchestrator) -> List[GoldAsiaForwardTest]:

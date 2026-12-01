@@ -50,9 +50,10 @@ def spec(sym: str) -> Dict:
     return s
 
 
-def path_of(sym: str, tf: str) -> str:
+def path_of(sym: str, tf: str, full: bool = False) -> str:
+    """full=True: the multi-year *_full file written by tools.research.fetch_history (falls back to frozen)."""
     for sub in FOLDERS:
-        for days in DAYS[tf]:
+        for days in (("full",) if full else ()) + DAYS[tf]:
             p = os.path.join(DATA_ROOT, sub, sym, f"{sym}_{tf}_{days}.parquet")
             if os.path.exists(p):
                 return p
@@ -87,11 +88,11 @@ def fill_missing_spread(df: pd.DataFrame, point: float) -> pd.DataFrame:
     return out
 
 
-def bars(sym: str, tf: str = "M5") -> pd.DataFrame:
+def bars(sym: str, tf: str = "M5", full: bool = False) -> pd.DataFrame:
     """Real bars on the broker clock. D1 is built from M5 by broker day (one clock for every timeframe)."""
     if tf == "D1":
-        return resample(bars(sym, "M5"), "1D")
-    p = path_of(sym, tf)
+        return resample(bars(sym, "M5", full), "1D")
+    p = path_of(sym, tf, full)
     man = json.load(open(p.replace(".parquet", ".manifest.json"), encoding="utf-8"))
     if man.get("provenance") != "MT5_TERMINAL_REAL" or man.get("synthetic"):
         raise ValueError(f"{sym} {tf}: not real MT5 bars ({man.get('provenance')})")
