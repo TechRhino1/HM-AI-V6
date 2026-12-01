@@ -413,12 +413,24 @@
    "ERROR trading.exit_cells: ignored 'EURUSD|SWING' -> 'nonsense' (mode must be one of ('legacy', 'institutional_lock', 'hold', 'chandelier', 'early_protect', 'ratchet', 'early_ratchet'))"
   ]
  },
+ "trading_list_aborts_rest": {
+  "changed": {},
+  "logs": [
+   "WARNING Could not load config/settings.json: 'list' object has no attribute 'get'"
+  ]
+ },
  "trading_not_dict": {
   "changed": {
    "risk.max_open_positions": 9
   },
   "logs": [
    "WARNING Could not load config/settings.json: list indices must be integers or slices, not str"
+  ]
+ },
+ "trading_string_aborts": {
+  "changed": {},
+  "logs": [
+   "WARNING Could not load config/settings.json: string indices must be integers, not 'str'"
   ]
  }
 }
