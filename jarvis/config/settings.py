@@ -115,6 +115,15 @@ class TradingSettings:
     # Strategies never selected (code kept; empty = all). FRESH_BASELINE_2026-11-30 filter A:
     # ["CHOCH_STRUCTURAL_REVERSAL", "BEAR_MARKET_SHORT"].
     disabled_strategies: List[str] = field(default_factory=list)
+    # SCALP (M5) switches, pre-registered in reports/SCALP_M5_PREREG_2026-11-30.md; defaults = before.
+    # H1: skip a SCALP entry when spread (price) / stop distance exceeds this fraction (0 = off).
+    scalp_max_spread_to_stop: float = 0.0
+    # H2: close a SCALP not in profit after this many minutes (45 = before; 0 = hold to SL/TP).
+    scalp_stagnation_minutes: int = 45
+    # H3: strategies never selected for SCALP only (e.g. ["TREND_PULLBACK", "TREND_FOLLOWING"]).
+    scalp_disabled_strategies: List[str] = field(default_factory=list)
+    # Backtest only: charge each bar's real spread (MT5 `spread` column) instead of one median per run.
+    backtest_per_bar_spread: bool = False
     # Modes in which the FT_ forward tests (trend_router, donchian_eth_h4, research_leads) trade.
     # Demo only by default; config/settings.json can extend it to paper/live.
     forward_test_modes: List[str] = field(default_factory=lambda: ["demo"])
@@ -253,6 +262,9 @@ class ForwardTestSettings:
     # Forward tests pass the shared hard risk gates and count toward symbol caps.
     gated: bool = True
     count_toward_symbol_caps: bool = True
+    # D1 index dip-buy forward test (forward_tests/index_dipbuy.py): shadow on every index, demo orders where
+    # the minimum lot fits the risk policy. Off by default.
+    index_dipbuy: bool = False
 
 
 @dataclass
@@ -409,6 +421,14 @@ class JarvisConfig:
                     cfg.trading.probability_layer = str(t_data["probability_layer"]).lower()
                 if isinstance(t_data.get("disabled_strategies"), list):
                     cfg.trading.disabled_strategies = [str(s).upper() for s in t_data["disabled_strategies"]]
+                if isinstance(t_data.get("scalp_max_spread_to_stop"), (int, float)) and t_data["scalp_max_spread_to_stop"] >= 0:
+                    cfg.trading.scalp_max_spread_to_stop = float(t_data["scalp_max_spread_to_stop"])
+                if isinstance(t_data.get("scalp_stagnation_minutes"), int) and t_data["scalp_stagnation_minutes"] >= 0:
+                    cfg.trading.scalp_stagnation_minutes = int(t_data["scalp_stagnation_minutes"])
+                if isinstance(t_data.get("backtest_per_bar_spread"), bool):
+                    cfg.trading.backtest_per_bar_spread = t_data["backtest_per_bar_spread"]
+                if isinstance(t_data.get("scalp_disabled_strategies"), list):
+                    cfg.trading.scalp_disabled_strategies = [str(s).upper() for s in t_data["scalp_disabled_strategies"]]
                 if isinstance(t_data.get("exit_hold_symbols"), list):
                     cfg.trading.exit_hold_symbols = [str(s).upper() for s in t_data["exit_hold_symbols"]]
                 if isinstance(t_data.get("exit_cells"), dict):

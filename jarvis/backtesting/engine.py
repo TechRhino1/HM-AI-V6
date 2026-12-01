@@ -31,6 +31,17 @@ MTF_TAIL_BARS = 500
 
 # Minutes per bar for the frame being stepped (see _run_backtest_impl).
 _TF_MINUTES = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 60, "H4": 240, "D1": 1440}
+def bar_spread_pips(bar, spec, fallback: float) -> float:
+    """A bar's real spread (MT5 integer points) in the registry's pip unit; `fallback` when missing."""
+    try:
+        v = float(bar["spread"])
+    except (KeyError, TypeError, ValueError):
+        return fallback
+    if v != v or v <= 0 or not spec.pip_size:   # XM history records 0 where it kept no spread
+        return fallback
+    return v * 10.0 ** (-int(spec.digits)) / spec.pip_size
+
+
 # position_monitor's live SCALP_STAGNATION rule: a scalp not in profit after 45 min is closed.
 SCALP_STAGNATION_MINUTES = 45
 # Live weekend rules (position_monitor.WEEKEND_FLATTEN_MIN, execution_engine.WEEKEND_ENTRY_CUTOFF_MIN;
@@ -367,6 +378,9 @@ class BacktestEngine:
         # 2 bars). Bar-counted limits below were calibrated on H1 and are scaled
         # to the real bar length with _bar_scale.
         _tf_minutes = int(_TF_MINUTES.get(str(timeframe or "H1").upper(), 60))
+        from jarvis.config.settings import SETTINGS as _S
+        _scalp_stag_min = int(getattr(_S.trading, "scalp_stagnation_minutes", SCALP_STAGNATION_MINUTES))  # 0 = off
+        _per_bar = bool(getattr(_S.trading, "backtest_per_bar_spread", False)) and "spread" in df_h1.columns
         _bar_scale = 60.0 / _tf_minutes
 
         cooldown_mgr = LossCooldownManager()
@@ -388,6 +402,8 @@ class BacktestEngine:
             history_slice = df_h1.iloc[window_start:i]
             current_bar = df_h1.iloc[i]
             next_bar = df_h1.iloc[i + 1]
+            bar_spread = bar_spread_pips(current_bar, spec, spread_pips) if _per_bar else spread_pips
+            fill_spread = bar_spread_pips(next_bar, spec, spread_pips) if _per_bar else spread_pips
 
             bar_time = current_bar.get("time") if "time" in current_bar else None
             if bar_time is None and isinstance(df_h1.index, pd.DatetimeIndex):
@@ -451,7 +467,8 @@ class BacktestEngine:
                 _cur_r = ((float(current_bar["close"]) - open_trade["entry"]) if open_trade["type"] == "BUY"
                           else (open_trade["entry"] - float(current_bar["close"]))) / max(risk_dist, 1e-9)
                 _scalp_stall = (str(open_trade.get("trade_style", "")).upper() == "SCALP"
-                                and open_trade["bars_held"] * _tf_minutes >= SCALP_STAGNATION_MINUTES
+                                and _scalp_stag_min > 0
+                                and open_trade["bars_held"] * _tf_minutes >= _scalp_stag_min
                                 and _cur_r <= 0.0)
                 if (open_trade["bars_held"] >= stag_limit and open_trade["mfe"] < (risk_dist * 0.25)) or _scalp_stall:
                     # A stagnation exit is a market order, so it takes adverse
@@ -696,7 +713,7 @@ class BacktestEngine:
 
                 context = self.context_engine.build_context(
                     symbol, mtf_dict,
-                    current_spread_pips=spread_pips,
+                    current_spread_pips=bar_spread,
                     max_allowed_spread_pips=spec.max_spread_pips,
                     trade_style=active_style or "SWING",
                 )
@@ -764,7 +781,7 @@ class BacktestEngine:
                         "volume_step": 0.01
                     }
                     auth_res = self.risk_engine.authorize_execution(
-                        decision, account_snap, [], sym_info, spread_pips,
+                        decision, account_snap, [], sym_info, bar_spread,
                         # In calibrated mode entry selection is owned by
                         # entry_policy, which deliberately trades setups the
                         # legacy gate stack rejected. Without this the risk
@@ -780,7 +797,7 @@ class BacktestEngine:
                         # `tools/scan_signals.py`, where the short leg was free.
                         # Both now share `entry_fill`.
                         entry_price = entry_fill(
-                            float(next_bar["open"]), decision.bias, spread_pips, spec.pip_size
+                            float(next_bar["open"]), decision.bias, fill_spread, spec.pip_size
                         )
                         price_shift = entry_price - decision.entry_price
                         sl_price = decision.stop_loss + price_shift

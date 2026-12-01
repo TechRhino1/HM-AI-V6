@@ -1926,7 +1926,9 @@ class PositionMonitorEngine:
             open_dur_sec = self._get_position_duration_sec(pos)
             if open_dur_sec > 0:
                 # Scalp: 45 min max hold without progress (R <= 0.0) -> Close position
-                if style == "SCALP" and open_dur_sec >= 2700.0 and current_r <= 0.0:
+                from jarvis.config.settings import SETTINGS as _S
+                _stag_sec = 60.0 * float(getattr(_S.trading, "scalp_stagnation_minutes", 45))  # 0 = hold to SL/TP
+                if style == "SCALP" and 0 < _stag_sec <= open_dur_sec and current_r <= 0.0:
                     if self._execute_exit(pos, reason="SCALP_STAGNATION"):
                         return
                     # Refused (layer shadow/off, or the close failed): keep managing the stop this tick.

@@ -146,6 +146,19 @@ def _filter_candidates(candidates: List[str], regime_range: bool, regime_trend: 
     return out
 
 
+def spread_to_stop(spread_pips: float, pip_size: float, risk_dist: float) -> float:
+    """Round-trip spread as a fraction of the stop distance (both in price). Pure."""
+    return float(spread_pips) * float(pip_size) / risk_dist if risk_dist > 0 else float("inf")
+
+
+def _scalp_cost_cap(trade_style: str) -> float:
+    """trading.scalp_max_spread_to_stop for a SCALP decision, else 0 (gate off)."""
+    if "SCALP" not in str(trade_style or "").upper():
+        return 0.0
+    from jarvis.config.settings import SETTINGS
+    return float(getattr(SETTINGS.trading, "scalp_max_spread_to_stop", 0.0) or 0.0)
+
+
 def _probability_layer(calibrated_win_p: float, ml_win_p: float, honest_wr: Optional[float],
                        honest_n: int, ml_steps: int, method: str = "bayes"):
     """Base win probability -> (calibrated_win_p, final_win_p, loss_p). Pure; both methods journalled.
@@ -1459,6 +1472,9 @@ class DecisionEngine:
             "Margin Capacity Limit": account_balance >= 10.0 and planned_risk_dollars > 0,
             "Honest Base Rate + 5%": honest_base_rate_ok,
         }
+        _cost_cap = _scalp_cost_cap(trade_style)
+        if _cost_cap > 0:
+            gate_checks["SCALP Spread/Stop Cost"] = spread_to_stop(spread, spec.pip_size, risk_dist) <= _cost_cap
 
         failing_reasons = [name for name, passed in gate_checks.items() if not passed]
         gate_passed = len(failing_reasons) == 0
@@ -2043,7 +2059,8 @@ class DecisionEngine:
         from jarvis.config.settings import SETTINGS
         candidate_strategies = _filter_candidates(
             candidate_strategies, regime_range, regime_trend,
-            getattr(SETTINGS.trading, "disabled_strategies", None) or [],
+            list(getattr(SETTINGS.trading, "disabled_strategies", None) or [])
+            + (list(getattr(SETTINGS.trading, "scalp_disabled_strategies", None) or []) if "SCALP" in t_style else []),
             bool(getattr(SETTINGS.trading, "stand_down_when_no_candidate", False)),
         )
 
