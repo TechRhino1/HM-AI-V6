@@ -183,3 +183,63 @@ Rules and pass criterion were pre-registered first (prereg addendum 2, commit e6
 - **Ranking modules for the single real slot:** signals rarely coincide, and the first to arrive takes the slot.
 
 **What would change the verdict:** a re-designed allocator (for example, a prior from the full research verdict instead of each module's early years) is a new hypothesis. It needs its own pre-registration and a fresh validation window: forward shadow evidence from now, not the same 2015–2026 history.
+
+## Profit research round 2 (2026-12-02; prereg addendum 3, commit c8e653a)
+Code: `tools/research/round2.py` (committed before running). R1 is in `research_out/phase_a/r1_cost_breakeven.csv`.
+
+### R1. Cost break-even: a cheaper account would not unlock the failed rules
+- **Even at zero trading cost,** 44 of the 49 Phase A configs show no meaningful edge (OOS t < 1.5). Their failure was not just XM's spread.
+- **The one exception is the M1 overshoot fade (S2).** It has a real gross edge: t 9.6 and +5.3 %/yr per unit before costs, at k3/H15. But its costs are ~73 %/yr, so it would only pay at **about 7 % of XM's cost**, out of reach for a retail account.
+- **The live sleeves already pass at full XM cost** (break-even multiple 1.0). Half the cost would add roughly +1.3 %/yr to gold, +0.6 to USDJPY and +0.4 to IBS.
+
+### R2. Lower-turnover variants: none pass (paired gate)
+| Variant | Paired t | Holdout diff % | Variant t / ann % (base) |
+|---|---|---|---|
+| L1 IBS entry < 0.15 | −2.10 | −5.63 | 2.60 / 5.65 (3.18 / 8.31) |
+| L2 IBS exit only above prior high | −0.65 | −5.98 | 2.40 / 7.33 |
+| L3 USDJPY SuperTrend(20,4) H1 | **+1.53** | −0.30 | **3.18 / 4.67** (2.12 / 2.96) |
+| L4 USDJPY SuperTrend(10,3) H4 | +0.28 | +2.44 | 2.30 / 3.38 |
+| L5 gold only above SMA20 | −2.53 | −11.73 | 0.72 / 0.82 (2.23 / 3.42) |
+| L6 gold exit 16:30 | −0.13 | +7.96 | 1.50 / 3.22 |
+
+L3 is the nearest miss. It would need forward shadow evidence; under this pre-registration it must not be re-tested on the same history.
+
+### R3. Literature effects: none survive XM costs and swap (7 configs, DSR over 7)
+| Family | Best config | OOS t | Holdout % | Note |
+|---|---|---|---|---|
+| FX cross-sectional momentum (Menkhoff 2012) | L21 | −1.50 | −3.38 | All negative; swap |
+| Turn-of-month (Lakonishok & Smidt 1988) | k1 | 0.52 | +9.53 | Weak since 2011 |
+| Pre-holiday (Ariel 1990) | — | 0.05 | +0.23 | None |
+| Halloween (Bouman & Jacobsen 2002) | — | 1.04 | +0.61 | Fresh EU t 0.87; swap ×2 passes |
+
+### R4. Account size: the real lever, and a warning about gold at $449
+Replay since 2016-10 (all sleeves have real intraday bars from then), at today's prices and lot sizes, with simple (non-compounded) sums:
+
+| Equity | Sizing | Sleeves | Leverage | Worst month % | Worst year % | Max drawdown % |
+|---|---|---|---|---|---|---|
+| $449 | min lot | gold, USDJPY, IBS US500 | 12.0× | −32.7 | −54.2 | **−93.0** |
+| $1,000 | min lot | same | 5.4× | −14.7 | −24.3 | −41.8 |
+| $2,000 | min lot | + IBS NAS100 | 4.0× | −14.7 | −32.0 | −49.9 |
+| $5,000 | min lot | all four | 1.6× | −5.9 | −12.8 | −19.9 |
+| $10,000 | min lot | all four | 0.8× | −2.9 | −6.4 | −10.0 |
+
+Each live sleeve alone at $449 and minimum lot:
+
+| Sleeve | Leverage | Worst month % | Worst year % | Max drawdown % |
+|---|---|---|---|---|
+| **Gold** | 8.1× | −41.8 | −61.7 | **−92.8** |
+| USDJPY | 2.2× | −8.5 | −7.7 | −23.6 |
+| IBS US500 | 1.6× | −12.4 | −23.0 | −33.8 |
+
+The %/yr figures (e.g. +67 %/yr at $449) are leverage applied to today's notional and are not forecasts; the drawdown columns are the point.
+
+**Gold's 0.01 lot (~$3,640 of exposure) is what makes the $449 book capable of a −90 % path.** The one-position cap does not remove it, because whichever signal comes first takes the slot.
+
+### What this round means
+1. No new rule, variant or literature effect earns a place. The search space reachable from XM data at XM costs is now well covered: about 60 more configs this session on top of Phase A.
+2. **The largest lever on profit is risk, not signals:**
+   - At $449, setting gold to **shadow** leaves USDJPY and IBS US500, with a worst replay drawdown around −34 % instead of −93 %.
+   - At about $5,000 of equity, all four sleeves at minimum lot have a replay worst year of −13 %.
+
+   Both are operator decisions (System › Strategies sets gold's mode; equity is yours).
+3. Next evidence comes from forward shadow journals, not more backtests on the same history. USDJPY SuperTrend(20,4) is the one variant worth a shadow run if you want it.
