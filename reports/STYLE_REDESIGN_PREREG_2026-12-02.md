@@ -1,0 +1,113 @@
+# Style redesign: pre-registration (2026-12-02)
+
+Written and committed **before any result of these candidates exists**. Nothing below may be changed after the first run. A change gets a dated addendum, and every result produced before the addendum is reported as well.
+
+Harness: `tools/research/` (commit 6724c4d), with known-answer tests pinned to published numbers.
+
+Data:
+- Real XM MT5 bars only (`reports/DATA_VALIDATION_2026-12-02.md`).
+- M5 runs 2011-12 → 2026-12-01; M1 (`*_M1_full`) runs 2015-01 → 2026-12-01, for 14 symbols.
+- USD high-impact release times come from `data/news_history_usd.json` (2018+).
+
+## Universes (fixed)
+- **Design set (traded):** EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD, USDCHF, NZDUSD, XAUUSD, XAGUSD, US500, NAS100, US30, GER40, UK100. These are the 14 symbols with 2015+ M1.
+- **Fresh set (indices never used to design a rule):** AUS200CASH, CHN50CASH, EU50CASH, FRA40CASH, HK50CASH, IT40CASH, JP225CASH, NETH25CASH, SPAINCASH, SWI20CASH, US2000CASH, CHINAHCASH, SING30CASH (M5 only).
+- **Cross-sectional index universe:** the design-set indices plus the fresh set; 18 symbols with M5 since ≤ 2017.
+
+## Costs, booking, periods (all candidates)
+- **Costs:** half the bar's recorded spread + 0.5 pip slippage per side, with zero spreads filled at the median. Today's XM swap rate applies per rollover, tripled on the broker's triple day.
+- **Returns:** per unit notional, **daily mark-to-market** (fixed lots: day P&L = price change / entry price). Trade candidates go through `tools.research.replay`; position candidates through `tools.strategy_lab.net_daily`.
+- **Periods:**
+  - OOS: 2011-12 (M5) or 2015-01 (M1) → 2025-11-30.
+  - Holdout: 2025-12-01 → 2026-12-01. It has been viewed repeatedly this week, so it is a necessary check, not sufficient alone.
+- **Sessions on the broker clock (New York + 7 h):**
+  - London open 10:00;
+  - New York cash open 16:30, close 23:00;
+  - Xetra and FTSE cash open 10:00, close 18:30.
+
+## The gate (a candidate passes only if every line holds)
+1. **Walk-forward:**
+   - Each calendar year trades the config of its family with the best trailing 3-year Sharpe, or stands aside if none is positive.
+   - The resulting stream needs OOS t ≥ 2.0 at 1x **and** at 1.5x cost.
+2. **The single config shipped:**
+   - OOS t ≥ 2.0 at 1x and 1.5x;
+   - deflated Sharpe ratio > 0.95 against **all** configs tried within its style (per-day Sharpe; `tools.research.stats.deflated_sharpe`).
+3. **Consistency:** ≥ 60% of OOS years positive; holdout sum > 0.
+4. **Fresh check** (rules that are not symbol-specific): the same config is positive in sum on the fresh set (equal-weight book), where the rule applies to indices.
+5. **Multi-day holds:** OOS mean > 0 with swap ×2.
+6. **Account:** the minimum-lot loss at the rule's typical stop, against $449 equity at a 3.5% cap, is recorded; if it does not fit, the equity at which it would fit is recorded. This is not a pass/fail line.
+
+Overlays on existing sleeves (vol-managed scaling, meta-labeling, regime gate) are judged as a **paired** difference against the same sleeve unmodified:
+- paired daily difference OOS t ≥ 2.0;
+- holdout difference ≥ 0;
+- variant OOS t ≥ 2.0 at 1x and 1.5x.
+
+## Candidates and fixed grids
+
+### SCALP (M1; design set; liquid hours only)
+| ID | Rule | Grid |
+|---|---|---|
+| S1 | Session-open range break (momentum ignition) | Opening range = first N M1 bars after the session open (London 10:00 for FX/metals/GER40/UK100; 16:30 for US indices). Trade only if range ≥ 10 × round-trip cost. Enter on the first M1 close beyond the range in its direction, at the next bar's open; stop at the opposite side; exit after H minutes. **N ∈ {5, 15} × H ∈ {30, 60}** |
+| S2 | Overshoot reversion | Within 10:00–19:00 (FX/metals) or 16:30–23:00 (US indices): if \|close − close[−5]\| ≥ k·ATR14(M1), fade at the next open. Stop at entry ∓ k·ATR; exit after H minutes. **k ∈ {3, 4} × H ∈ {15, 30}** |
+| S3 | USD release reaction (2018+) | On EURUSD, USDJPY, XAUUSD and US500 at each high-impact USD release: the direction of the first M minutes after the release, then follow (cont) or fade it from release + M to release + 30 min. Stop at 2·ATR14(M1). **M ∈ {1, 5} × {cont, fade}** |
+| S4 | Index opening-gap fade | US500, NAS100, US30 (16:30) and GER40, UK100 (10:00). Gap = first cash-session open vs the prior cash close. If \|gap\| ≥ g·ATR14(D1), fade toward the prior close; exit at the prior close (gap filled) or at time T. Stop at 1·ATR14(D1). **g ∈ {0.25, 0.5} × T ∈ {+90 min, cash close}** |
+| S5 | Prior-day sweep reversal (M5) | Price exceeds the prior day's high (low) by ≥ x·ATR14(D1), then an M5 close comes back inside within 3 bars: fade at the next open. Stop at the sweep extreme; exit after H minutes. **x ∈ {0.1, 0.2} × H ∈ {60, 240}** |
+
+### DAY_TRADING (M15/H1)
+| ID | Rule | Grid |
+|---|---|---|
+| D1 | Index session leg | Design indices: long the cash session (open → close) or the overnight leg (close → next open, paying swap). **{intraday, overnight} × {all days, only after a down cash session}** |
+| D2 | Asia-range London open | FX majors + XAUUSD. Asia range 00:00–10:00 broker; at 10:00, follow or fade the first M15 close beyond the range. Stop at the opposite side; exit at 19:00. **{follow, fade} × {all days, only when the Asia range < its 60-day median}** |
+
+Gold Asia (live) is the DAY_TRADING baseline and is not retested.
+
+### SWING (H1)
+| ID | Rule | Grid |
+|---|---|---|
+| W1 | **Carry basket: EXCLUDED** | No historical swap or interest-rate series exists. Ranking 2015 currencies by today's swap is look-ahead. Recorded as untestable. |
+| W2 | H1 pairs | EURUSD/GBPUSD, AUDUSD/NZDUSD, US500/NAS100, XAUUSD/XAGUSD. z = (log A − β log B − mean) / sd over a rolling L bars (β by rolling OLS, known at the bar). Enter at \|z\| > e, exit at z crossing 0, stop at \|z\| > 4. Costs on both legs. **L ∈ {120, 480} × e ∈ {2.0, 2.5}** |
+
+USDJPY H1 SuperTrend carry (live) is the SWING baseline.
+
+### H4_SWING
+| ID | Rule | Grid |
+|---|---|---|
+| H1 | Volatility-compression breakout | Design indices + XAUUSD + XAGUSD on H4. Squeeze = 20-bar Bollinger bandwidth in the bottom 20% of its last S bars. Then a close beyond the 20-bar high (low) enters at the next open; exit on a close beyond the 10-bar opposite extreme. **S ∈ {120, 250} × {long only, both sides}** |
+| H2 | Risk-parity trend book | All 14 design symbols, D1 signal = sign of the L-day return (long and short). Each position is scaled to 10% annualized vol on a trailing 60-day estimate (full position, rebalanced weekly), equal risk across symbols. **L ∈ {63, 126, 252}** |
+
+### D1_SWING
+| ID | Rule | Grid |
+|---|---|---|
+| X1 | Cross-sectional index momentum | Cross-sectional universe. Monthly, rank by the L-day return skipping the last 21 days; hold the top 3 long (or top 3 long / bottom 3 short), each scaled to 10% vol. **L ∈ {63, 126, 252} × {long-only, long-short}** |
+| X2 | D1 index pairs | US500/NAS100, US30/US500, GER40/EU50CASH, same z-score rule as W2 on D1. **L ∈ {60, 120} × e ∈ {2.0, 2.5}** |
+| X3 | Vol-managed scaling (overlay) | Each live sleeve (gold Asia, USDJPY carry, IBS US500, IBS NAS100) scaled by min(2, σ_target² / σ̂²), σ̂ = realized vol of the sleeve's daily returns over the trailing W days, σ_target = the sleeve's OOS mean vol (fixed from data before 2016). **W ∈ {21, 63}** |
+
+IBS US500/NAS100 (live) is the D1_SWING baseline.
+
+### All styles: M1 execution refinement (overlay)
+For every module that passes, plus the live sleeves:
+- the M5 entry/exit is re-timed on M1 — enter at the first M1 bar after the signal instead of the M5 bar; stops checked on M1;
+- judged as a paired difference over 2015-01 → 2026-12.
+
+## Advanced methods (overlays on the live sleeves and any passing module)
+| ID | Method | Fixed design |
+|---|---|---|
+| A1 | Meta-labeling | Label = trade net > 0. Features known at entry: 20-day realized-vol percentile (trailing 252), entry-bar spread / 20-day median spread, close vs SMA50(D1) sign, weekday, the sleeve's mean net over its previous 20 trades. Model: L2 logistic regression (C = 1.0, fixed). Purged K-fold (K = 5, embargo 1 % of samples, `jarvis.learning.walk_forward.PurgedKFold`) on OOS for out-of-fold probabilities; skip a trade if p < 0.5. Holdout: model fit on all OOS trades, applied once. Judged as a paired overlay. |
+| A2 | Regime gate | Trade the sleeve only when 20-day realized vol is below its trailing-252 80th percentile (A2a), or only when the 60-day efficiency ratio of the symbol is above its trailing median (A2b). Paired overlay. |
+| A3 | Near-miss ensemble | Every candidate config with OOS t in [1.0, 2.0) at 1x and holdout > 0, equal-risk weighted (10% vol each) into one book; judged by the full gate as one candidate. |
+
+## Portfolio and account simulation (after the gate)
+- All passing modules plus the live sleeves are combined on one $449 account: minimum lots, lot rounding, the 3.5% minimum-lot risk cap and margin.
+- Reported: concurrent positions, total heat, pairwise correlation, worst day and worst month. This sets the Phase D caps.
+
+## Counts (for multiple-testing control)
+| Style | Configs |
+|---|---|
+| SCALP | 20 (S1–S5) |
+| DAY_TRADING | 8 |
+| SWING | 4 |
+| H4_SWING | 7 |
+| D1_SWING | 6 + 4 + 2 |
+| Advanced | A1 4 sleeves, A2 2 × 4, A3 1 |
+
+The deflated Sharpe uses each style's full count. Results go to `reports/STYLE_REDESIGN_RESULTS_<date>.md` with every config's row, passing or not.
