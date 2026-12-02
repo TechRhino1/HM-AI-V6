@@ -212,3 +212,15 @@ For equity E ∈ {449, 1000, 2000, 5000, 10000}, the live sleeves (with IBS NAS1
 **Gate (paired overlay, as for X3/A1/A2):** paired daily OOS t ≥ 2.0 against the unfiltered sleeve, holdout difference ≥ 0, variant OOS t ≥ 2.0 at 1x and 1.5x cost, and DSR > 0.95 over the 3 variants.
 
 **Shipping:** a passing variant ships as a shadow-first filter inside `gold_asia` (a real entry is skipped when the filter says skip). If nothing passes, nothing ships.
+
+## Addendum 5: gold Asia 03:00 exit, forward shadow (2026-12-02, written BEFORE any code or run)
+**Origin:** reports/GOLD_AUDIT_2026-12-02.md section 2. About 73 % of the 01:00–10:00 drift arrives by 03:00 broker. That was seen on this history, so no backtest on it counts; **only forward data decides.**
+
+**Design:** paired by construction. The live `gold_asia` trade is unchanged. For every entry made after this ships, the module also books a virtual exit at the first fresh tick at or after 03:00 broker (live bid, same entry ask). It goes to `data/forward_tests/gold_asia_exit0300_shadow.jsonl`. If the live trade is stopped or closed before 03:00, the variant books that same exit. No orders are sent.
+
+**Decision**, evaluated once ≥ 120 paired trades exist (`gold_asia.p1_verdict()`). Adopt the 03:00 exit only if all three hold:
+1. mean(variant net − live net) ≥ 0;
+2. sd(variant net) ≤ 0.60 × sd(live net);
+3. min(variant net) ≥ min(live net).
+
+Otherwise the variant is dropped and the live exit stays at 10:00. Adopting is a production change, so it needs the operator's OK. No interim peeking changes the rule, and the thresholds are not tuned.
