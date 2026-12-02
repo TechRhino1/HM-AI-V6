@@ -111,3 +111,11 @@ For every module that passes, plus the live sleeves:
 | Advanced | A1 4 sleeves, A2 2 × 4, A3 1 |
 
 The deflated Sharpe uses each style's full count. Results go to `reports/STYLE_REDESIGN_RESULTS_<date>.md` with every config's row, passing or not.
+
+## Addendum 1 (2026-12-02, written while coding, BEFORE any candidate was run)
+These are interpretations of wording that was ambiguous. No grid value or gate line changes.
+1. **D2 "fade" stop:** the stop sits beyond the breakout by one Asia-range width (the same distance as the follow stop). The wording "opposite side" only makes sense for follow.
+2. **Multi-symbol candidates:** the family stream is the equal-weight mean of the per-symbol daily series, over every design symbol the rule applies to (days with no trade = 0).
+3. **Fresh check for session-based rules (S4, D1):** these use the European fresh indices with the 10:00–18:30 cash session (EU50CASH, FRA40CASH, IT40CASH, SPAINCASH, NETH25CASH, SWI20CASH), on M5. Non-session rules (S5, H1, X1) use the whole fresh set. The fresh check runs only for configs that pass gate lines 1–3.
+4. **A1 embargo:** `PurgedKFold(n_splits=5, embargo_frac=0.05)`. Its embargo is a fraction of each fold, so 5% of a fold equals 1% of samples.
+5. **Output:** daily series and per-config rows go to `D:\HM_V5.0\research_out\phase_a\`, outside the repo. Every config's row appears in the results report.
