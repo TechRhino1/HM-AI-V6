@@ -181,3 +181,34 @@ For equity E ∈ {449, 1000, 2000, 5000, 10000}, the live sleeves (with IBS NAS1
 - **(a) Minimum lots:** fixed notional at today's prices.
 - **(b) Risk-targeted lots:** each position sized to 1% equity risk at its stop, rounded down to the lot step, at least the minimum lot.
 - **Reported:** %/yr, worst day, worst month, worst calendar year and max drawdown since 2016-10 (all sleeves have real intraday bars from then).
+
+## Addendum 4: gold Asia dynamic multi-timeframe prediction (2026-12-02, written BEFORE any run)
+**Question:** can features from several timeframes, known at the 01:00 broker entry, predict which gold Asia trades to skip?
+
+**Sample:**
+- Gold Asia trades on real M5 bars only (2014-06 onward). Each trade's net % per trade comes from the live-rule replay (`tools.research`).
+- First training window: 2014-06 → 2015-12. Out-of-sample predictions start 2016-01.
+
+**Features** (all from bars that closed before the entry bar):
+1. D1 trend: prior D1 close ÷ SMA50 − 1.
+2. H4 momentum: return of the last 6 H4 bars (24 h).
+3. H1 momentum: return of the last 4 H1 bars.
+4. Prior US cash-session return (16:30 → 23:00 broker).
+5. Volatility regime: 5-day H1 realized vol ÷ its trailing 1-year median.
+6. USD proxy: EURUSD return over the last 24 h.
+7. Prior-day IBS: (close − low) ÷ (high − low) of the prior D1 bar.
+8. Weekday (one-hot).
+
+**Dynamic fitting:** at the start of each calendar year Y, refit on every trade that exited before Y. Predict Y's trades, then refit for Y+1. The holdout year is predicted by a model fit on all earlier trades.
+
+**Variants (3; the deflated Sharpe counts all 3):**
+
+| Variant | Rule |
+|---|---|
+| V1 | L2 logistic regression (C = 1.0, standardised features) on sign(net); take the trade if P ≥ 0.5 |
+| V2 | Ridge regression (alpha = 1.0, standardised features) on net %; take the trade if the predicted net > 0 |
+| V3 (no ML) | Take the trade only if D1 trend > 0 and H4 momentum > 0 |
+
+**Gate (paired overlay, as for X3/A1/A2):** paired daily OOS t ≥ 2.0 against the unfiltered sleeve, holdout difference ≥ 0, variant OOS t ≥ 2.0 at 1x and 1.5x cost, and DSR > 0.95 over the 3 variants.
+
+**Shipping:** a passing variant ships as a shadow-first filter inside `gold_asia` (a real entry is skipped when the filter says skip). If nothing passes, nothing ships.
