@@ -104,7 +104,7 @@ class TestTheBranchIsWired:
 
     @pytest.fixture(scope="class")
     def source(self):
-        return inspect.getsource(DecisionEngine.evaluate)
+        return inspect.getsource(DecisionEngine._phase_post_selection_gates)  # the block's home since the split
 
     def test_too_little_history_is_recorded_not_dropped(self, source):
         block = _meta_block(source)

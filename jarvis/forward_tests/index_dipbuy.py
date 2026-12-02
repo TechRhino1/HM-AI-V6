@@ -33,6 +33,8 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
+from jarvis.forward_tests.base import _LeadBase
+
 logger = logging.getLogger("JARVIS_ForwardTest")
 
 TAG = "FT_IDB"
@@ -217,11 +219,7 @@ class IndexDipBuyForwardTest:
             database.TRADE_DB.set_exit_reason(pos.ticket, f"{TAG}_MEAN_EXIT")
         logger.info("%s %s mean exit #%s: %s", TAG, sym, pos.ticket, res)
 
-    def _halted(self) -> bool:
-        acct = self.orch.mt5_client.get_account_snapshot()
-        if self.orch.circuit_breaker.check_status().get("active"):
-            return True
-        return not self.orch.drawdown_guard.check_limits(acct.equity, acct.balance).get("passed", False)
+    _halted = _LeadBase._halted  # the same check, one copy (forward_tests.base)
 
     def _real_entry(self, sym: str, ask: float, atr: float) -> None:
         from jarvis.config.settings import SETTINGS

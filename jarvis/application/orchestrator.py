@@ -41,6 +41,7 @@ from jarvis.risk.drawdown import DrawdownGuard
 from jarvis.risk.account_tier import get_max_lot_cap
 from jarvis.config.settings import verify_execution_mode, SETTINGS
 from jarvis.config.paths import mode_scoped_db_path
+from jarvis.common.phases import PhaseDone
 from jarvis.market.sessions import SessionEngine
 from jarvis.execution.entry_policy import EntryDecision, evaluate_entry
 from jarvis.intelligence.gate_policy import canonical_gate
@@ -2138,6 +2139,90 @@ class JarvisOrchestrator:
         can ask "what would you do right now?" without doing it.
         """
         active_trade_style = (trade_style or self.trade_style or "SWING").upper()
+        _phase_ret = self._cycle_prechecks(symbol, active_trade_style, dry_run)
+        if not isinstance(_phase_ret, PhaseDone):
+            return _phase_ret
+        _prof, _is_premium_profile, _profile_lookup_failed = _phase_ret
+        _phase_ret = self._cycle_fetch_frames(symbol, active_trade_style, dry_run)
+        if not isinstance(_phase_ret, PhaseDone):
+            return _phase_ret
+        mtf_data = _phase_ret[0]
+        gov_sym_dir, context, regime = self._cycle_context_and_regime(symbol, mtf_data, active_trade_style)
+        _phase_ret = self._cycle_direction_and_analysts(context, regime, active_trade_style, symbol, dry_run)
+        if not isinstance(_phase_ret, PhaseDone):
+            return _phase_ret
+        analyst_reports, devil_report = _phase_ret
+
+        # 5. Evaluate Decision with Expected Value & Quality Gate
+        account = self.state_manager.account or self.mt5_client.get_account_snapshot()
+        dd_pct = 0.0
+        if account and account.balance > 0 and account.equity < account.balance:
+            dd_pct = ((account.balance - account.equity) / account.balance) * 100.0
+        # Instrumented: `evaluate` is the one call that decides whether money
+        # moves, and it was entirely unmeasured — its duration, and how often it
+        # raised or refused, were both invisible. `_outcome` starts as "error" so
+        # the counter is correct even if the engine raises; the `finally` runs
+        # before the exception leaves this block.
+        _decision_timer = DECISION_LATENCY.time(style=active_trade_style)
+        _outcome = "error"
+        try:
+            # Milestone-calibrated risk percentage for micro/nano accounts
+            active_equity = float(account.equity if account and account.equity > 0 else 10000.0)
+            active_risk_pct = 2.0 if active_equity < 250.0 else (1.5 if active_equity < 500.0 else 0.5)
+            # The tier never exceeds the configured cap: EV and levels must use the risk the order takes.
+            active_risk_pct = min(active_risk_pct, float(getattr(self.risk_engine, "max_risk_per_trade_pct", active_risk_pct) or active_risk_pct))
+
+            with _decision_timer:
+                decision = self.decision_engine.evaluate(
+                    context, regime, analyst_reports, devil_report,
+                    account_balance=active_equity,
+                    risk_per_trade_pct=active_risk_pct,
+                    current_drawdown_pct=dd_pct,
+                    mtf_data=mtf_data,
+                    recent_candles=self._df_to_candles(mtf_data.get("primary") if isinstance(mtf_data, dict) else None),
+                    trade_style=active_trade_style
+                )
+                _outcome = "trade" if getattr(decision, "execution_authorized", False) else "no_trade"
+        finally:
+            DECISION_EVALUATIONS.inc(style=active_trade_style, outcome=_outcome)
+            log_event(
+                logger,
+                # no_trade/refused at DEBUG: one line per symbol x style per sweep was ~15% of the log
+                logging.ERROR if _outcome == "error" else (logging.INFO if _outcome == "trade" else logging.DEBUG),
+                "decision_evaluated",
+                f"{symbol}: {_outcome}",
+                symbol=symbol,
+                style=active_trade_style,
+                outcome=_outcome,
+                duration_ms=_decision_timer.elapsed_ms,
+            )
+        self.state_manager.record_decision(symbol, decision)
+        sym_info, auth_res, canonical_sym, style_cd = self._cycle_authorize_entry(
+            active_trade_style, symbol, decision, regime, _prof, dry_run, context, _is_premium_profile,
+            gov_sym_dir, account, _profile_lookup_failed
+        )
+        exec_res = self._cycle_execute(
+            dry_run, auth_res, decision, account, sym_info, canonical_sym, style_cd, context,
+            active_trade_style
+        )
+
+        result = {
+            "symbol": symbol,
+            "trade_style": active_trade_style,
+            "decision": decision,
+            "context": context,
+            "authorized": auth_res.get("authorized", False),
+            # The risk engine reports a `reasons` list; backstops set `reason`.
+            "auth_reason": auth_res.get("reason") or "; ".join(auth_res.get("reasons") or []),
+            "dry_run": bool(dry_run),
+            "execution": exec_res
+        }
+        from jarvis.observability import decision_journal
+        decision_journal.record(result)
+        return result
+
+    def _cycle_prechecks(self, symbol, active_trade_style, dry_run):
+        """Steps 1a / 1b: profile session window and the daily entry cap."""
 
         # 1a. Profile session window short-circuit (2026-10-20).
         #
@@ -2248,6 +2333,10 @@ class JarvisOrchestrator:
         except Exception as _cap_exc:
             # The dispatch veto list re-checks the cap, so a failure here is logged, not hidden.
             logger.warning("%s: daily entry cap check failed: %s", symbol, _cap_exc)
+        return PhaseDone((_prof, _is_premium_profile, _profile_lookup_failed))
+
+    def _cycle_fetch_frames(self, symbol, active_trade_style, dry_run):
+        """Step 1: fetch the style's frames and refuse stale or fabricated ones."""
 
         # 1. Fetch Multi-Timeframe Data based on trade_style
         mtf_data = self.data_feed.fetch_multi_timeframe(symbol, trade_style=active_trade_style)
@@ -2347,6 +2436,10 @@ class JarvisOrchestrator:
                     "execution": None,
                     "unusable_data": True,
                 }
+        return PhaseDone((mtf_data,))
+
+    def _cycle_context_and_regime(self, symbol, mtf_data, active_trade_style):
+        """Steps 1d-3: governor directive, market context, regime."""
         # 1d. LLM Master Governor Symbol Directive Check
         gov_sym_dir = None
         if hasattr(self, "llm_controller"):
@@ -2406,6 +2499,10 @@ class JarvisOrchestrator:
                 "prev": regime.primary_regime,
                 "persist": regime.regime_persistence
             }
+        return gov_sym_dir, context, regime
+
+    def _cycle_direction_and_analysts(self, context, regime, active_trade_style, symbol, dry_run):
+        """Step 4: canonical direction, optional early exit, sub-analysts."""
 
         # 4. Authoritative Canonical Direction Resolution & Dispatch of Sub-Analysts + Devil's Advocate
         tentative_bias = self.decision_engine.resolve_direction(
@@ -2467,51 +2564,13 @@ class JarvisOrchestrator:
                 }
 
         analyst_reports, devil_report = self.analyst_cluster.run_all_parallel(context, regime, tentative_bias)
+        return PhaseDone((analyst_reports, devil_report))
 
-        # 5. Evaluate Decision with Expected Value & Quality Gate
-        account = self.state_manager.account or self.mt5_client.get_account_snapshot()
-        dd_pct = 0.0
-        if account and account.balance > 0 and account.equity < account.balance:
-            dd_pct = ((account.balance - account.equity) / account.balance) * 100.0
-        # Instrumented: `evaluate` is the one call that decides whether money
-        # moves, and it was entirely unmeasured — its duration, and how often it
-        # raised or refused, were both invisible. `_outcome` starts as "error" so
-        # the counter is correct even if the engine raises; the `finally` runs
-        # before the exception leaves this block.
-        _decision_timer = DECISION_LATENCY.time(style=active_trade_style)
-        _outcome = "error"
-        try:
-            # Milestone-calibrated risk percentage for micro/nano accounts
-            active_equity = float(account.equity if account and account.equity > 0 else 10000.0)
-            active_risk_pct = 2.0 if active_equity < 250.0 else (1.5 if active_equity < 500.0 else 0.5)
-            # The tier never exceeds the configured cap: EV and levels must use the risk the order takes.
-            active_risk_pct = min(active_risk_pct, float(getattr(self.risk_engine, "max_risk_per_trade_pct", active_risk_pct) or active_risk_pct))
-
-            with _decision_timer:
-                decision = self.decision_engine.evaluate(
-                    context, regime, analyst_reports, devil_report,
-                    account_balance=active_equity,
-                    risk_per_trade_pct=active_risk_pct,
-                    current_drawdown_pct=dd_pct,
-                    mtf_data=mtf_data,
-                    recent_candles=self._df_to_candles(mtf_data.get("primary") if isinstance(mtf_data, dict) else None),
-                    trade_style=active_trade_style
-                )
-                _outcome = "trade" if getattr(decision, "execution_authorized", False) else "no_trade"
-        finally:
-            DECISION_EVALUATIONS.inc(style=active_trade_style, outcome=_outcome)
-            log_event(
-                logger,
-                # no_trade/refused at DEBUG: one line per symbol x style per sweep was ~15% of the log
-                logging.ERROR if _outcome == "error" else (logging.INFO if _outcome == "trade" else logging.DEBUG),
-                "decision_evaluated",
-                f"{symbol}: {_outcome}",
-                symbol=symbol,
-                style=active_trade_style,
-                outcome=_outcome,
-                duration_ms=_decision_timer.elapsed_ms,
-            )
-        self.state_manager.record_decision(symbol, decision)
+    def _cycle_authorize_entry(
+        self, active_trade_style, symbol, decision, regime, _prof, dry_run, context, _is_premium_profile,
+        gov_sym_dir, account, _profile_lookup_failed
+    ):
+        """Step 6: risk authorization and every entry guard / veto."""
 
         # 6. Risk Engine Independent Authorization & Sizing (only if opportunity matches active trading style)
         def _normalize_style(s: str) -> str:
@@ -2871,6 +2930,13 @@ class JarvisOrchestrator:
             _premium_offwindow_elite, gov_sym_dir, _conflict, is_exec_style_match,
             strategy=getattr(decision, "strategy", None),
         )
+        return sym_info, auth_res, canonical_sym, style_cd
+
+    def _cycle_execute(
+        self, dry_run, auth_res, decision, account, sym_info, canonical_sym, style_cd, context,
+        active_trade_style
+    ):
+        """Step 7: execute when authorized (reserve -> execute -> commit / release)."""
 
         # 7. Execute if authorized (Atomic Reservation -> Execute -> Commit/Release)
         # A dry run stops here. Everything above has already decided what WOULD
@@ -2958,21 +3024,7 @@ class JarvisOrchestrator:
                 trade_style=active_trade_style,
                 lots=lots
             )
-
-        result = {
-            "symbol": symbol,
-            "trade_style": active_trade_style,
-            "decision": decision,
-            "context": context,
-            "authorized": auth_res.get("authorized", False),
-            # The risk engine reports a `reasons` list; backstops set `reason`.
-            "auth_reason": auth_res.get("reason") or "; ".join(auth_res.get("reasons") or []),
-            "dry_run": bool(dry_run),
-            "execution": exec_res
-        }
-        from jarvis.observability import decision_journal
-        decision_journal.record(result)
-        return result
+        return exec_res
 
     def scan_all_modes(
         self,
