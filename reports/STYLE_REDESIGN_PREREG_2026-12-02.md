@@ -119,3 +119,33 @@ These are interpretations of wording that was ambiguous. No grid value or gate l
 3. **Fresh check for session-based rules (S4, D1):** these use the European fresh indices with the 10:00–18:30 cash session (EU50CASH, FRA40CASH, IT40CASH, SPAINCASH, NETH25CASH, SWI20CASH), on M5. Non-session rules (S5, H1, X1) use the whole fresh set. The fresh check runs only for configs that pass gate lines 1–3.
 4. **A1 embargo:** `PurgedKFold(n_splits=5, embargo_frac=0.05)`. Its embargo is a fraction of each fold, so 5% of a fold equals 1% of samples.
 5. **Output:** daily series and per-config rows go to `D:\HM_V5.0\research_out\phase_a\`, outside the repo. Every config's row appears in the results report.
+
+## Addendum 2: Phase D allocator (2026-12-02, written BEFORE its validation run)
+**Scope.** Two Phase A results bound the allocator:
+- Vol-managed scaling (X3) failed on every sleeve, so the allocator does not scale by volatility.
+- At $449 every module trades the minimum lot, and `max_real_positions` = 1, so a module is either real or not; fractional weights cannot be executed.
+
+The allocator therefore decides, for each module in `auto` mode, whether it may trade real.
+
+**Posterior per module (net % per trade):**
+- **Prior:** μ ~ N(m0, s0²), with m0 = 0.5 × the replay mean (a 50% haircut for backtest optimism) and s0 = |replay mean|.
+- **Likelihood:** x ~ N(μ, σ²), σ = the replay sd per trade.
+- **Output:** P(μ > 0). With no live trades it is Φ(0.5) = 0.69.
+
+**Rules (auto modules only; the kill switch always overrides to shadow):**
+1. **Starting state:** a module starts in the state it had when switched to auto (real if its previous mode was real, else shadow).
+2. **real → shadow:** at least 20 shadow trades and P(μ > 0) < 0.20.
+3. **shadow → real:** research gate PASSED, at least 40 shadow trades, and (P(μ > 0) > 0.90 or SPRT verdict "edge").
+4. **Never auto-real:** FAILED or PROVISIONAL modules and legacy styles.
+
+**Validation (walk-forward, no look-ahead):**
+- **Modules:** gold Asia, USDJPY carry, IBS (US500 + NAS100), on their M5 replay daily mark-to-market streams.
+- **Prior per module:** built from its first 3 years of trades only (m0 = 0.5 × that mean, s0 = |that mean|, σ = that sd).
+- **Start:** real if its 3-year mean is positive.
+- **Replay:** the rules then run trade by trade through 2026-12; a state change applies from the next day.
+- **Book:** the equal-weight mean of the modules' daily streams while they are real.
+- **Baseline:** the equal-weight book with all three always real, which is what runs live today.
+
+**Pass:** paired daily difference (allocator − baseline) OOS t ≥ 2.0 **and** holdout difference ≥ 0.
+
+**If it fails:** `auto` stays shadow-equivalent, and the dashboard marks it "not validated". The allocator still computes and shows its posterior and recommendation, but cannot place real orders.
