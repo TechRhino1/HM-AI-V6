@@ -243,3 +243,18 @@ The %/yr figures (e.g. +67 %/yr at $449) are leverage applied to today's notiona
 
    Both are operator decisions (System › Strategies sets gold's mode; equity is yours).
 3. Next evidence comes from forward shadow journals, not more backtests on the same history. USDJPY SuperTrend(20,4) is the one variant worth a shadow run if you want it.
+
+## Gold Asia dynamic multi-timeframe prediction (prereg addendum 4; code `tools/research/gold_mtf.py`)
+- **Features at the 01:00 entry:** D1 trend, H4 and H1 momentum, the prior US session return, volatility regime, EURUSD over 24 h, prior-day IBS and weekday.
+- **Fitting:** the model is refit every year on earlier trades only. Out-of-sample from 2016 on real M5.
+
+| Variant | Taken % | OOS t (base 2.59) | Ann % (base 5.01) | Paired t | Holdout diff % | DSR | Result |
+|---|---|---|---|---|---|---|---|
+| V1 L2 logistic | 51.9 | 4.72 | 6.30 | 0.92 | **−18.26** | 1.00 | fail |
+| V2 ridge | 61.6 | 3.76 | 5.44 | 0.34 | −15.46 | 0.99 | fail |
+| V3 D1 & H4 both up | 34.7 | 1.19 | 1.43 | −2.37 | −11.78 | 0.35 | fail |
+
+**Verdict: nothing ships.**
+- V1's higher stand-alone t comes from taking half the trades (lower variance), not from better trades: the paired gain is t 0.92.
+- In the holdout year it would have **lost 18 % against taking every trade**, because it skipped much of gold's 2025–26 rally.
+- Multi-timeframe prediction does not improve gold Asia; the unfiltered rule stays live.
