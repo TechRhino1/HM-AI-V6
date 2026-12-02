@@ -156,3 +156,30 @@ Not built, with the reason:
 - **Shared base-class migration:** no new module passed Phase A, so the four working modules were not rewritten; modes and the kill switch reach them through `modes.py` instead.
 - **M1 fast loop:** no M1 module passed, so there is nothing to run on it.
 - **Daily data top-up:** `python -m tools.research.fetch_history --tf M1 --append` works (about 45–80 s per symbol, since each file is rewritten), but it is not scheduled; scheduling needs your OK.
+
+## Phase D: the allocator behind `auto` (2026-12-02)
+Rules and pass criterion were pre-registered first (prereg addendum 2, commit e6f54cb). Code: `jarvis/intelligence/allocator.py` (shared by the validation and the live system). Validation: `tools/research/allocator_wf.py`.
+
+**Verdict: FAIL.** On the walk-forward from 2015-03 to 2026-12, the allocator against the live setup (gold, USDJPY and IBS always real) gives:
+- paired daily t **−2.82**;
+- holdout difference **−7.08 %**;
+- allocator book +3.85 %/yr, Sharpe 0.90, against baseline +5.57 %/yr, Sharpe 1.20.
+
+**Why it failed:**
+- Each module's prior came from its first 3 years only.
+- Gold's first 3 years (2012-03 → 2015-03) had a slightly negative mean (−0.016 % per trade), so it started in shadow.
+- Without a positive gate it could never be promoted, and it then earned well from 2015 to 2026.
+- Judging rules by early history dropped the best performer: the same failure as the "best of 72 each year" walk-forward in the strategy lab.
+
+**Second property found while testing:** the pre-registered prior (sd = |replay mean|) is tight against low-edge, high-noise rules. For gold it weighs about as much as 460 trades, so 20 trades at −0.15 % barely move it, and demotion needs a clearly bad run.
+
+**Consequence (as pre-registered):**
+- `allocator.VALIDATED = False`, so `auto` mode never sends real orders and behaves as shadow.
+- The dashboard's Allocator column still shows each module's P(edge) (0.69 from the prior alone until live shadow trades accumulate) and, for auto modules, the allocator's real/shadow view with a plain-English reason.
+- Changes are audited (`allocator_transition`), and switching a module to auto records its starting state.
+
+**Not built:**
+- **LLM-written explanations:** the explanation is a deterministic template. An LLM adds cost and latency without new information, and it must not hold write access anyway.
+- **Ranking modules for the single real slot:** signals rarely coincide, and the first to arrive takes the slot.
+
+**What would change the verdict:** a re-designed allocator (for example, a prior from the full research verdict instead of each module's early years) is a new hypothesis. It needs its own pre-registration and a fresh validation window: forward shadow evidence from now, not the same 2015–2026 history.

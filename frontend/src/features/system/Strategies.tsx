@@ -9,12 +9,13 @@ interface ModuleRow {
   module: string; strategy: string; mode: Mode; gate: "PASSED" | "FAILED"; needs_equity: number | null; note: string;
   kill_switch: { reason: string; tripped_utc: string } | null; evidence: Evidence;
   shadow: { trades: number; sum_pct: number }; real: { closed?: number; pnl?: number; open?: number; error?: string };
+  allocator: { state: "real" | "shadow" | null; p_positive: number; trades: number; validated: boolean; explanation?: string } | null;
 }
 interface CfStats { n: number; mean_R: number; win_pct: number }
 interface LegacyRow { module: string; mode: Mode; gate: string; note: string;
   counterfactual?: { engine_ready?: CfStats; engine_rejected?: CfStats } | null }
 interface Version { version: string; active: boolean; created?: string; reason?: string; author?: string }
-interface Payload { modules: ModuleRow[]; legacy: LegacyRow[]; max_real_positions: number; settings_versions: Version[] }
+interface Payload { modules: ModuleRow[]; legacy: LegacyRow[]; max_real_positions: number; settings_versions: Version[]; allocator_validated: boolean }
 
 const LABEL: Record<string, string> = {
   gold_asia: "Gold Asia session", index_ibs: "Index IBS (D1)", usdjpy_carry: "USDJPY carry (H1)", index_dipbuy: "Index dip-buy (D1)",
@@ -65,7 +66,7 @@ export function Strategies() {
       <Card title="Strategy modules" sub={`Shadow keeps a paper journal; real also sends orders. At most ${d.max_real_positions || "∞"} real position${d.max_real_positions === 1 ? "" : "s"} at once across all modules.`} flush>
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Module</th><th>Research</th><th>Mode</th><th>Live evidence</th><th>Shadow</th><th>Real</th><th>Min equity</th></tr></thead>
+            <thead><tr><th>Module</th><th>Research</th><th>Mode</th><th>Allocator</th><th>Live evidence</th><th>Shadow</th><th>Real</th><th>Min equity</th></tr></thead>
             <tbody>
               {d.modules.map((m) => {
                 const label = LABEL[m.module] ?? m.module;
@@ -77,6 +78,11 @@ export function Strategies() {
                         <button className="btn sm" onClick={() => resetKill(m.module, label)}>Reset</button></div>}</td>
                     <td><Badge tone={m.gate === "PASSED" ? "up" : "down"}>{m.gate === "PASSED" ? "Passed" : "Failed"}</Badge></td>
                     <td><Seg value={m.mode} options={MODE_OPTS} onChange={(v) => v !== m.mode && setMode(m.module, label, v, m.gate)} /></td>
+                    <td>{m.allocator && <>
+                      <span className="mono">{Math.round(m.allocator.p_positive * 100)}% edge</span>
+                      {m.allocator.state && <div><Badge tone={m.allocator.state === "real" ? "up" : "flat"}>Auto: {m.allocator.state}</Badge></div>}
+                      {m.allocator.explanation && <div className="faint" style={{ fontSize: 12, maxWidth: 260 }}>{m.allocator.explanation}</div>}
+                    </>}</td>
                     <td><Badge tone={ev.tone}>{ev.text}</Badge><div className="faint mono" style={{ fontSize: 12 }}>{m.evidence.trades} trades</div></td>
                     <td className="mono">{m.shadow.trades} · {m.shadow.sum_pct >= 0 ? "+" : ""}{m.shadow.sum_pct.toFixed(2)}%</td>
                     <td className="mono">{m.real.error ? "–" : `${m.real.closed} closed · ${money(m.real.pnl)}${m.real.open ? ` · ${m.real.open} open` : ""}`}</td>
@@ -88,7 +94,9 @@ export function Strategies() {
           </table>
         </div>
         <div className="faint" style={{ fontSize: 12.5, padding: "10px 16px" }}>
-          Auto runs as shadow until the allocator exists. The kill switch stops real orders after a losing streak or drawdown 1.5× the module's worst in 15 years of replay; reset it here.
+          {d.allocator_validated ? "Auto: the allocator decides real or shadow from each module's live evidence."
+            : "Auto runs as shadow: the allocator failed its pre-registered walk-forward test, so it only shows its view (the % edge column)."}
+          {" "}The kill switch stops real orders after a losing streak or drawdown 1.5× the module's worst in 15 years of replay; reset it here.
         </div>
       </Card>
 

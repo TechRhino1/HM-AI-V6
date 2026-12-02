@@ -2053,6 +2053,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             })
         elif path == "/api/strategies":
             from jarvis.forward_tests import modes as _modes
+            from jarvis.intelligence import allocator as _alloc
             from jarvis.learning.model_registry import versions as _versions
             reg = _versions("settings") or {}
             hist = sorted(((v, i) for v, i in (reg.get("versions") or {}).items()),
@@ -2060,6 +2061,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "modules": _modes.status(), "legacy": _modes.legacy_status(),
                 "valid_modes": list(_modes.VALID_MODES),
+                "allocator_validated": _alloc.VALIDATED,
                 "max_real_positions": int(getattr(SETTINGS.forward_tests, "max_real_positions", 0) or 0),
                 "settings_versions": [{"version": v, "active": v == reg.get("active"),
                                        **{k: i.get(k) for k in ("created", "reason", "author", "status")}}
@@ -2335,6 +2337,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         if not ok:
             self._send_json({"status": "ERROR", "error": "could not persist config/settings.json"}, 500)
             return
+        if mode == "auto" and not legacy and old != "auto":
+            from jarvis.intelligence import allocator as _alloc
+            _alloc.start(name, was_real=(old == "real"), state_dir=_modes.STATE_DIR)  # starts where it was
         audit("strategy_mode_changed", user=actor, name=name, old=old, new=mode, confirm_unproven=confirm)
         self._send_json({"status": "SUCCESS", "name": name, "old": old, "mode": mode, "applied": True})
 

@@ -138,9 +138,29 @@ def tripped(module: str, state_dir: str = STATE_DIR) -> Optional[str]:
     return reason
 
 
+def allocator_view(module: str, state_dir: str = STATE_DIR) -> Dict[str, Any]:
+    """The Phase D allocator's view of a module: its state when in auto mode, its posterior otherwise."""
+    from jarvis.intelligence import allocator
+    nets = journal(module, state_dir)
+    ref = REPLAY[module]
+    if module_mode(module) == "auto":
+        return allocator.decide(module, nets, GATE.get(module) == "PASSED", sprt(module, nets)["verdict"] == "edge",
+                                ref, state_dir)
+    post = allocator.posterior(nets, allocator.PRIOR_HAIRCUT * ref["mean_pct"], abs(ref["mean_pct"]) or 1e-6,
+                               ref["sd_pct"])
+    return {"state": None, "p_positive": round(post["p_positive"], 3), "trades": len(nets),
+            "validated": allocator.VALIDATED}
+
+
 def real_allowed(module: str, state_dir: str = STATE_DIR) -> Tuple[bool, str]:
     mode = module_mode(module)
-    if mode != "real":
+    if mode == "auto":
+        from jarvis.intelligence import allocator
+        if not allocator.VALIDATED:
+            return False, "auto: the allocator failed its walk-forward validation (shadow only)"
+        if allocator_view(module, state_dir)["state"] != "real":
+            return False, "auto: allocator holds shadow"
+    elif mode != "real":
         return False, f"mode {mode}"
     reason = tripped(module, state_dir)
     return (False, f"kill switch: {reason}") if reason else (True, "")
@@ -186,7 +206,7 @@ def status(state_dir: str = STATE_DIR) -> List[Dict[str, Any]]:
                      "needs_equity": NEEDS_EQUITY[m], "note": NOTES.get(m, ""), "kill_switch": kill.get(m),
                      "evidence": sprt(m, nets), "shadow": {"trades": len(nets),
                                                            "sum_pct": round(sum(nets), 3) if nets else 0.0},
-                     "real": _real_stats(STRATEGY[m]), "replay": REPLAY[m], "allocator": None})
+                     "real": _real_stats(STRATEGY[m]), "replay": REPLAY[m], "allocator": allocator_view(m, state_dir)})
     return rows
 
 
