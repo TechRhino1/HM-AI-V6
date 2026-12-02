@@ -683,7 +683,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     for s in configured_syms
                 }
                 self._send_json(snap)
-            elif path in ("/api/monitor", "/api/gates/stats", "/api/decisions", "/api/verifier/recent"):
+            elif path in ("/api/monitor", "/api/gates/stats", "/api/decisions", "/api/verifier/recent", "/api/strategies"):
                 self._send_monitoring(path, query)
             elif path == "/api/alerts":
                 # `alerts`/`count` are the system (observability) alerts as before; `rules` are user market alert rules.
@@ -1486,6 +1486,12 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             elif path == "/api/action/toggle_safe_mode":
                 is_safe = self.state_manager.toggle_safe_mode()
                 self._send_json({"safe_mode": is_safe})
+            elif path == "/api/action/set_strategy_mode":
+                self._set_strategy_mode(data)
+            elif path == "/api/action/reset_kill_switch":
+                self._reset_kill_switch(data)
+            elif path == "/api/action/rollback_settings":
+                self._rollback_settings(data)
             elif path == "/api/action/set_trade_style":
                 style = str(data.get("trade_style", "SWING")).strip().upper()
                 if style not in ("ALL", "AUTO", "SCALP", "DAY_TRADING", "SWING", "H4_SWING", "D1_SWING"):
@@ -2045,6 +2051,20 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                            "forward_tests": asdict(SETTINGS.forward_tests), "monitor": asdict(SETTINGS.monitor)},
                 "maintenance": getattr(orch, "last_maintenance", None),
             })
+        elif path == "/api/strategies":
+            from jarvis.forward_tests import modes as _modes
+            from jarvis.learning.model_registry import versions as _versions
+            reg = _versions("settings") or {}
+            hist = sorted(((v, i) for v, i in (reg.get("versions") or {}).items()),
+                          key=lambda x: (str(x[1].get("created", "")), int(str(x[0])[1:] or 0)), reverse=True)[:20]
+            self._send_json({
+                "modules": _modes.status(), "legacy": _modes.legacy_status(),
+                "valid_modes": list(_modes.VALID_MODES),
+                "max_real_positions": int(getattr(SETTINGS.forward_tests, "max_real_positions", 0) or 0),
+                "settings_versions": [{"version": v, "active": v == reg.get("active"),
+                                       **{k: i.get(k) for k in ("created", "reason", "author", "status")}}
+                                      for v, i in hist],
+            })
         elif path == "/api/gates/stats":
             from jarvis.observability.instruments import GATE_VERDICTS
             hours = _num("hours", 24.0, 0.25, 168.0)
@@ -2277,6 +2297,73 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         out = ai_copilot.ask(str(data.get("message", "")), session_id=self._ai_session(data), context=ctx, on_event=emit)
         emit("answer", out)
         emit("done", {})
+
+    # ── strategy modes (Phase C, reports/STYLE_REDESIGN_PREREG_2026-12-02.md) ──────────────────
+    def _actor(self) -> str:
+        user = self._get_auth_user() or {}
+        return str(user.get("username") or "unknown")
+
+    def _set_strategy_mode(self, data: Dict[str, Any]) -> None:
+        """{name, mode, confirm_unproven}: a module (gold_asia, ...) or a legacy style (legacy:SWING).
+        Real mode on a FAILED module or any legacy style needs confirm_unproven: true (HTTP 409 otherwise)."""
+        from jarvis.config import settings as _cfg
+        from jarvis.forward_tests import modes as _modes
+        from jarvis.learning.model_registry import audit
+        name = str(data.get("name", "")).strip()
+        mode = str(data.get("mode", "")).strip().lower()
+        confirm = data.get("confirm_unproven") is True
+        legacy = name.upper().startswith("LEGACY:")
+        style = name.split(":", 1)[1].upper() if legacy else ""
+        if legacy:
+            if style not in _cfg.LEGACY_STYLES or mode not in ("shadow", "real"):
+                self._send_json({"status": "ERROR", "error": f"legacy styles take shadow or real; got {name!r} {mode!r}"}, 400)
+                return
+            old = next(r["mode"] for r in _modes.legacy_status() if r["module"] == f"legacy:{style}")
+        else:
+            if name not in _modes.MODULES or mode not in _modes.VALID_MODES:
+                self._send_json({"status": "ERROR", "error": f"unknown module {name!r} or mode {mode!r}"}, 400)
+                return
+            old = _modes.module_mode(name)
+        unproven = legacy or _modes.GATE.get(name) != "PASSED"
+        if mode == "real" and unproven and not confirm:
+            self._send_json({"status": "CONFIRM_REQUIRED", "error": f"{name} failed the research gate; real mode "
+                             "risks money on an unproven rule. Resend with confirm_unproven: true."}, 409)
+            return
+        actor = self._actor()
+        ok = (_cfg.persist_legacy_dispatch(style, mode == "real", author=actor) if legacy
+              else _cfg.persist_strategy_mode(name, mode, author=actor))
+        if not ok:
+            self._send_json({"status": "ERROR", "error": "could not persist config/settings.json"}, 500)
+            return
+        audit("strategy_mode_changed", user=actor, name=name, old=old, new=mode, confirm_unproven=confirm)
+        self._send_json({"status": "SUCCESS", "name": name, "old": old, "mode": mode, "applied": True})
+
+    def _reset_kill_switch(self, data: Dict[str, Any]) -> None:
+        from jarvis.forward_tests import modes as _modes
+        from jarvis.learning.model_registry import audit
+        name = str(data.get("name", "")).strip()
+        st = _modes._kill_state(_modes.STATE_DIR)
+        if name not in st:
+            self._send_json({"status": "ERROR", "error": f"no tripped kill switch for {name!r}"}, 404)
+            return
+        was = st.pop(name)
+        tmp = os.path.join(_modes.STATE_DIR, _modes.KILL_FILE + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f, indent=1)
+        os.replace(tmp, os.path.join(_modes.STATE_DIR, _modes.KILL_FILE))
+        audit("kill_switch_reset", user=self._actor(), name=name, was=was)
+        self._send_json({"status": "SUCCESS", "name": name, "was": was})
+
+    def _rollback_settings(self, data: Dict[str, Any]) -> None:
+        from jarvis.config import settings as _cfg
+        version = str(data.get("version", "")).strip()
+        try:
+            _cfg.restore_settings_version(version, author=self._actor())
+        except KeyError:
+            self._send_json({"status": "ERROR", "error": f"no settings version {version!r}"}, 404)
+            return
+        self._send_json({"status": "SUCCESS", "version": version,
+                         "note": "strategy modes applied now; other settings in the file apply at the next restart"})
 
     def _send_json(self, data: Any, status_code: int = 200, cookies: Optional[list] = None):
         try:

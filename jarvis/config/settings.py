@@ -634,33 +634,81 @@ def reload_deployment_overrides() -> bool:
     return True
 
 
-def _persist_trading(key: str, value: object) -> bool:
-    """Atomically write one trading.<key> back to config/settings.json."""
+def _persist(section: str, updates: Dict[str, Any], author: str = "dashboard") -> bool:
+    """Atomically write <section>.<key> = value for every item of `updates` back to config/settings.json,
+    as one governed version (versioned, audited, rollback-able via model_registry "settings")."""
     base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     json_path = os.path.join(base_dir, "config", "settings.json")
+    what = ", ".join(f"{section}.{k}" for k in updates)
     try:
         data = {}
         if os.path.exists(json_path):
             with open(json_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-        if "trading" not in data or not isinstance(data["trading"], dict):
-            data["trading"] = {}
-        data["trading"][key] = value
+        if section not in data or not isinstance(data[section], dict):
+            data[section] = {}
+        data[section].update(updates)
 
-        # Versioned + audited + rollback-able (model_registry "settings"); an
-        # operator/dashboard action is the approval, parameter bounds still apply.
+        # An operator/dashboard action is the approval; parameter bounds still apply.
         if os.path.normcase(os.path.abspath(json_path)) == _LIVE_SETTINGS_PATH:
             from jarvis.learning.model_registry import governed_write
             governed_write("settings", json_path, json.dumps(data, indent=2),
-                           reason=f"persist trading.{key}", author="dashboard", approve=True)
+                           reason=f"persist {what}", author=author, approve=True)
         else:  # a non-live path (tests/tools): plain atomic write, nothing registered
             temp_path = json_path + ".tmp"
             with open(temp_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
             os.replace(temp_path, json_path)
-        logger.info(f"💾 SETTINGS: Persisted trading.{key} to {json_path}")
+        logger.info(f"💾 SETTINGS: Persisted {what} to {json_path}")
         return True
     except Exception as e:
-        logger.error(f"Failed to persist trading.{key} to {json_path}: {e}")
+        logger.error(f"Failed to persist {what} to {json_path}: {e}")
         return False
+
+
+def _persist_trading(key: str, value: object) -> bool:
+    """Atomically write one trading.<key> back to config/settings.json."""
+    return _persist("trading", {key: value})
+
+
+def persist_strategy_mode(module: str, mode: str, author: str = "dashboard") -> bool:
+    """Set and persist forward_tests.modes[module] (validated by the caller against modes.VALID_MODES)."""
+    modes = dict(SETTINGS.forward_tests.modes or {})
+    modes[module] = mode
+    if not _persist("forward_tests", {"modes": modes}, author):
+        return False
+    SETTINGS.forward_tests.modes = modes
+    return True
+
+
+LEGACY_STYLES = ("SCALP", "DAY_TRADING", "SWING", "H4_SWING", "D1_SWING")
+
+
+def persist_legacy_dispatch(style: str, on: bool, author: str = "dashboard") -> bool:
+    """Let one legacy engine style send orders (on) or not. An empty list with the master switch on means
+    "all styles", so it is made explicit first: switching one style on never switches the other four on."""
+    t = SETTINGS.trading
+    styles = list(t.engine_dispatch_styles or [])
+    if t.engine_dispatch and not styles:
+        styles = list(LEGACY_STYLES)
+    styles = sorted(set(styles) | {style}) if on else [s for s in styles if s != style]
+    master = bool(styles)
+    if not _persist("trading", {"engine_dispatch_styles": styles, "engine_dispatch": master}, author):
+        return False
+    t.engine_dispatch_styles, t.engine_dispatch = styles, master
+    return True
+
+
+def restore_settings_version(version: str, author: str = "dashboard") -> bool:
+    """Roll config/settings.json back to a registered version. The strategy modes and the legacy dispatch
+    switches apply at once; every other setting in the file applies at the next engine restart."""
+    from jarvis.learning.model_registry import deploy_version
+    deploy_version("settings", version, _LIVE_SETTINGS_PATH, reason="dashboard rollback", author=author)
+    with open(_LIVE_SETTINGS_PATH, "r", encoding="utf-8") as f:
+        doc = json.load(f)
+    ft, tr = doc.get("forward_tests") or {}, doc.get("trading") or {}
+    SETTINGS.forward_tests.modes = {str(k): str(v).lower() for k, v in (ft.get("modes") or {}).items()}
+    SETTINGS.trading.engine_dispatch_styles = [str(s).upper() for s in (tr.get("engine_dispatch_styles") or [])]
+    SETTINGS.trading.engine_dispatch = bool(tr.get("engine_dispatch", SETTINGS.trading.engine_dispatch))
+    return True
 

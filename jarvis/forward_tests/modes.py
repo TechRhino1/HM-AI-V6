@@ -146,14 +146,70 @@ def real_allowed(module: str, state_dir: str = STATE_DIR) -> Tuple[bool, str]:
     return (False, f"kill switch: {reason}") if reason else (True, "")
 
 
+# Research verdict per module (reports/MULTI_STYLE_EDGE_RESULTS_2026-12-01, LOWTF_RESEARCH_2026-12-02,
+# FRESH_UNIVERSE_RESULTS_2026-12-01) and the equity at which its minimum lot fits the 3.5% risk cap
+# (tools.research.account, 2026-12-02). Real mode on a FAILED module needs confirm_unproven.
+GATE = {"gold_asia": "PASSED", "index_ibs": "PASSED", "usdjpy_carry": "PASSED", "index_dipbuy": "FAILED"}
+NEEDS_EQUITY = {"gold_asia": 440, "index_ibs": 315, "usdjpy_carry": 137, "index_dipbuy": None}
+STRATEGY = {"gold_asia": "GOLD_ASIA_SESSION", "index_ibs": "INDEX_IBS_D1", "usdjpy_carry": "USDJPY_H1_SUPERTREND_CARRY",
+            "index_dipbuy": "INDEX_DIPBUY_D1"}
+NOTES = {"usdjpy_carry": "weak since 2015 (t 0.71)", "index_ibs": "UK100/GER40 shadow only; US100 needs ~$1,937",
+         "index_dipbuy": "research book t ~1: unproven"}
+
+
+def _real_stats(strategy: str) -> Dict[str, Any]:
+    """Closed real trades of one strategy from the trade journal. Never raises."""
+    try:
+        import sqlite3
+        from jarvis.data import database
+        con = sqlite3.connect(f"file:{database.TRADE_DB.db_path}?mode=ro", uri=True)
+        try:
+            n, pnl = con.execute("SELECT COUNT(*), COALESCE(SUM(realized_pnl), 0) FROM executed_trades "
+                                 "WHERE strategy = ? AND closed_at IS NOT NULL AND realized_pnl IS NOT NULL",
+                                 (strategy,)).fetchone()
+            opened = con.execute("SELECT COUNT(*) FROM executed_trades WHERE strategy = ? AND closed_at IS NULL",
+                                 (strategy,)).fetchone()[0]
+        finally:
+            con.close()
+        return {"closed": int(n), "pnl": round(float(pnl), 2), "open": int(opened)}
+    except Exception as e:  # noqa: BLE001
+        return {"error": str(e)[:120]}
+
+
 def status(state_dir: str = STATE_DIR) -> List[Dict[str, Any]]:
     """One row per module for the dashboard (Phase C)."""
     kill = _kill_state(state_dir)
     rows = []
     for m in MODULES:
         nets = journal(m, state_dir)
-        rows.append({"module": m, "mode": module_mode(m), "kill_switch": kill.get(m),
-                     "evidence": sprt(m, nets), "replay": REPLAY[m]})
+        rows.append({"module": m, "strategy": STRATEGY[m], "mode": module_mode(m), "gate": GATE[m],
+                     "needs_equity": NEEDS_EQUITY[m], "note": NOTES.get(m, ""), "kill_switch": kill.get(m),
+                     "evidence": sprt(m, nets), "shadow": {"trades": len(nets),
+                                                           "sum_pct": round(sum(nets), 3) if nets else 0.0},
+                     "real": _real_stats(STRATEGY[m]), "replay": REPLAY[m], "allocator": None})
+    return rows
+
+
+def legacy_status(counterfactual_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """The legacy engine's styles: real = may send orders; shadow = scanned and tracked counterfactually."""
+    from jarvis.config.settings import LEGACY_STYLES, SETTINGS
+    t = SETTINGS.trading
+    styles = [s.upper() for s in (t.engine_dispatch_styles or [])]
+    disabled = [s.upper() for s in (t.disabled_styles or [])]
+    cf = {}
+    p = counterfactual_path or os.path.join(os.environ.get("HM_RESEARCH_OUT", r"D:\HM_V5.0\research_out\phase_a"),
+                                            "counterfactual.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            cf = json.load(f).get("by_style", {})
+    except (OSError, ValueError):
+        pass
+    rows = []
+    for s in LEGACY_STYLES:
+        real = bool(t.engine_dispatch) and (not styles or s in styles) and s not in disabled
+        rows.append({"module": f"legacy:{s}", "mode": "real" if real else ("off" if s in disabled else "shadow"),
+                     "gate": "FAILED", "note": "not scanned (trading.disabled_styles)" if s in disabled else "",
+                     "counterfactual": cf.get(s)})
     return rows
 
 
