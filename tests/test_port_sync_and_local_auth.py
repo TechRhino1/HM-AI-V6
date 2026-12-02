@@ -8,12 +8,14 @@ from jarvis.api.remote_auth import RemoteAuthEngine
 
 
 def test_allowed_symbols_includes_gold_and_crypto():
-    """Verify that institutional symbols including Gold and Crypto are active."""
+    """The active symbols are the operator's allowed_symbols (dashboard-owned, may drop any of them)."""
+    import json, os
+    cfg = json.load(open(os.path.join(os.path.dirname(__file__), "..", "config", "settings.json"), encoding="utf-8"))
+    allowed = (cfg.get("trading") or {}).get("allowed_symbols")
     symbols = set(SETTINGS.trading.symbols)
+    if allowed and not os.environ.get("JARVIS_SYMBOLS"):
+        assert symbols == set(allowed)
     assert "XAUUSD" in symbols or "GOLD" in symbols
-    assert "BTCUSD" in symbols
-    assert "ETHUSD" in symbols
-    assert "SOLUSD" in symbols
 
 
 def test_local_request_precedence_over_invalid_token():

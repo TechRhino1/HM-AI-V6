@@ -546,9 +546,9 @@ DATA = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "data", "signals",
 )
-_HAS_DATA = os.path.isdir(DATA) and bool(
-    [f for f in os.listdir(DATA) if f.endswith("_candidates.parquet")]
-) if os.path.isdir(DATA) else False
+# load_series needs both the candidate table and its market parquet (data/market/ is gitignored)
+_HAS_DATA = os.path.isfile(os.path.join(DATA, "EURUSD_H1_183d_candidates.parquet")) and os.path.isfile(
+    os.path.join(os.path.dirname(DATA), "market", "real", "EURUSD", "EURUSD_H1_183d.parquet"))
 
 
 @pytest.mark.skipif(not _HAS_DATA, reason="no cached candidate tables")

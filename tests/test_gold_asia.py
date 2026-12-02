@@ -198,3 +198,63 @@ def test_market_closed_real_entry_is_retried_inside_the_window_only(tmp_path, mo
     at2("01:00")
     at2("01:31")                                                          # window over: shadow only
     assert len(calls2) == 1 and t2.state["open"] is not None
+
+
+def _rows(path):
+    return [json.loads(x) for x in open(path).read().splitlines() if x.strip()] if path.exists() else []
+
+
+def test_p1_variant_books_a_0300_exit_on_the_same_entry(tmp_path, monkeypatch):
+    """Prereg addendum 5: the live trade is untouched; a virtual 03:00 exit is journaled once."""
+    t, at, _ = _stepper(tmp_path, monkeypatch)
+    at("01:00")
+    tick = t.orch.mt5_client.get_tick(None)
+    tick.update(bid=3610.00)
+    at("02:59")
+    assert not (tmp_path / "gold_asia_exit0300_shadow.jsonl").exists()
+    at("03:00")
+    at("03:01")
+    var = _rows(tmp_path / "gold_asia_exit0300_shadow.jsonl")
+    assert len(var) == 1 and var[0]["exit_bid"] == 3610.00 and t.state["open"] is not None   # live still open
+    tick.update(bid=3620.00)
+    at("10:00")
+    live = _rows(tmp_path / "gold_asia_shadow.jsonl")
+    assert len(live) == 1 and live[0]["exit_bid"] == 3620.00
+    assert len(_rows(tmp_path / "gold_asia_exit0300_shadow.jsonl")) == 1
+    assert live[0]["entry_utc"] == var[0]["entry_utc"]
+
+
+def test_p1_variant_takes_the_stop_when_stopped_before_0300(tmp_path, monkeypatch):
+    t, at, _ = _stepper(tmp_path, monkeypatch)
+    at("01:00")
+    stop = t.state["open"]["stop_px"]
+    t.orch.mt5_client.get_tick(None).update(bid=stop - 1.0)
+    at("02:00")
+    live, var = _rows(tmp_path / "gold_asia_shadow.jsonl"), _rows(tmp_path / "gold_asia_exit0300_shadow.jsonl")
+    assert live == var and live[0]["stopped"] is True
+
+
+def test_p1_old_open_trade_without_the_flag_books_no_variant(tmp_path, monkeypatch):
+    t, at, _ = _stepper(tmp_path, monkeypatch)
+    at("01:00")
+    t.state["open"].pop("v_pending")              # a trade opened before P1 shipped
+    at("05:00")
+    at("10:00")
+    assert not (tmp_path / "gold_asia_exit0300_shadow.jsonl").exists()
+
+
+def test_p1_verdict_follows_the_preregistered_rule(tmp_path):
+    def write(name, nets):
+        with open(tmp_path / name, "w") as f:
+            for i, n in enumerate(nets):
+                f.write(json.dumps({"entry_utc": f"e{i}", "net_pct": n}) + "\n")
+    assert ga.p1_verdict(str(tmp_path))["verdict"] == "PENDING"
+    live = [1.0 if i % 2 else -1.0 for i in range(ga.P1_MIN_TRADES)]
+    write("gold_asia_shadow.jsonl", live)
+    write("gold_asia_exit0300_shadow.jsonl", [x * 0.5 for x in live])          # same mean (0), half the sd
+    v = ga.p1_verdict(str(tmp_path))
+    assert v["paired"] == ga.P1_MIN_TRADES and v["sd_ratio"] == 0.5 and v["verdict"].startswith("ADOPT")
+    write("gold_asia_exit0300_shadow.jsonl", [x * 0.5 - 0.1 for x in live])    # cheaper risk but loses money
+    assert ga.p1_verdict(str(tmp_path))["verdict"] == "DROP"
+    write("gold_asia_exit0300_shadow.jsonl", live[:50])
+    assert ga.p1_verdict(str(tmp_path))["verdict"] == "PENDING"

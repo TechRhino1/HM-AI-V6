@@ -19,6 +19,10 @@ reports/GOLD_ASIA_DEPLOYMENT_2026-12-01.md.
 2. REAL: a demo order only when PositionSizer fits the broker minimum lot inside the risk policy, with the
    account-sized stop above, through gated_forward_entry.
 
+3. P1 VARIANT (prereg addendum 5, reports/GOLD_AUDIT_2026-12-02.md): the same entry with a virtual exit at the
+   first fresh tick at or after 03:00 broker (or the live exit if earlier), written to
+   data/forward_tests/gold_asia_exit0300_shadow.jsonl. No orders. `p1_verdict()` applies the fixed rule.
+
 Pre-registered reading: after >= 60 shadow trades, keep only if the mean net return per trade is > 0.
 """
 from __future__ import annotations
@@ -39,6 +43,9 @@ STRATEGY = "GOLD_ASIA_SESSION"
 STYLE = "INTRADAY_SESSION"
 SYMBOL = "GOLD.i#"
 ENTRY_AT, ENTRY_LATEST, EXIT_AT = "01:00", "01:30", "10:00"
+# P1 (prereg addendum 5): a virtual 03:00 exit booked on the same entries, judged forward only.
+VARIANT_EXIT_AT = "03:00"
+P1_MIN_TRADES = 120
 STOP_CAP_PCT = 0.010      # never wider than 1% of price
 STOP_FLOOR_PCT = 0.003    # below this the minimum lot risks more than the cap: shadow only
 STOP_CAP_USE = 0.98       # leave headroom under the minimum-lot risk cap (float comparisons)
@@ -98,6 +105,7 @@ class GoldAsiaForwardTest:
         self.orch = orchestrator
         self.state_path = os.path.join(state_dir, "gold_asia_state.json")
         self.journal_path = os.path.join(state_dir, "gold_asia_shadow.jsonl")
+        self.variant_path = os.path.join(state_dir, "gold_asia_exit0300_shadow.jsonl")
         self._last_check = 0.0
         try:
             with open(self.state_path, encoding="utf-8") as f:
@@ -121,8 +129,11 @@ class GoldAsiaForwardTest:
             self._last_check = time.time()
             now = datetime.now(timezone.utc)
             o = self.state.get("open")
-            act = action(broker_time(now), o and o["day"], self.state.get("last_day"))
-            if act is None and not (o and o.get("stop_px")):
+            bt = broker_time(now)
+            act = action(bt, o and o["day"], self.state.get("last_day"))
+            variant_due = bool(o and o.get("v_pending") and (o["day"] != bt.date().isoformat()
+                                                             or bt.strftime("%H:%M") >= VARIANT_EXIT_AT))
+            if act is None and not variant_due and not (o and o.get("stop_px")):
                 return
             tick = self.orch.mt5_client.get_tick(SYMBOL)
             if not isinstance(tick, dict) or float(tick.get("age_s", 1e9)) > FRESH_TICK_S:
@@ -134,6 +145,9 @@ class GoldAsiaForwardTest:
                 self._real_exit()
                 self._save()
                 return
+            if variant_due and act != "EXIT":                            # an EXIT books both rows below
+                self._append(self.variant_path, self._row(o, float(tick["bid"]), now))
+                o["v_pending"] = False
             if act == "BUY":
                 day = broker_time(now).date().isoformat()
                 ask = float(tick["ask"])
@@ -141,7 +155,7 @@ class GoldAsiaForwardTest:
                 stop_pct = stop_pct_for_equity(equity, ask, spec)
                 stop_px = ask * (1.0 - stop_pct) if stop_pct > 0 else None
                 self.state["open"] = {"entry_ask": ask, "entry_utc": now.isoformat(), "day": day,
-                                      "stop_pct": stop_pct, "stop_px": stop_px}
+                                      "stop_pct": stop_pct, "stop_px": stop_px, "v_pending": True}
                 self.state["last_day"] = day
                 self.state["open"]["real_retry"] = _market_closed(self._real_entry(ask, stop_pct))
             elif act == "EXIT":  # only an explicit exit closes (a stopped trade with no action used to close here)
@@ -170,19 +184,28 @@ class GoldAsiaForwardTest:
         return equity, spec
 
     def _close_shadow(self, o: Dict[str, Any], bid: float, now: datetime, stopped: bool = False) -> None:
+        row = self._row(o, bid, now, stopped)
+        if o.get("v_pending"):                       # closed before 03:00: the variant took the same exit
+            self._append(self.variant_path, row)
+        self._append(self.journal_path, row)
+        self.state["open"] = None
+        logger.info("%s shadow closed: %s", TAG, row)
+
+    @staticmethod
+    def _append(path: str, row: Dict[str, Any]) -> None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+
+    def _row(self, o: Dict[str, Any], bid: float, now: datetime, stopped: bool = False) -> Dict[str, Any]:
         info = self._symbol_info()
         nights = rollovers(datetime.fromisoformat(o["entry_utc"]), now, int(getattr(info, "swap_rollover3days", 3)))
         sl = swap_frac(o["entry_ask"], float(getattr(info, "swap_long", 0.0)), int(getattr(info, "swap_mode", 1)),
                        float(getattr(info, "point", 0.01)), float(getattr(info, "trade_contract_size", 100.0))) if info else 0.0
         gross = bid / o["entry_ask"] - 1.0                               # the spread is inside ask -> bid
-        row = {"symbol": SYMBOL, "entry_utc": o["entry_utc"], "exit_utc": now.isoformat(), "entry_ask": o["entry_ask"],
-               "exit_bid": bid, "gross_pct": round(gross * 100, 4), "nights": nights, "stopped": stopped,
-               "stop_px": o.get("stop_px"), "net_pct": round((gross + nights * sl) * 100, 4)}
-        os.makedirs(os.path.dirname(self.journal_path), exist_ok=True)
-        with open(self.journal_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
-        self.state["open"] = None
-        logger.info("%s shadow closed: %s", TAG, row)
+        return {"symbol": SYMBOL, "entry_utc": o["entry_utc"], "exit_utc": now.isoformat(), "entry_ask": o["entry_ask"],
+                "exit_bid": bid, "gross_pct": round(gross * 100, 4), "nights": nights, "stopped": stopped,
+                "stop_px": o.get("stop_px"), "net_pct": round((gross + nights * sl) * 100, 4)}
 
     # ── real layer ──────────────────────────────────────────────────────────────
     def _symbol_info(self):
@@ -249,6 +272,31 @@ class GoldAsiaForwardTest:
                 strategy=STRATEGY, trade_style=STYLE, planned_rr=None, **(res.get("fill_quality") or {}),
             )
         return res
+
+
+def p1_verdict(state_dir: str = STATE_DIR) -> Dict[str, Any]:
+    """Prereg addendum 5: pair 10:00 (live) and 03:00 (variant) rows by entry and apply the fixed rule."""
+    def load(name):
+        try:
+            with open(os.path.join(state_dir, name), encoding="utf-8") as f:
+                return {r["entry_utc"]: float(r["net_pct"]) for r in map(json.loads, filter(str.strip, f))}
+        except OSError:
+            return {}
+    live, var = load("gold_asia_shadow.jsonl"), load("gold_asia_exit0300_shadow.jsonl")
+    keys = sorted(set(live) & set(var))
+    out: Dict[str, Any] = {"paired": len(keys), "needed": P1_MIN_TRADES, "verdict": "PENDING"}
+    if len(keys) < 2:
+        return out
+    import statistics as st
+    lv, vv = [live[k] for k in keys], [var[k] for k in keys]
+    sd_l = st.stdev(lv)
+    out.update(mean_diff=round(st.mean(v - l for v, l in zip(vv, lv)), 4),
+               sd_ratio=round(st.stdev(vv) / sd_l, 3) if sd_l else None, worst_live=min(lv), worst_variant=min(vv))
+    if len(keys) >= P1_MIN_TRADES:
+        ok = out["mean_diff"] >= 0 and out["sd_ratio"] is not None and out["sd_ratio"] <= 0.60 \
+            and out["worst_variant"] >= out["worst_live"]
+        out["verdict"] = "ADOPT (needs operator OK)" if ok else "DROP"
+    return out
 
 
 def build(orchestrator) -> List[GoldAsiaForwardTest]:
