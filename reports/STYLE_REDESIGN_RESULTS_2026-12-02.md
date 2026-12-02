@@ -1,0 +1,133 @@
+# Style redesign: Phase A results (2026-12-02)
+
+Pre-registration: `reports/STYLE_REDESIGN_PREREG_2026-12-02.md`, commit 5811385 (08:55) plus addendum 1 (74cbdba), both committed before any run. Code: `tools/research/{studies,verdict,overlays}.py` (study code committed at fd384a9 before it ran). Raw output: `D:\HM_V5.0\research_out\phase_a\`.
+
+## Verdict
+**0 of 49 new configs and 0 of 24 overlays pass the pre-registered gate.** No new strategy module goes live. The live sleeves (gold Asia, USDJPY carry, IBS US500/NAS100) stay as the only modules.
+
+What was tested, across five styles:
+- **SCALP (20 configs, M1/M5):** every rule loses after XM costs. The M1 overshoot fade loses 21–67 %/yr per unit, because it trades several times a day and the spread is charged each time.
+- **DAY_TRADING (8):** the index cash-session leg is the only positive one (+1.5 %/yr, t 0.69). The Asia-range London breakout loses in every variant (t −4.8 to −7.8).
+- **SWING (4):** H1 pairs (EURUSD/GBPUSD, AUDUSD/NZDUSD, US500/NAS100, gold/silver) lose in every variant. The carry basket was excluded before running: there is no historical swap series.
+- **H4_SWING (7):** volatility-compression breakouts are flat to negative. The risk-parity trend book loses after swap.
+- **D1_SWING (10):** cross-sectional index momentum is best long-only at 126 days (t 0.68, negative holdout). D1 index pairs lose.
+
+Every best config sits far below t 2. Deflated Sharpe (each style counts all its configs) is at most 0.12 everywhere. No config reaches t ∈ [1, 2) with a positive holdout, so the pre-registered near-miss ensemble (A3) is empty. The fresh-symbol check (gate line 4) applies only to configs that pass lines 1–3; none does.
+
+## Findings that matter more than the verdict
+1. **The minimum lot, not the strategy, decides the risk at $449.**
+   - Gold's 0.01 lot is about $3,639 of exposure (8× the account).
+   - USDJPY's 0.01 lot is about $1,000; US500's 0.1 lot about $736.
+   - Replaying the three sleeves that trade real today on $449 since 2016-10 (minimum lots, today's prices, no compounding): **worst day −8.7 %, worst month −32.7 %, losing years −54 % (2018) and −52 % (2022)**. Small per-unit edges become ±50–170 % yearly swings at that leverage.
+   - IBS NAS100 needs about $1,937 of equity before its minimum lot fits the 3.5 % risk cap; the sizer correctly refuses it today.
+2. **USDJPY carry has been weak since 2015:** t 0.71, +1.1 %/yr from 2015-01 (M1-period replay), against t 2.12 over the full sample. Most of its edge is 2011–2014. It trades real.
+3. **The "15-year M5" files are not M5 all the way back.** MT5 back-fills daily or hourly bars where fine history is missing.
+   - Real intraday bars start: FX majors 2011-12 (M5) and 2015-01 (M1); gold 2014-06 (M5) and 2015-01 (M1); silver 2018-09; every index 2016-10.
+   - Intraday rules therefore had no trades before those dates. No verdict changes, but earlier reports overstated the intraday sample (gold Asia has about 11.5 years, not 15).
+   - `tools/research/validate_data` now reports `true_res_from` for every file.
+4. **Overlays that "improve" the backtest fail the final year.** Vol-managed gold raises OOS t from 2.23 to 3.07, but loses 17.6 % against the baseline in the holdout; the regime gate on gold behaves the same way. Meta-labeling never adds value: zero or negative paired t on all four sleeves; on NAS100 it filters nothing, because ~67 % of trades win and every probability is ≥ 0.5.
+5. **M1 execution for gold** shows paired t −19 against M5. That is too large to be an execution effect; it is most likely M1 and M5 bars recording the spread differently. It fails either way and is noted, not used.
+
+## Every config (gate lines 1, 2, 3 and 5)
+| Style | Fam | Config | From | OOS ann % | t (1x) | t (1.5x) | Yrs + | Holdout % | DSR | Walk-fwd t | Result |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| D1_SWING | X1 | L126_sidelong | 2012-06 | +1.63 | +0.68 | +0.65 | 9/14 | -7.15 | 0.08 | -0.89 | fail |
+| D1_SWING | X1 | L252_sidelong | 2012-11 | +1.28 | +0.53 | +0.51 | 10/14 | -2.10 | 0.065 | -0.89 | fail |
+| D1_SWING | X1 | L63_sidelong | 2012-04 | -0.44 | -0.19 | -0.23 | 7/14 | -5.74 | 0.011 | -0.89 | fail |
+| D1_SWING | X1 | L126_sidels | 2012-06 | -1.57 | -1.49 | -1.57 | 4/14 | -3.88 | 0.0 | -0.89 | fail |
+| D1_SWING | X1 | L252_sidels | 2012-11 | -1.73 | -1.57 | -1.63 | 3/14 | +0.33 | 0.0 | -0.89 | fail |
+| D1_SWING | X1 | L63_sidels | 2012-04 | -2.35 | -2.35 | -2.45 | 4/14 | -1.64 | 0.0 | -0.89 | fail |
+| D1_SWING | X2 | L120_e2.5 | 2012-11 | -1.38 | -1.90 | -1.94 | 4/14 | -1.31 | 0.0 | +0.00 | fail |
+| D1_SWING | X2 | L120_e2.0 | 2012-11 | -2.17 | -2.41 | -2.46 | 2/14 | -3.95 | 0.0 | +0.00 | fail |
+| D1_SWING | X2 | L60_e2.5 | 2012-05 | -1.91 | -2.49 | -2.55 | 3/14 | -0.10 | 0.0 | +0.00 | fail |
+| D1_SWING | X2 | L60_e2.0 | 2012-05 | -2.77 | -3.06 | -3.13 | 2/14 | +0.17 | 0.0 | +0.00 | fail |
+| DAY_TRADING | D1 | filtafterdown_legintraday | 2016-05 | +1.54 | +0.69 | +0.30 | 6/10 | -2.62 | 0.001 | +0.31 | fail |
+| DAY_TRADING | D1 | filtall_legintraday | 2016-05 | +1.12 | +0.34 | -0.23 | 6/10 | -2.82 | 0.0 | +0.31 | fail |
+| DAY_TRADING | D1 | filtall_legovernight | 2016-05 | -1.96 | -0.57 | -1.12 | 3/10 | +0.16 | 0.0 | +0.31 | fail |
+| DAY_TRADING | D1 | filtafterdown_legovernight | 2016-05 | -1.94 | -0.83 | -1.19 | 4/10 | +2.92 | 0.0 | +0.31 | fail |
+| DAY_TRADING | D2 | filtnarrow_modefollow | 2012-01 | -2.16 | -4.82 | -7.71 | 0/14 | +0.38 | 0.0 | +0.00 | fail |
+| DAY_TRADING | D2 | filtall_modefollow | 2011-12 | -3.77 | -5.11 | -8.38 | 1/15 | -0.43 | 0.0 | +0.00 | fail |
+| DAY_TRADING | D2 | filtnarrow_modefade | 2012-01 | -2.27 | -6.02 | -9.42 | 1/14 | -6.93 | 0.0 | +0.00 | fail |
+| DAY_TRADING | D2 | filtall_modefade | 2011-12 | -4.99 | -7.79 | -11.53 | 1/15 | -11.01 | 0.0 | +0.00 | fail |
+| H4_SWING | H1 | S120_sidelong | 2012-07 | -0.39 | -0.38 | -0.51 | 6/14 | +5.93 | 0.12 | -0.25 | fail |
+| H4_SWING | H1 | S250_sidelong | 2012-12 | -0.65 | -0.66 | -0.78 | 5/14 | +4.80 | 0.074 | -0.25 | fail |
+| H4_SWING | H1 | S120_sideboth | 2012-06 | -1.82 | -1.26 | -1.42 | 4/14 | +8.92 | 0.021 | -0.25 | fail |
+| H4_SWING | H1 | S250_sideboth | 2012-11 | -2.08 | -1.49 | -1.65 | 2/14 | +9.49 | 0.012 | -0.25 | fail |
+| H4_SWING | H2 | L252 | 2012-10 | -0.97 | -0.75 | -0.83 | 7/14 | -0.12 | 0.062 | -1.12 | fail |
+| H4_SWING | H2 | L126 | 2012-05 | -1.32 | -1.03 | -1.14 | 6/14 | -4.20 | 0.033 | -1.12 | fail |
+| H4_SWING | H2 | L63 | 2012-02 | -2.73 | -2.12 | -2.26 | 4/14 | -6.53 | 0.002 | -1.12 | fail |
+| SCALP | S1 | H60_N15 | 2015-01 | -0.78 | -2.28 | -3.85 | 3/11 | -2.63 | 0.0 | +0.00 | fail |
+| SCALP | S1 | H30_N15 | 2015-01 | -0.80 | -3.20 | -5.33 | 3/11 | -1.97 | 0.0 | +0.00 | fail |
+| SCALP | S1 | H60_N5 | 2015-01 | -1.03 | -3.47 | -4.67 | 2/11 | -0.92 | 0.0 | +0.00 | fail |
+| SCALP | S1 | H30_N5 | 2015-01 | -1.04 | -4.07 | -5.47 | 0/11 | -0.96 | 0.0 | +0.00 | fail |
+| SCALP | S2 | H30_k4 | 2015-01 | -21.00 | -44.08 | -63.46 | 0/11 | -15.48 | 0.0 | +0.00 | fail |
+| SCALP | S2 | H15_k4 | 2015-01 | -23.83 | -56.88 | -77.41 | 0/11 | -16.56 | 0.0 | +0.00 | fail |
+| SCALP | S2 | H30_k3 | 2015-01 | -49.71 | -74.19 | -102.16 | 0/11 | -49.76 | 0.0 | +0.00 | fail |
+| SCALP | S2 | H15_k3 | 2015-01 | -67.38 | -95.56 | -121.83 | 0/11 | -63.36 | 0.0 | +0.00 | fail |
+| SCALP | S3 | M1_modecont | 2018-01 | -0.38 | -1.81 | -2.97 | 2/8 | -1.34 | 0.0 | -0.97 | fail |
+| SCALP | S3 | M1_modefade | 2018-01 | -0.37 | -1.85 | -3.08 | 2/8 | +1.01 | 0.0 | -0.97 | fail |
+| SCALP | S3 | M5_modefade | 2018-01 | -0.53 | -2.96 | -4.25 | 1/8 | +0.27 | 0.0 | -0.97 | fail |
+| SCALP | S3 | M5_modecont | 2018-01 | -0.64 | -3.50 | -4.75 | 1/8 | -0.62 | 0.0 | -0.97 | fail |
+| SCALP | S4 | T90_g0.5 | 2016-06 | -0.10 | -0.12 | -0.50 | 5/10 | -0.53 | 0.0 | -0.22 | fail |
+| SCALP | S4 | Tclose_g0.5 | 2016-06 | -0.75 | -0.53 | -0.78 | 5/10 | +1.42 | 0.0 | -0.22 | fail |
+| SCALP | S4 | T90_g0.25 | 2016-05 | -1.92 | -1.59 | -2.29 | 3/10 | +1.01 | 0.0 | -0.22 | fail |
+| SCALP | S4 | Tclose_g0.25 | 2016-05 | -2.90 | -1.59 | -2.07 | 3/10 | +1.72 | 0.0 | -0.22 | fail |
+| SCALP | S5 | H60_x0.2 | 2012-01 | -0.13 | -1.10 | -1.87 | 5/14 | -0.54 | 0.0 | -1.96 | fail |
+| SCALP | S5 | H240_x0.2 | 2012-01 | -0.50 | -3.61 | -4.28 | 2/14 | -0.49 | 0.0 | -1.96 | fail |
+| SCALP | S5 | H60_x0.1 | 2011-12 | -0.65 | -4.55 | -6.85 | 0/15 | -0.43 | 0.0 | -1.96 | fail |
+| SCALP | S5 | H240_x0.1 | 2011-12 | -1.00 | -5.93 | -7.87 | 1/15 | -0.63 | 0.0 | -1.96 | fail |
+| SWING | W2 | L480_e2.5 | 2012-02 | -0.83 | -1.75 | -2.03 | 7/14 | -3.20 | 0.004 | -1.48 | fail |
+| SWING | W2 | L480_e2.0 | 2012-01 | -1.83 | -2.97 | -3.30 | 1/14 | -3.02 | 0.0 | -1.48 | fail |
+| SWING | W2 | L120_e2.5 | 2011-12 | -1.74 | -3.41 | -4.44 | 1/15 | -0.59 | 0.0 | -1.48 | fail |
+| SWING | W2 | L120_e2.0 | 2011-12 | -2.39 | -3.84 | -5.08 | 0/15 | -3.82 | 0.0 | -1.48 | fail |
+
+
+Columns:
+- **From:** the first month with trades.
+- **DSR:** deflated Sharpe against all configs of the style.
+- **Walk-fwd t:** OOS t of the family stream that each year trades the config with the best trailing-3-year Sharpe.
+
+## Overlays on the live sleeves (paired against the unmodified sleeve)
+
+| Overlay | Paired t | Holdout diff % | Variant t (1x / 1.5x) | Variant ann % | Base t / ann % | Result |
+|---|---|---|---|---|---|---|
+| X3_GOLD_W21 | +0.84 | -17.63 | +3.07 / +2.21 | +4.09 | +2.23 / +3.42 | fail |
+| X3_GOLD_W63 | -0.36 | -17.01 | +2.54 / +1.69 | +3.15 | +2.23 / +3.42 | fail |
+| A1_GOLD_metalabel | -0.44 | -19.51 | +2.67 / +2.00 | +2.95 | +2.23 / +3.42 | fail |
+| A2_GOLD_a2a | +0.56 | -13.31 | +3.04 / +2.31 | +3.89 | +2.23 / +3.42 | fail |
+| A2_GOLD_a2b | -2.63 | -11.75 | +0.56 / +0.02 | +0.62 | +2.23 / +3.42 | fail |
+| M1EXEC_GOLD | -19.05 | -0.70 | +2.55 / +1.58 | +4.63 | +2.90 / +5.27 | fail |
+| X3_USDJPY_W21 | +0.60 | -0.55 | +2.02 / +1.50 | +3.50 | +2.12 / +2.96 | fail |
+| X3_USDJPY_W63 | +1.23 | -1.18 | +2.36 / +1.85 | +3.93 | +2.12 / +2.96 | fail |
+| A1_USDJPY_metalabel | -2.19 | -0.62 | +0.13 / +0.06 | +0.06 | +2.12 / +2.96 | fail |
+| A2_USDJPY_a2a | -1.69 | +0.15 | +1.34 / +0.89 | +1.41 | +2.12 / +2.96 | fail |
+| A2_USDJPY_a2b | -0.93 | -1.49 | +2.03 / +1.74 | +2.07 | +2.12 / +2.96 | fail |
+| M1EXEC_USDJPY | -0.24 | -0.03 | +0.71 / +0.28 | +1.11 | +0.71 / +1.12 | fail |
+| X3_IBS_US500_W21 | -1.43 | -0.26 | +1.52 / +1.35 | +3.53 | +2.46 / +6.06 | fail |
+| X3_IBS_US500_W63 | -1.94 | +2.79 | +1.33 / +1.17 | +2.93 | +2.46 / +6.06 | fail |
+| A1_IBS_US500_metalabel | +0.33 | -5.07 | +2.85 / +2.70 | +6.39 | +2.46 / +6.06 | fail |
+| A2_IBS_US500_a2a | -0.98 | -6.73 | +2.65 / +2.50 | +4.23 | +2.46 / +6.06 | fail |
+| A2_IBS_US500_a2b | -1.66 | -5.78 | +1.83 / +1.74 | +3.46 | +2.46 / +6.06 | fail |
+| M1EXEC_IBS_US500 | +1.41 | +0.00 | +2.35 / +2.22 | +7.25 | +2.30 / +7.11 | fail |
+| X3_IBS_NAS100_W21 | -1.70 | -5.59 | +2.48 / +2.32 | +6.66 | +3.33 / +10.55 | fail |
+| X3_IBS_NAS100_W63 | -2.27 | -9.68 | +2.33 / +2.17 | +5.82 | +3.33 / +10.55 | fail |
+| A1_IBS_NAS100_metalabel | +0.00 | +0.00 | +3.33 / +3.19 | +10.55 | +3.33 / +10.55 | fail |
+| A2_IBS_NAS100_a2a | -1.16 | -11.29 | +3.62 / +3.47 | +7.87 | +3.33 / +10.55 | fail |
+| A2_IBS_NAS100_a2b | -2.83 | -5.36 | +1.89 / +1.81 | +4.26 | +3.33 / +10.55 | fail |
+| M1EXEC_IBS_NAS100 | +1.35 | +0.00 | +3.25 / +3.12 | +13.05 | +3.18 / +12.81 | fail |
+
+Overlays:
+- **X3:** vol-managed scaling.
+- **A1:** meta-labeling (purged 5-fold CV, embargo 1 % of samples).
+- **A2a / A2b:** regime gates on volatility / efficiency ratio.
+- **M1EXEC:** the same rule filled and stopped on M1 (compared from 2015-01, or 2016-10 for indices).
+
+## What this means for the redesign plan
+- **Phase B** (platform, per-module modes) still applies, but it carries only the existing four sleeves plus the legacy engine (switchable, shadow-judged).
+- **"Real" for a failed module** stays available behind the confirm-unproven switch, as you chose. Every module built from this list would be marked FAILED.
+- **Account risk is the urgent issue,** not strategy choice. At $449 the minimum lots alone imply about −50 % years.
+  - **Before any new real module,** pick one of these, all user decisions:
+    - lower per-sleeve concurrency (e.g. at most one real position);
+    - keep gold in shadow until equity can absorb its 8× notional;
+    - add equity.
+- **Research continues** (your "improve" choice). The data says the remaining room is in execution cost, not new signals. The next candidates must assume a lower-cost account, or hold longer than the cost horizon.

@@ -36,10 +36,15 @@ def check(sym: str, tf: str, full: bool) -> dict:
     gaps = pd.Series(t[1:] - t[:-1], index=t[1:])
     wk = (gaps.index.weekday < 5) & (gaps.index.hour >= 2) & (gaps.index.hour < 21)
     big = gaps[wk & (gaps > pd.Timedelta(hours=1))]
+    # MT5 back-fills coarse (D1/H1) bars where no fine history exists: report when bars are really `tf`
+    gap_min = pd.Series(np.r_[np.nan, np.diff(t.values) / np.timedelta64(1, "m")], index=t)  # unit-safe (us or ns)
+    med = gap_min.groupby(t.to_period("M")).median()
+    fine = med[med <= (1 if tf == "M1" else 5)]
     first_week = pd.Series(t).groupby(t.to_period("W")).min()
     mode_first = first_week.dt.strftime("%H:%M").mode()
     row = {"symbol": sym, "tf": tf + ("_full" if full and "_full" in p else ""), "rows": len(raw),
-           "start": str(t[0].date()), "end": str(t[-1].date()), "provenance": man.get("provenance"),
+           "start": str(t[0].date()), "end": str(t[-1].date()),
+           "true_res_from": str(fine.index[0]) if len(fine) else "never", "provenance": man.get("provenance"),
            "zero_spread%": round(100 * float((raw["spread"] <= 0).mean()), 1), "dup": dup, "bad_ohlc": bad_ohlc,
            "gaps>1h": len(big), "max_gap_h": round(float(big.max() / pd.Timedelta(hours=1)), 1) if len(big) else 0.0,
            "week_open": mode_first.iloc[0] if len(mode_first) else "-", "d1_match%": "-"}
@@ -81,7 +86,9 @@ def main(argv=None) -> int:
         f.write(f"# Research data validation ({date.today().isoformat()})\n\n")
         f.write(f"Source: `{D.DATA_ROOT}`. Tool: `python -m tools.research.validate_data`.\n\n")
         f.write("Zero spreads are filled with the symbol's median relative spread before any backtest (only ever "
-                "raises cost). `gaps>1h`: weekday gaps between 02:00 and 21:00 broker. `week_open`: modal first bar "
+                "raises cost). `true_res_from`: the first month whose median bar spacing is really the file's "
+                "timeframe; before it MT5 back-filled daily/hourly bars (intraday rules cannot trade there). "
+                "`gaps>1h`: weekday gaps between 02:00 and 21:00 broker. `week_open`: modal first bar "
                 "of the week on the broker clock. `d1_match%`: D1-file high equals the broker-day M5 high.\n\n")
         f.write(f"**Files needing attention:** {len(flags)} of {len(df)}.\n\n")
         cols = list(df.columns)
