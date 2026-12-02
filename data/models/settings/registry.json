@@ -1,0 +1,65 @@
+{
+  "active": "v6",
+  "versions": {
+    "v1": {
+      "file": "v1.json",
+      "sha256": "d39b6f591563cd33",
+      "parent": null,
+      "created": "2026-12-02T05:17:56Z",
+      "reason": "bootstrap: froze the state live trading was using",
+      "author": "system",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v2": {
+      "file": "v2.json",
+      "sha256": "545538b2278ce5b3",
+      "parent": "v1",
+      "created": "2026-12-02T05:17:56Z",
+      "reason": "persist forward_tests.modes",
+      "author": "admin",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v3": {
+      "file": "v3.json",
+      "sha256": "ac6f5e266ac83e62",
+      "parent": "v1",
+      "created": "2026-12-02T05:42:38Z",
+      "reason": "persist trading.auto_tune",
+      "author": "dashboard",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v4": {
+      "file": "v4.json",
+      "sha256": "1e10a87506a14532",
+      "parent": "v3",
+      "created": "2026-12-02T05:42:43Z",
+      "reason": "persist trading.allowed_symbols",
+      "author": "dashboard",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v5": {
+      "file": "v5.json",
+      "sha256": "d2996ec751f4dcf7",
+      "parent": "v4",
+      "created": "2026-12-02T05:43:41Z",
+      "reason": "persist trading.auto_tune",
+      "author": "dashboard",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v6": {
+      "file": "v6.json",
+      "sha256": "da0b8652711df0d3",
+      "parent": "v5",
+      "created": "2026-12-02T05:44:00Z",
+      "reason": "persist trading.allowed_symbols",
+      "author": "dashboard",
+      "validation": {},
+      "status": "ACTIVE"
+    }
+  }
+}

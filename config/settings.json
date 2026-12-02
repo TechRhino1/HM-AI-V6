@@ -1,25 +1,19 @@
 {
   "trading": {
-    "disabled_strategies": ["CHOCH_STRUCTURAL_REVERSAL", "BEAR_MARKET_SHORT"],
-    "disabled_styles": ["SCALP"],
+    "disabled_strategies": [
+      "CHOCH_STRUCTURAL_REVERSAL",
+      "BEAR_MARKET_SHORT"
+    ],
+    "disabled_styles": [
+      "SCALP"
+    ],
     "engine_dispatch": false,
     "magic_number": 888999,
     "default_mode": "demo",
     "primary_timeframe": "H1",
     "allowed_symbols": [
-      "BTCUSD",
       "ETHUSD",
-      "EURUSD",
-      "GBPUSD",
-      "GER40",
-      "NAS100",
-      "NZDUSD",
       "SOLUSD",
-      "UK100",
-      "US30",
-      "US500",
-      "USDCHF",
-      "USDJPY",
       "XAGUSD",
       "XAUUSD"
     ],
@@ -38,7 +32,8 @@
       "ETHUSD",
       "SOLUSD"
     ],
-    "trade_style": "AUTO"
+    "trade_style": "AUTO",
+    "auto_tune": "off"
   },
   "risk": {
     "max_risk_per_trade_pct": 1.0,
