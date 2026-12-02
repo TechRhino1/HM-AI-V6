@@ -1,5 +1,8 @@
 {
   "trading": {
+    "disabled_strategies": ["CHOCH_STRUCTURAL_REVERSAL", "BEAR_MARKET_SHORT"],
+    "disabled_styles": ["SCALP"],
+    "engine_dispatch": false,
     "magic_number": 888999,
     "default_mode": "demo",
     "primary_timeframe": "H1",
@@ -8,11 +11,15 @@
       "ETHUSD",
       "EURUSD",
       "GBPUSD",
+      "GER40",
+      "NAS100",
       "NZDUSD",
       "SOLUSD",
       "UK100",
       "US30",
+      "US500",
       "USDCHF",
+      "USDJPY",
       "XAGUSD",
       "XAUUSD"
     ],
@@ -49,5 +56,15 @@
   "gates": {
     "promotion_hole_mode": "enforce",
     "deployment_overrides": []
+  },
+  "forward_tests": {
+    "index_dipbuy": true,
+    "index_dipbuy_real": false,
+    "gold_asia": true,
+    "index_ibs": true,
+    "index_ibs_real": true,
+    "usdjpy_carry": true,
+    "legacy_leads": false,
+    "max_real_positions": 1
   }
 }

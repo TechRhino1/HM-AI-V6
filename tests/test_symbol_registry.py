@@ -120,9 +120,10 @@ def test_spread_cap_admits_the_instruments_own_typical_spread(symbol, meta):
     """
     import pandas as pd
 
-    data = glob.glob(
-        os.path.join(REPO_ROOT, "data", "market", "real", symbol, "*.parquet")
-    )
+    # The engine's 365d series, not whatever deeper research cache (e.g. *_D1_1095d) sorts first.
+    data = sorted(glob.glob(
+        os.path.join(REPO_ROOT, "data", "market", "real", symbol, "*_365d.parquet")
+    ))
     if not data:
         pytest.skip("no fetched bars for this symbol")
 
@@ -294,3 +295,19 @@ def test_h4_grid_accepts_broker_clock_offset_and_dst_shift():
     df.loc[::5, "time"] = df.loc[::5, "time"] + pd.Timedelta(minutes=7)
     q = validate_real_market_data(df, "BTCUSD#", category="CRYPTO", bar_minutes=240)
     assert any("grid" in i for i in q.issues)
+
+
+def test_unregistered_coin_is_crypto_by_broker_path(monkeypatch):
+    """ADAUSD# is not in the registry and looks like an FX pair by name; the broker files it under
+    Cryptocurrencies, so its weekend bars are real (they were rejected before 2026-12-01)."""
+    from types import SimpleNamespace
+    import jarvis.data.mt5_history as mh
+    fake = SimpleNamespace(symbol_info=lambda n: SimpleNamespace(path="Cryptocurrencies/Ultra Low/" + n))
+    monkeypatch.setattr(mh, "mt5", fake)
+    monkeypatch.setattr(mh, "_MT5_INITIALIZED", True)
+    assert mh._category_of("ADAUSD#") == "CRYPTO"
+    fx = SimpleNamespace(symbol_info=lambda n: SimpleNamespace(path="Forex/Standard Ultra Low/" + n))
+    monkeypatch.setattr(mh, "mt5", fx)
+    assert mh._category_of("AUDCAD#") == "FX_CROSS"
+    monkeypatch.setattr(mh, "_MT5_INITIALIZED", False)                 # offline: unchanged name heuristic
+    assert mh._category_of("ADAUSD#") == "FX_MAJOR"

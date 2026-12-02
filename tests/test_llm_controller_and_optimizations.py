@@ -89,8 +89,16 @@ class _FakeProvider:
         return self.payload
 
 
-def test_llm_governor_is_reduce_only():
+def test_llm_governor_is_reduce_only(monkeypatch):
     """An LLM asking for 1.25x risk is honoured as LLM-sourced but capped at 1.0x."""
+    import jarvis.intelligence.llm_controller as llm_mod
+
+    class _Weekday(datetime):   # at the weekend the rules already throttle BTCUSD and win the tie
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 25, 14, 0, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(llm_mod, "datetime", _Weekday)
     provider = _FakeProvider({"risk_posture": "AGGRESSIVE", "risk_multiplier": 1.25,
                               "max_concurrent_trades": 2, "macro_reasoning": "go big",
                               "symbol_directives": {"BTCUSD": {"status": "PAUSED", "preferred_strategy": "NONE",

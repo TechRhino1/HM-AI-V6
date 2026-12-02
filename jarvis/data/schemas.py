@@ -347,6 +347,9 @@ class DecisionObject:
     # calibrator actually saw. `None` when it was not recorded, which is NOT the
     # same as 0.0: a fit must skip those rows rather than read them as a forecast.
     raw_win_prob: Optional[float] = None
+    # Base win probability under both trading.probability_layer methods
+    # ({"win_p_bayes": .., "win_p_logodds": ..}), journalled for the paired Brier comparison.
+    probability_layer: Optional[Dict[str, float]] = None
     ai_score: float = 0.0
     tp1_price: Optional[float] = None
     tp2_price: Optional[float] = None

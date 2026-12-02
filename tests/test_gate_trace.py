@@ -2,10 +2,19 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from jarvis.application import orchestrator as orch_mod
 from jarvis.application.orchestrator import JarvisOrchestrator
+from jarvis.config.settings import SETTINGS
 from jarvis.observability import decision_journal as dj
 from jarvis.risk.risk_engine import gate_for_reason
+
+
+@pytest.fixture(autouse=True)
+def _engine_dispatch_on(monkeypatch):
+    """These tests pin the dispatch path; the live deployment switch is off by design."""
+    monkeypatch.setattr(SETTINGS.trading, "engine_dispatch", True)
 
 
 def test_trace_reports_the_first_rejecting_gate():

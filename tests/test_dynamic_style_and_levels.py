@@ -203,10 +203,12 @@ class TestDynamicStyleAndLevels(unittest.TestCase):
 
     def test_policy_cache_performance(self):
         """Verify _RESOLVED_POLICY_CACHE delivers O(1) microsecond retrieval for 10,000 queries."""
+        # Times the cached _resolve only: for_symbol's live exit-mode routing (d36bb89) adds a
+        # dataclasses.replace per call by design and is not what this cache test measures.
         start_t = time.perf_counter()
         for _ in range(10000):
-            _ = ExitPolicy.for_symbol("XAUUSD", trade_style="SCALP", regime="RANGE")
-            _ = ExitPolicy.for_symbol("BTCUSD", trade_style="SWING", regime="TREND_BULL")
+            _ = ExitPolicy._resolve("XAUUSD", None, "SCALP", "RANGE")
+            _ = ExitPolicy._resolve("BTCUSD", None, "SWING", "TREND_BULL")
         elapsed_sec = time.perf_counter() - start_t
 
         # 20,000 lookups should easily finish in under 100 milliseconds

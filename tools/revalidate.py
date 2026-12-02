@@ -41,7 +41,7 @@ if REPO not in sys.path:
 
 SYMBOLS = "XAUUSD,XAGUSD,BTCUSD,ETHUSD,SOLUSD,EURUSD,GBPUSD,USDJPY,USDCHF,USDCAD,AUDUSD,NZDUSD,US30,NAS100,GER40,UK100"
 STYLES = "SCALP,DAY_TRADING,SWING,H4_SWING"
-NO_TRAIN = {"SCALP"}          # M1 history is too short for a train window before the holdout
+NO_TRAIN = {"SCALP"}          # needs M1 (its timing tf) back to the train start; see m1_reaches()
 HOLDOUT_DAYS, GAP_DAYS, TRAIN_DAYS, CACHE_DAYS = 183, 3, 157, 365
 TRIALS_PER_CELL = 6           # DSR trial count per cell, as in the 2026-11-27 audit grid
 MAX_DATA_LAG_DAYS = 4         # the bars must reach the holdout end (a weekend of slack)
@@ -109,6 +109,22 @@ def data_gaps(symbols: List[str], end: dt.date, data_dir: Optional[str] = None) 
     return bad
 
 
+def m1_reaches(symbols: List[str], start: dt.date, data_dir: Optional[str] = None) -> bool:
+    """True when every symbol's cached M1 starts on or before `start`. MT5 caps M1 at the terminal's
+    "Max bars in chart" (default 100k bars, ~10 weeks); with it raised, SCALP gets a train window too."""
+    import pandas as pd
+    data_dir = data_dir or os.path.join(REPO, "data", "market", "real")
+    for sym in symbols:
+        try:
+            first = pd.to_datetime(pd.read_parquet(os.path.join(data_dir, sym, f"{sym}_M1_{CACHE_DAYS}d.parquet"),
+                                                   columns=["time"])["time"].iloc[0], utc=True).date()
+        except Exception:  # noqa: BLE001
+            return False
+        if first > start:
+            return False
+    return True
+
+
 def _missing(out: str, symbols: List[str], styles: List[str]) -> List[str]:
     return [f"{s}__{st}" for st in styles for s in symbols if not os.path.exists(os.path.join(out, f"{s}__{st}.json"))]
 
@@ -171,7 +187,8 @@ def main(argv: Optional[List[str]] = None, run: Callable[[List[str], object], in
             summary["fingerprint"] = fp
             cells = os.path.join(STAGING, "cells", fp["all"])
             stages = [("holdout", styles, win["holdout_start"], win["holdout_end"]),
-                      ("train", [s for s in styles if s not in NO_TRAIN], win["train_start"], win["train_end"])]
+                      ("train", [s for s in styles if s not in NO_TRAIN or m1_reaches(symbols, win["train_start"])],
+                       win["train_start"], win["train_end"])]
             for name, sts, start, stop in stages:
                 out = os.path.join(cells, name)
                 todo = _missing(out, symbols, sts)

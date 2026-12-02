@@ -634,651 +634,71 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path in ("/health", "/ready"):
-                self._send_health()
+                self._get_health()
             elif path in ("/", "/index.html", "/dashboard", "/dashboard.html"):
-                self._serve_dashboard_ui()
+                self._get_root()
             elif path in LEGACY_PAGE_REDIRECTS:
-                self._redirect(LEGACY_PAGE_REDIRECTS[path])
+                self._get_path_in_legacy_page_redirects(path)
             elif path.startswith("/static/"):
-                self._serve_static_file(path)
+                self._get_static_prefix(path)
             elif path.startswith("/api/markets/"):
-                from jarvis.markets.api import handle_request as markets_request
-                if not markets_request(path, query, self):
-                    self.send_error(404, f"Markets API {path} not found")
+                self._get_markets_prefix(path, query)
             elif path == "/api/admin/users":
-                ok, _ = self._require_role("ADMIN")
-                if not ok:
-                    return
-                users = RemoteAuthEngine.get_all_users()
-                self._send_json({"status": "SUCCESS", "users": users})
+                self._get_admin_users()
             elif path.startswith("/api/intelligence/") or path.startswith("/api/backtest/"):
-                from jarvis.api.intelligence_api import INTELLIGENCE
-                if not INTELLIGENCE.handle_get(path, query, self):
-                    self.send_error(404, f"Intelligence API {path} not found")
+                self._get_intelligence_prefix(path, query)
             elif path in ("/api/telemetry_state", "/api/telemetry"):
-                snap = self.state_manager.get_state_snapshot()
-                acc_dict = snap.get("account")
-                # Refresh from broker if: no account data, zero balance, OR MT5 is connected in live/demo mode
-                # (so we get real account info instead of paper/synthetic data)
-                mt5_connected = getattr(self.mt5_client, "is_connected", False)
-                mt5_mode = getattr(self.mt5_client, "mode", "paper")
-                should_refresh = (not acc_dict or acc_dict.get("balance", 0) == 0 or
-                                 (mt5_connected and mt5_mode in ("live", "demo")))
-                if should_refresh and getattr(self.mt5_client, "is_connected", False):
-                    acc = self.mt5_client.get_account_snapshot()
-                    pos = self.mt5_client.get_open_positions()
-                    if acc and acc.login > 0:
-                        self.state_manager.sync_broker_state(acc, pos)
-                        snap = self.state_manager.get_state_snapshot()
-                
-                sym = query.get("symbol", ["XAUUSD"])[0]
-                snap["active_market_status"] = SessionEngine.get_market_trading_status(sym)
-                configured_syms = [str(s).strip() for s in (SETTINGS.trading.symbols or []) if str(s).strip()]
-                if not configured_syms:
-                    configured_syms = ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "BTCUSD", "ETHUSD", "SOLUSD", "ETHBTC"]
-                elif "ETHBTC" not in configured_syms:
-                    configured_syms.append("ETHBTC")
-                snap["market_statuses"] = {
-                    s: SessionEngine.get_market_trading_status(s)
-                    for s in configured_syms
-                }
-                self._send_json(snap)
-            elif path in ("/api/monitor", "/api/gates/stats", "/api/decisions", "/api/verifier/recent"):
-                self._send_monitoring(path, query)
+                self._get_telemetry_state(query)
+            elif path in ("/api/monitor", "/api/gates/stats", "/api/decisions", "/api/verifier/recent", "/api/strategies"):
+                self._get_monitor(path, query)
             elif path == "/api/alerts":
-                # `alerts`/`count` are the system (observability) alerts as before; `rules` are user market alert rules.
-                from jarvis.observability.alerting import ALERT_MANAGER
-                from jarvis.markets import alerts as market_alerts
-                limit = int(query.get("limit", [50])[0])
-                alerts = ALERT_MANAGER.get_recent_alerts(limit=limit)
-                self._send_json({"alerts": alerts, "count": len(alerts), "rules": market_alerts.list_rules(),
-                                 "rule_types": market_alerts.RULE_TYPES})
+                self._get_alerts(query)
             elif path == "/api/alerts/fired":
-                from jarvis.markets import alerts as market_alerts
-                try:
-                    since = float(query.get("since", ["0"])[0] or 0)
-                except ValueError:
-                    since = 0.0
-                rows = market_alerts.fired(since=since)
-                self._send_json({"fired": rows, "count": len(rows)})
+                self._get_alerts_fired(query)
             elif path.startswith("/api/ai/"):
-                self._ai_get(path, query)
+                self._get_ai_prefix(path, query)
             elif path == "/api/market-status":
-                sym = query.get("symbol", ["XAUUSD"])[0]
-                status = SessionEngine.get_market_trading_status(sym)
-                self._send_json(status)
+                self._get_market_status(query)
             elif path == "/api/historical/manifest":
-                from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
-                datasets = HISTORICAL_DATA_ENGINE.list_datasets()
-                stats = HISTORICAL_DATA_ENGINE.get_engine_stats()
-                self._send_json({"datasets": datasets, "stats": stats})
+                self._get_historical_manifest()
             elif path == "/api/historical/status":
-                from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
-                self._send_json(HISTORICAL_DATA_ENGINE.get_engine_stats())
+                self._get_historical_status()
             elif path == "/api/historical/data":
-                from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
-                sym = query.get("symbol", ["XAUUSD"])[0]
-                tf = query.get("timeframe", query.get("tf", ["H1"]))[0]
-                bars = max(1, min(5000, int(query.get("num_bars", query.get("bars", [200]))[0])))
-                with_reg = query.get("with_regimes", ["false"])[0].lower() in ("true", "1")
-                df = HISTORICAL_DATA_ENGINE.get_market_data(sym, tf, num_bars=bars, with_regimes=with_reg)
-                records = df.to_dict(orient="records") if not df.empty else []
-                for r in records:
-                    if "time" in r:
-                        r["time"] = str(r["time"])
-                self._send_json({"symbol": sym, "timeframe": tf, "count": len(records), "data": records})
+                self._get_historical_data(query)
             elif path == "/api/tunnel_info":
-                tunnel_url = ""
-                provider = "None"
-                status = "DISCONNECTED"
-                tunnel_file = os.path.join(self.root_dir, "active_tunnel_url.txt")
-                if os.path.exists(tunnel_file):
-                    try:
-                        with open(tunnel_file, "r", encoding="utf-8") as f:
-                            tunnel_url = f.read().strip()
-                        if tunnel_url.startswith("http"):
-                            status = "CONNECTED"
-                            if "trycloudflare" in tunnel_url:
-                                provider = "Cloudflare Tunnel"
-                            elif "lhr.life" in tunnel_url:
-                                provider = "localhost.run"
-                            elif "pinggy" in tunnel_url:
-                                provider = "pinggy.io"
-                            elif "serveo" in tunnel_url:
-                                provider = "serveo.net"
-                    except Exception as e:
-                        logger.warning(f"Could not read tunnel URL file {tunnel_file}: {e}")
-                from HM_start import get_local_wifi_ip
-                local_ip = get_local_wifi_ip()
-                self._send_json({
-                    "url": tunnel_url,
-                    "status": status,
-                    "provider": provider,
-                    "local_ip": local_ip,
-                    "port": 8501
-                })
+                self._get_tunnel_info()
             elif path == "/api/candles":
-                sym = query.get("symbol", ["XAUUSD"])[0]
-                # Accept `timeframe` as well as `tf`, matching /api/rates and
-                # /api/historical/data below. A caller that sends the longer name
-                # used to get a silent H1 fallback rather than an error.
-                tf = query.get("tf", query.get("timeframe", ["H1"]))[0]
-                cache_key = f"{sym}_{tf}"
-                now = time.time()
-                cached = self._CANDLES_CACHE.get(cache_key)
-                if cached and (now - cached[1] < 1.0):
-                    self._send_json(cached[0])
-                    return
-
-                df = self.data_feed.fetch_rates(sym, timeframe=tf, num_bars=150, include_current_bar=True)
-                spec = resolve_symbol(sym)
-                digits = getattr(spec, "digits", 2 if "XAU" in sym or "BTC" in sym else 5)
-                candles = []
-                if not _broker_frame(df):
-                    # Never serve generated bars: the chart shows its empty/error state instead.
-                    payload = {"symbol": sym, "timeframe": tf, "candles": [], "prov": _bars_unavailable(df)}
-                    self._CANDLES_CACHE[cache_key] = (payload, now)
-                    self._send_json(payload)
-                    return
-                if df is not None and not df.empty:
-                    records = df.to_dict(orient="records")
-                    for r in records:
-                        t_val = r["time"]
-                        if hasattr(t_val, "tzinfo") and t_val.tzinfo is None:
-                            t_val = t_val.tz_localize("UTC")
-                        ts = int(t_val.timestamp()) if hasattr(t_val, "timestamp") else int(t_val)
-                        candles.append({
-                            "time": ts,
-                            "open": round(float(r["open"]), digits),
-                            "high": round(float(r["high"]), digits),
-                            "low": round(float(r["low"]), digits),
-                            "close": round(float(r["close"]), digits),
-                            "volume": float(r.get("volume", 0.0))
-                        })
-                payload = {"symbol": sym, "timeframe": tf, "candles": candles,
-                           "prov": {"source": "mt5:copy_rates_from_pos", "kind": "live", "as_of": candles[-1]["time"] if candles else None,
-                                    "freshness": str(df.attrs.get("freshness"))}}
-                self._CANDLES_CACHE[cache_key] = (payload, now)
-                self._send_json(payload)
+                self._get_candles(query)
             elif path == "/api/rates":
-                sym = query.get("symbol", ["XAUUSD"])[0]
-                tf = query.get("tf", query.get("timeframe", ["H1"]))[0]
-                trade_style = query.get("trade_style", [None])[0]
-                bars = max(1, min(5000, int(query.get("num_bars", query.get("bars", [150]))[0])))
-                if trade_style:
-                    mtf = self.data_feed.fetch_multi_timeframe(sym, trade_style=trade_style, num_bars=bars)
-                    res, prov = {}, {}
-                    for role, df in mtf.items():
-                        ok = _broker_frame(df)
-                        res[role] = df.tail(bars).to_dict(orient="records") if ok else []
-                        prov[role] = {"source": "mt5", "kind": "live", "as_of": None} if ok else _bars_unavailable(df)
-                    self._send_json({"symbol": sym, "trade_style": trade_style, "rates": res, "prov": prov})
-                else:
-                    df = self.data_feed.fetch_rates(sym, timeframe=tf, num_bars=bars, include_current_bar=True)
-                    ok = _broker_frame(df)
-                    self._send_json({"symbol": sym, "timeframe": tf, "rates": df.to_dict(orient="records") if ok else [],
-                                     "prov": {"source": "mt5", "kind": "live", "as_of": None} if ok else _bars_unavailable(df)})
+                self._get_rates(query)
             elif path == "/api/radar":
-                style_filter = query.get("trade_style", query.get("style", [None]))[0]
-                opps = list(self.state_manager.radar_opportunities)
-
-                # A1: one canonical radar sort key, shared with orchestrator.py —
-                # see jarvis/application/radar_sort.py. (Used to be a drifted copy
-                # here, the only one that also fell back to `status_label`.)
-                if style_filter and style_filter.strip().upper() not in ("ALL", "", "NONE"):
-                    s_norm = style_filter.strip().upper()
-                    if s_norm in ("DAY", "DAY_TRADING", "INTRADAY"):
-                        target_styles = {"DAY_TRADING", "DAY", "INTRADAY"}
-                    elif s_norm in ("SCALP", "SCALPING"):
-                        target_styles = {"SCALP", "SCALPING"}
-                    elif s_norm in ("H4", "H4_SWING", "H4_TRADING"):
-                        target_styles = {"H4_SWING", "H4", "H4_TRADING"}
-                    elif s_norm in ("D1", "D1_SWING", "DAILY", "D1_TRADING"):
-                        target_styles = {"D1_SWING", "D1", "DAILY", "D1_TRADING"}
-                    elif s_norm == "SWING":
-                        target_styles = {"SWING"}
-                    else:
-                        target_styles = {s_norm}
-                    opps = [o for o in opps if str(o.get("trade_style", "")).upper() in target_styles]
-
-                opps.sort(key=radar_sort_key, reverse=True)
-                self._send_json({"opportunities": opps})
+                self._get_radar(query)
             elif path == "/api/analytics/performance":
-                from jarvis.analytics.performance import performance_report, GROUPS
-                from jarvis.data.database import TRADE_DB
-                by = (query.get("by", ["symbol"])[0] or "symbol").strip()
-                if by not in GROUPS:
-                    self._send_json({"status": "FAILED", "error": f"by must be one of {list(GROUPS)}"}, status_code=400)
-                else:
-                    mode = (query.get("mode", [""])[0] or "").strip() or None
-                    acct_raw = (query.get("account", [""])[0] or "").strip()
-                    acct = int(acct_raw) if acct_raw.isdigit() else None
-                    self._send_json(performance_report(TRADE_DB, group_by=by, execution_mode=mode, account_login=acct))
+                self._get_analytics_performance(query)
             elif path == "/api/calibration/deployment":
-                # Read-only: each traded symbol's calibrated out-of-sample evidence and
-                # whether the live deployment gate lets it trade.
-                from jarvis.backtesting import exit_geometry as _eg
-                from jarvis.config.settings import SETTINGS as _S
-                rows = []
-                for sym in list(getattr(_S.trading, "symbols", []) or []):
-                    prof = _eg.live_profile(sym)
-                    geom = getattr(prof, "geometry", None)
-                    rows.append({
-                        "symbol": sym,
-                        "geometry_mode": getattr(prof, "geometry_mode", None),
-                        "tp_r": getattr(geom, "tp_r", None),
-                        "oos_trades": getattr(prof, "oos_trades", None),
-                        "oos_win_rate": getattr(prof, "oos_win_rate", None),
-                        "oos_expectancy_r": getattr(prof, "oos_expectancy_r", None),
-                        "oos_profit_factor": getattr(prof, "oos_profit_factor", None),
-                        "refusal": _eg.deployment_refusal(sym),
-                        # The per-style engine holdout the gate actually decides on (the oos_* above are
-                        # the calibrator's stamps, used only when no engine evidence exists).
-                        "styles": {st: {"holdout_trades": ev.get("trades"),
-                                        "holdout_expectancy_r": ev.get("expectancy_r"),
-                                        "train_expectancy_r": ev.get("train_expectancy_r"),
-                                        "dsr": ev.get("dsr"),
-                                        "refusal": _eg.deployment_refusal(sym, st)}
-                                   for st, ev in sorted((_eg._engine_evidence(sym) or {}).items())},
-                    })
-                self._send_json({"min_oos_expectancy_r": _eg.MIN_OOS_EXPECTANCY_R,
-                                 "min_oos_trades": _eg.MIN_OOS_TRADES, "symbols": rows})
+                self._get_calibration_deployment()
             elif path == "/api/history":
-                try:
-                    from jarvis.data.database import TRADE_DB
-
-                    # The route answers with a bare array — both existing
-                    # consumers (the classic terminal and the console) read it
-                    # that way — so query params narrow the result rather than
-                    # wrapping it. Callers already send `limit` and `symbol`;
-                    # until now both were ignored and the cap was hardcoded.
-                    try:
-                        limit = int((query.get("limit") or ["200"])[0])
-                    except (TypeError, ValueError):
-                        limit = 200
-                    limit = max(1, min(limit, 2000))
-
-                    try:
-                        days = int((query.get("days") or ["60"])[0])
-                    except (TypeError, ValueError):
-                        days = 60
-                    days = max(1, min(days, 3650))
-
-                    # `days` has to reach the journal query as well as the MT5
-                    # fetch below. It used to reach only MT5, so the Window
-                    # filter left every journal row unfiltered — a "1 day"
-                    # window answered with a month of trades.
-                    # D1: `origin` is how a caller asks for real money only.
-                    # Absent, it changes nothing; present but unrecognised, it
-                    # selects nothing rather than quietly widening to
-                    # everything — a filter that matches everything is
-                    # indistinguishable from no filter, and far more dangerous
-                    # because the caller believes it filtered.
-                    raw_origin = str((query.get("origin") or [""])[0]).strip()
-                    origin_filter = [p.strip() for p in raw_origin.split(",") if p.strip()] or None
-
-                    trades = TRADE_DB.fetch_recent_trades(
-                        limit=limit, days=days, origin=origin_filter) or []
-
-                    # Also fetch live closed deals from MT5 broker account
-                    # Deals merged in from MT5 are broker rows, so they only
-                    # belong in an answer that is allowed to contain broker
-                    # rows. Appending them under `origin=paper` would hand back
-                    # real money inside a result the caller asked to be
-                    # simulated — the exact mix D1 exists to prevent.
-                    if (hasattr(self, "mt5_client") and self.mt5_client
-                            and getattr(self.mt5_client, "is_connected", False)
-                            and (origin_filter is None or "broker" in origin_filter)):
-                        import MetaTrader5 as _mt5
-                        now_ts = time.time()
-                        cached_time, cached_deals = getattr(self.mt5_client, "_history_deals_cache", (0.0, None))
-                        mt5_deals = None
-                        if cached_deals is not None and (now_ts - cached_time) < 4.0:
-                            mt5_deals = cached_deals
-                        else:
-                            try:
-                                self.mt5_client._shared_lock.acquire(timeout=0.25, task="api_history_deals")
-                                try:
-                                    raw = _mt5.history_deals_get(datetime.now() - timedelta(days=days), datetime.now())
-                                    mt5_deals = list(raw) if raw else []
-                                    setattr(self.mt5_client, "_history_deals_cache", (now_ts, mt5_deals))
-                                finally:
-                                    self.mt5_client._shared_lock.release()
-                            except Exception as lock_err:
-                                logger.debug(f"/api/history lock contention, fallback to cache: {lock_err}")
-                                mt5_deals = cached_deals or []
-                        if mt5_deals:
-                            existing_tickets = {int(t.get("ticket", 0)) for t in trades if t.get("ticket")}
-                            for d in reversed(list(mt5_deals)):
-                                if getattr(d, "entry", 0) == 1 and getattr(d, "symbol", ""):
-                                    if int(d.ticket) not in existing_tickets:
-                                        sym_clean = str(d.symbol).replace("#", "").replace(".m", "").replace("m", "")
-                                        comm = str(getattr(d, "comment", "") or "")
-                                        if "[sl" in comm.lower():
-                                            exec_tag = "SL EXIT"
-                                        elif "[tp" in comm.lower():
-                                            exec_tag = "TP EXIT"
-                                        elif "jarvis" in comm.lower():
-                                            exec_tag = "BOT (AI)"
-                                        else:
-                                            exec_tag = "MT5 BROKER"
-                                            
-                                        # In MT5: entry 1 with type 1 (SELL) closed a BUY position; type 0 (BUY) closed a SELL position
-                                        orig_action = "BUY" if d.type == 1 else ("SELL" if d.type == 0 else "CLOSE")
-                                        trades.append({
-                                            "id": int(d.ticket),
-                                            "ticket": int(d.ticket),
-                                            "symbol": sym_clean,
-                                            "action": orig_action,
-                                            "type": orig_action,
-                                            "entry_price": float(d.price),
-                                            "volume": float(d.volume),
-                                            # The merge only keeps out-deals
-                                            # (entry == 1), so this moment
-                                            # really is the close — unlike a
-                                            # journal row, whose `timestamp` is
-                                            # the time it was logged.
-                                            "timestamp": datetime.fromtimestamp(d.time, tz=timezone.utc).isoformat(),
-                                            "closed_at": datetime.fromtimestamp(d.time, tz=timezone.utc).isoformat(),
-                                            "executor": exec_tag,
-                                            # D1: these rows are broker deals
-                                            # merged in from MT5, so their
-                                            # origin is `broker` by definition.
-                                            # Without the key a client filtering
-                                            # on `origin` matches nothing and
-                                            # renders the empty state on
-                                            # success — the exact failure of a
-                                            # frontend reading a field the
-                                            # server never sends.
-                                            "origin": "broker",
-                                            # The closing deal's own fill price.
-                                            # `d.price` on an out-deal is the
-                                            # EXIT price, so the row carries the
-                                            # outcome a client needs to draw an
-                                            # exit marker — without it the API
-                                            # sent a `realized_pnl` with no price
-                                            # it could have come from.
-                                            "exit_price": float(d.price),
-                                            "realized_pnl": round(float(d.profit), 2),
-                                            "profit": round(float(d.profit), 2)
-                                        })
-                    # Sort newest first
-                    trades.sort(key=lambda x: str(x.get("timestamp", "")), reverse=True)
-
-                    symbol_filter = str((query.get("symbol") or [""])[0]).strip().upper()
-                    if symbol_filter:
-                        trades = [t for t in trades if str(t.get("symbol", "")).upper() == symbol_filter]
-
-                    self._send_json(trades[:limit])
-                except Exception as e:
-                    logger.error(f"Error fetching trade history: {e}")
-                    self._send_json({"error": str(e)})
+                self._get_history(query)
             elif path == "/api/news":
-                # Institutional Macro News & Economic Calendar (Unified State)
-                from jarvis.market.news import GLOBAL_NEWS_ENGINE
-                open_pos = getattr(self.state_manager, "positions", []) if self.state_manager else []
-                # On a cold cache, wait for the single in-flight live fetch
-                # instead of answering with the synthetic plan. Polling a warm
-                # calendar is still instant: nothing waits when real events are
-                # already cached.
-                cold_wait = 0.0 if GLOBAL_NEWS_ENGINE.has_cached_events() else 5.0
-                macro_state = GLOBAL_NEWS_ENGINE.get_unified_macro_state(
-                    open_positions=open_pos, calendar_max_wait=cold_wait)
-                self._send_json(macro_state)
+                self._get_news()
             elif path == "/api/news/headlines":
-                from jarvis.market.news import GLOBAL_NEWS_ENGINE
-                curr = query.get("currency", ["ALL"])[0]
-                asset = query.get("asset_class", ["ALL"])[0]
-                sent = query.get("sentiment", ["ALL"])[0]
-                try:
-                    lim = int(query.get("limit", [50])[0])
-                except (ValueError, TypeError):
-                    lim = 50
-                headlines = GLOBAL_NEWS_ENGINE.get_live_headlines(
-                    currency=curr, asset_class=asset, sentiment=sent, limit=lim
-                )
-                self._send_json({
-                    "status": "SUCCESS",
-                    "headlines": headlines,
-                    "count": len(headlines),
-                    "timestamp": datetime.now(timezone.utc).isoformat()
-                })
+                self._get_news_headlines(query)
             elif path == "/api/pending_orders":
-                pending = self.mt5_client.get_pending_orders()
-                self._send_json(pending)
+                self._get_pending_orders()
             elif path in ["/api/auth/me", "/api/auth/verify"]:
-                user = self._get_auth_user()
-                if user:
-                    # Never echo the session token: it is HttpOnly for a reason (POST /verify strips it too).
-                    self._send_json({"status": "AUTHENTICATED", "valid": True,
-                                     "user": {k: v for k, v in user.items() if k != "token"}})
-                else:
-                    self._send_json({"status": "UNAUTHORIZED", "valid": False, "error": "Not authenticated"}, status_code=401)
+                self._get_auth_me()
             elif path == "/api/stream/telemetry":
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "keep-alive")
-                cors_origin = self._allowed_cors_origin(self.headers.get("Origin", ""))
-                if cors_origin:
-                    self.send_header("Access-Control-Allow-Origin", cors_origin)
-                self.end_headers()
-
-                # Stream initial state DIGEST, not the full snapshot.
-                # A10: the full one measured 63 KB and was re-sent on every state
-                # change, up to once a second (~63 KB/s per client). The digest is
-                # ~30% of that and names the endpoint that still has the detail.
-                snap = self.state_manager.get_state_digest()
-                init_msg = f"event: telemetry\ndata: {json.dumps(snap, default=str)}\n\n"
-                try:
-                    self.wfile.write(init_msg.encode("utf-8"))
-                    self.wfile.flush()
-                except Exception:
-                    return
-
-                # SSE Event Loop
-                from jarvis.markets import alerts as market_alerts
-                last_alert = _last_alert_id(self.headers.get("Last-Event-ID", ""), market_alerts)
-                last_ver = self.state_manager.get_state_version()
-                for _ in range(60): # 60 iterations (approx 1-2 mins before clean client reconnect)
-                    time.sleep(1.0)
-                    cur_ver = self.state_manager.get_state_version()
-                    try:
-                        fresh = market_alerts.recent_since(last_alert)
-                        for a in fresh:
-                            self.wfile.write(market_alerts.sse_event(a).encode("utf-8"))
-                            last_alert = a["id"]
-                        if fresh:
-                            self.wfile.flush()
-                        if cur_ver != last_ver:
-                            last_ver = cur_ver
-                            cur_snap = self.state_manager.get_state_digest()
-                            msg = f"event: telemetry\ndata: {json.dumps(cur_snap, default=str)}\n\n"
-                            self.wfile.write(msg.encode("utf-8"))
-                            self.wfile.flush()
-                        else:
-                            self.wfile.write(b": ping\n\n")
-                            self.wfile.flush()
-                    except Exception:
-                        break
-                return
+                self._get_stream_telemetry()
             elif path == "/api/diagnostics":
-                snap = self.state_manager.get_state_snapshot()
-                self._send_json({
-                    "status": "SAFE_MODE" if snap["safe_mode"] else "OPERATIONAL",
-                    "services": snap["services"],
-                    "account": snap["account"],
-                    "timestamp": snap["timestamp"]
-                })
+                self._get_diagnostics()
             elif path in ("/api/risk_status", "/api/risk/portfolio-heat"):
-                try:
-                    acc = self.mt5_client.get_account_snapshot() if (hasattr(self, "mt5_client") and self.mt5_client) else None
-                    pos = self.mt5_client.get_open_positions() if (hasattr(self, "mt5_client") and self.mt5_client) else []
-                    # No broker handle: use the last synced account rather than an invented
-                    # 10,000 (which showed a 94% "drawdown" on a $520 account).
-                    synced = (self.state_manager.get_state_snapshot().get("account") or {}) if acc is None else {}
-                    equity = float(getattr(acc, "equity", 0.0) or synced.get("equity") or 0.0)
-                    balance = float(getattr(acc, "balance", 0.0) or synced.get("balance") or 0.0)
-                    if equity <= 0:
-                        self._send_json({"status": "UNAVAILABLE", "error": "No broker account synced yet"}, status_code=503)
-                        return
-                    if hasattr(self, "orchestrator") and self.orchestrator and hasattr(self.orchestrator, "risk_engine"):
-                        r_status = self.orchestrator.risk_engine.get_risk_status(equity, balance, account=acc, positions=pos)
-                    else:
-                        from jarvis.risk.risk_engine import RiskEngine
-                        re = RiskEngine()
-                        r_status = re.get_risk_status(equity, balance, account=acc, positions=pos)
-                    self._send_json(r_status)
-                except Exception as e:
-                    logger.error(f"Error fetching risk status: {e}")
-                    self._send_json({"error": str(e)}, status_code=500)
-
+                self._get_risk_status()
             elif path == "/api/metrics":
-                self._send_metrics(query)
+                self._get_metrics(query)
             elif path == "/api/symbols/intelligence":
-                try:
-                    orch = self.orchestrator or JarvisRequestHandler.get_orchestrator()
-                    active_symbols = set(orch.get_active_symbols() if orch and hasattr(orch, "get_active_symbols") else (SETTINGS.trading.symbols or []))
-
-                    radar_map = {}
-                    for item in list(self.state_manager.radar_opportunities):
-                        s = item.get("symbol")
-                        if s and s not in radar_map:
-                            radar_map[s] = item
-
-                    latest_decisions = getattr(self.state_manager, "latest_decisions", {}) or {}
-
-                    symbols_data = []
-                    for sym_name, spec in _REGISTRY.items():
-                        is_enabled = sym_name in active_symbols
-                        profile = SYMBOL_PROFILES.get(sym_name)
-
-                        # Session status
-                        mkt_status = SessionEngine.get_market_trading_status(sym_name)
-                        is_open = mkt_status.get("is_open", True)
-                        session_name = mkt_status.get("current_session", "GLOBAL")
-
-                        # Live quote / spread
-                        sym_spec = self.mt5_client.get_symbol_trading_spec(sym_name) if (hasattr(self, "mt5_client") and self.mt5_client and hasattr(self.mt5_client, "get_symbol_trading_spec")) else {}
-                        digits = int(sym_spec.get("digits") or spec.digits or 5)
-                        pip_size = float(spec.pip_size or 0.0001)
-                        point = float(sym_spec.get("point") or (10 ** -digits))
-                        spread_pts = float(sym_spec.get("spread") or 0.0)
-                        spread_pips = round((spread_pts * point) / pip_size, 1) if (pip_size > 0 and point > 0 and spread_pts > 0) else spec.typical_spread_pips
-
-                        # Radar and decision data
-                        radar_item = radar_map.get(sym_name, {})
-                        dec_obj = latest_decisions.get(sym_name)
-
-                        current_price = float(radar_item.get("current_price") or 0.0)
-                        if current_price <= 0 and hasattr(self, "mt5_client") and self.mt5_client:
-                            try:
-                                resolved = self.mt5_client.resolve_symbol_name(sym_name)
-                                import MetaTrader5 as mt5
-                                t = mt5.symbol_info_tick(resolved)
-                                if t and getattr(t, "bid", 0.0) > 0:
-                                    current_price = float(t.bid)
-                            except Exception:
-                                pass
-                        bid = current_price
-                        ask = round(current_price + (spread_pips * pip_size), digits) if current_price > 0 else 0.0
-
-                        bias = radar_item.get("bias") or (getattr(dec_obj, "bias", None) if dec_obj else None) or "NEUTRAL"
-                        decision = radar_item.get("decision") or (getattr(dec_obj, "decision", None) if dec_obj else None) or "NO_TRADE"
-                        regime = radar_item.get("regime") or (dec_obj.regime.primary_regime.value if (dec_obj and hasattr(dec_obj, "regime") and dec_obj.regime and hasattr(dec_obj.regime, "primary_regime")) else "NORMAL")
-                        default_strat = (list(profile.strategy_weights.keys())[0] if (profile and getattr(profile, "strategy_weights", None)) else "STRUCTURE")
-                        strategy = radar_item.get("strategy") or (getattr(dec_obj, "strategy", None) if dec_obj else None) or default_strat
-                        win_prob = float(radar_item.get("win_prob") or (round(dec_obj.model_confidence * 100.0, 1) if (dec_obj and hasattr(dec_obj, "model_confidence") and dec_obj.model_confidence is not None) else 50.0))
-                        confluence_score = float(radar_item.get("confluence_score") or getattr(dec_obj, "master_confluence_score", 0.0) or 0.0)
-                        confluence_tier = radar_item.get("confluence_tier") or getattr(dec_obj, "master_confluence_tier", "MODERATE")
-                        rr_ratio = float(radar_item.get("risk_reward_ratio") or getattr(dec_obj, "risk_reward_ratio", 2.0) or 2.0)
-                        ev = float(radar_item.get("ev") or getattr(dec_obj, "expected_value", 0.0) or 0.0)
-
-                        # Grade calculation
-                        if confluence_score >= 70 and win_prob >= 65 and decision == "EXECUTE":
-                            grade = "A+"
-                        elif confluence_score >= 55 or (win_prob >= 60 and decision in ("EXECUTE", "WAIT")):
-                            grade = "A"
-                        elif win_prob >= 52:
-                            grade = "B"
-                        elif win_prob >= 45:
-                            grade = "C"
-                        else:
-                            grade = "F"
-
-                        # Actionable Master Trader AI suggestion
-                        suggestion_type = "neutral"
-                        if not is_open:
-                            suggestion = "Market Closed — Standby"
-                            suggestion_type = "closed"
-                        elif spread_pips > (spec.max_spread_pips * 1.5):
-                            suggestion = f"Spread Alert ({spread_pips:.1f}p > {spec.max_spread_pips:.1f}p) — High Volatility"
-                            suggestion_type = "warning"
-                        elif decision == "EXECUTE" and confluence_score >= 60:
-                            suggestion = f"Prime {bias} Opportunity (Grade {grade}) — High Confluence"
-                            suggestion_type = "prime"
-                        elif decision == "WAIT" and bias in ("BUY", "SELL"):
-                            suggestion = f"High Potential {bias} Setup — Awaiting Retest / Confirmation"
-                            suggestion_type = "wait"
-                        elif any(r in str(regime).upper() for r in ("CHOP", "RANGE", "COMPRESSION")) and confluence_score < 35:
-                            suggestion = "Choppy Low-Volume Range — Recommend Disabling to Conserve Capital"
-                            suggestion_type = "caution"
-                        else:
-                            suggestion = f"Scanning {strategy} Patterns | Regime: {regime}"
-                            suggestion_type = "info"
-
-                        allowed_strats = list(profile.strategy_weights.keys()) if (profile and getattr(profile, "strategy_weights", None)) else []
-                        banned_strats = list(profile.banned_strategies) if (profile and getattr(profile, "banned_strategies", None)) else []
-
-                        symbols_data.append({
-                            "symbol": sym_name,
-                            "canonical": spec.canonical,
-                            "asset_class": spec.asset_class,
-                            "is_enabled": is_enabled,
-                            "is_open": is_open,
-                            "session_name": session_name,
-                            "bid": bid,
-                            "ask": ask,
-                            "digits": digits,
-                            "spread_pips": spread_pips,
-                            "max_spread_pips": spec.max_spread_pips,
-                            # Contract data for the order ticket's money-at-risk preview.
-                            "tick_value": float(sym_spec.get("trade_tick_value") or spec.pip_value_per_lot or 0.0),
-                            "tick_size": float(sym_spec.get("trade_tick_size") or pip_size),
-                            "volume_min": float(sym_spec.get("volume_min") or 0.01),
-                            "volume_step": float(sym_spec.get("volume_step") or 0.01),
-                            "volume_max": float(sym_spec.get("volume_max") or 100.0),
-                            "bias": bias,
-                            "decision": decision,
-                            "regime": regime,
-                            "strategy": strategy,
-                            "win_prob": win_prob,
-                            "confluence_score": confluence_score,
-                            "confluence_tier": confluence_tier,
-                            "grade": grade,
-                            "risk_reward_ratio": rr_ratio,
-                            "ev": ev,
-                            "suggestion": suggestion,
-                            "suggestion_type": suggestion_type,
-                            "allowed_strategies": allowed_strats,
-                            "banned_strategies": banned_strats,
-                        })
-
-                    self._send_json({
-                        "status": "SUCCESS",
-                        "total_universe": len(symbols_data),
-                        "active_count": len(active_symbols),
-                        "active_symbols": sorted(list(active_symbols)),
-                        "symbols": symbols_data,
-                        "auto_tune": str(getattr(SETTINGS.trading, "auto_tune", "off") or "off"),
-                        "last_auto_tune": getattr(orch, "last_auto_tune", None),
-                    })
-                except Exception as e:
-                    logger.error(f"Error fetching symbols intelligence: {e}", exc_info=True)
-                    self._send_json({"error": str(e)}, status_code=500)
-
+                self._get_symbols_intelligence()
             else:
-                self.send_error(404, "Endpoint not found")
+                self._get_not_found()
         except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
             pass
         except Exception as e:
@@ -1292,6 +712,718 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             # would otherwise hand its request id to whatever runs next here.
             unbind(_bind_token)
             _request_timer.stop()
+
+    def _get_health(self):
+        """GET /health, /ready"""
+        self._send_health()
+
+    def _get_root(self):
+        """GET /, /index.html, /dashboard, /dashboard.html"""
+        self._serve_dashboard_ui()
+
+    def _get_path_in_legacy_page_redirects(self, path):
+        """GET path in LEGACY_PAGE_REDIRECTS"""
+        self._redirect(LEGACY_PAGE_REDIRECTS[path])
+
+    def _get_static_prefix(self, path):
+        """GET /static/*"""
+        self._serve_static_file(path)
+
+    def _get_markets_prefix(self, path, query):
+        """GET /api/markets/*"""
+        from jarvis.markets.api import handle_request as markets_request
+        if not markets_request(path, query, self):
+            self.send_error(404, f"Markets API {path} not found")
+
+    def _get_admin_users(self):
+        """GET /api/admin/users"""
+        ok, _ = self._require_role("ADMIN")
+        if not ok:
+            return
+        users = RemoteAuthEngine.get_all_users()
+        self._send_json({"status": "SUCCESS", "users": users})
+
+    def _get_intelligence_prefix(self, path, query):
+        """GET /api/intelligence/*, /api/backtest/*"""
+        from jarvis.api.intelligence_api import INTELLIGENCE
+        if not INTELLIGENCE.handle_get(path, query, self):
+            self.send_error(404, f"Intelligence API {path} not found")
+
+    def _get_telemetry_state(self, query):
+        """GET /api/telemetry_state, /api/telemetry"""
+        snap = self.state_manager.get_state_snapshot()
+        acc_dict = snap.get("account")
+        # Refresh from broker if: no account data, zero balance, OR MT5 is connected in live/demo mode
+        # (so we get real account info instead of paper/synthetic data)
+        mt5_connected = getattr(self.mt5_client, "is_connected", False)
+        mt5_mode = getattr(self.mt5_client, "mode", "paper")
+        should_refresh = (not acc_dict or acc_dict.get("balance", 0) == 0 or
+                         (mt5_connected and mt5_mode in ("live", "demo")))
+        if should_refresh and getattr(self.mt5_client, "is_connected", False):
+            acc = self.mt5_client.get_account_snapshot()
+            pos = self.mt5_client.get_open_positions()
+            if acc and acc.login > 0:
+                self.state_manager.sync_broker_state(acc, pos)
+                snap = self.state_manager.get_state_snapshot()
+        
+        sym = query.get("symbol", ["XAUUSD"])[0]
+        snap["active_market_status"] = SessionEngine.get_market_trading_status(sym)
+        configured_syms = [str(s).strip() for s in (SETTINGS.trading.symbols or []) if str(s).strip()]
+        if not configured_syms:
+            configured_syms = ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "BTCUSD", "ETHUSD", "SOLUSD", "ETHBTC"]
+        elif "ETHBTC" not in configured_syms:
+            configured_syms.append("ETHBTC")
+        snap["market_statuses"] = {
+            s: SessionEngine.get_market_trading_status(s)
+            for s in configured_syms
+        }
+        self._send_json(snap)
+
+    def _get_monitor(self, path, query):
+        """GET /api/monitor, /api/gates/stats, /api/decisions, /api/verifier/recent, /api/strategies"""
+        self._send_monitoring(path, query)
+
+    def _get_alerts(self, query):
+        """GET /api/alerts"""
+        # `alerts`/`count` are the system (observability) alerts as before; `rules` are user market alert rules.
+        from jarvis.observability.alerting import ALERT_MANAGER
+        from jarvis.markets import alerts as market_alerts
+        limit = int(query.get("limit", [50])[0])
+        alerts = ALERT_MANAGER.get_recent_alerts(limit=limit)
+        self._send_json({"alerts": alerts, "count": len(alerts), "rules": market_alerts.list_rules(),
+                         "rule_types": market_alerts.RULE_TYPES})
+
+    def _get_alerts_fired(self, query):
+        """GET /api/alerts/fired"""
+        from jarvis.markets import alerts as market_alerts
+        try:
+            since = float(query.get("since", ["0"])[0] or 0)
+        except ValueError:
+            since = 0.0
+        rows = market_alerts.fired(since=since)
+        self._send_json({"fired": rows, "count": len(rows)})
+
+    def _get_ai_prefix(self, path, query):
+        """GET /api/ai/*"""
+        self._ai_get(path, query)
+
+    def _get_market_status(self, query):
+        """GET /api/market-status"""
+        sym = query.get("symbol", ["XAUUSD"])[0]
+        status = SessionEngine.get_market_trading_status(sym)
+        self._send_json(status)
+
+    def _get_historical_manifest(self):
+        """GET /api/historical/manifest"""
+        from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
+        datasets = HISTORICAL_DATA_ENGINE.list_datasets()
+        stats = HISTORICAL_DATA_ENGINE.get_engine_stats()
+        self._send_json({"datasets": datasets, "stats": stats})
+
+    def _get_historical_status(self):
+        """GET /api/historical/status"""
+        from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
+        self._send_json(HISTORICAL_DATA_ENGINE.get_engine_stats())
+
+    def _get_historical_data(self, query):
+        """GET /api/historical/data"""
+        from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
+        sym = query.get("symbol", ["XAUUSD"])[0]
+        tf = query.get("timeframe", query.get("tf", ["H1"]))[0]
+        bars = max(1, min(5000, int(query.get("num_bars", query.get("bars", [200]))[0])))
+        with_reg = query.get("with_regimes", ["false"])[0].lower() in ("true", "1")
+        df = HISTORICAL_DATA_ENGINE.get_market_data(sym, tf, num_bars=bars, with_regimes=with_reg)
+        records = df.to_dict(orient="records") if not df.empty else []
+        for r in records:
+            if "time" in r:
+                r["time"] = str(r["time"])
+        self._send_json({"symbol": sym, "timeframe": tf, "count": len(records), "data": records})
+
+    def _get_tunnel_info(self):
+        """GET /api/tunnel_info"""
+        tunnel_url = ""
+        provider = "None"
+        status = "DISCONNECTED"
+        tunnel_file = os.path.join(self.root_dir, "active_tunnel_url.txt")
+        if os.path.exists(tunnel_file):
+            try:
+                with open(tunnel_file, "r", encoding="utf-8") as f:
+                    tunnel_url = f.read().strip()
+                if tunnel_url.startswith("http"):
+                    status = "CONNECTED"
+                    if "trycloudflare" in tunnel_url:
+                        provider = "Cloudflare Tunnel"
+                    elif "lhr.life" in tunnel_url:
+                        provider = "localhost.run"
+                    elif "pinggy" in tunnel_url:
+                        provider = "pinggy.io"
+                    elif "serveo" in tunnel_url:
+                        provider = "serveo.net"
+            except Exception as e:
+                logger.warning(f"Could not read tunnel URL file {tunnel_file}: {e}")
+        from HM_start import get_local_wifi_ip
+        local_ip = get_local_wifi_ip()
+        self._send_json({
+            "url": tunnel_url,
+            "status": status,
+            "provider": provider,
+            "local_ip": local_ip,
+            "port": 8501
+        })
+
+    def _get_candles(self, query):
+        """GET /api/candles"""
+        sym = query.get("symbol", ["XAUUSD"])[0]
+        # Accept `timeframe` as well as `tf`, matching /api/rates and
+        # /api/historical/data below. A caller that sends the longer name
+        # used to get a silent H1 fallback rather than an error.
+        tf = query.get("tf", query.get("timeframe", ["H1"]))[0]
+        cache_key = f"{sym}_{tf}"
+        now = time.time()
+        cached = self._CANDLES_CACHE.get(cache_key)
+        if cached and (now - cached[1] < 1.0):
+            self._send_json(cached[0])
+            return
+
+        df = self.data_feed.fetch_rates(sym, timeframe=tf, num_bars=150, include_current_bar=True)
+        spec = resolve_symbol(sym)
+        digits = getattr(spec, "digits", 2 if "XAU" in sym or "BTC" in sym else 5)
+        candles = []
+        if not _broker_frame(df):
+            # Never serve generated bars: the chart shows its empty/error state instead.
+            payload = {"symbol": sym, "timeframe": tf, "candles": [], "prov": _bars_unavailable(df)}
+            self._CANDLES_CACHE[cache_key] = (payload, now)
+            self._send_json(payload)
+            return
+        if df is not None and not df.empty:
+            records = df.to_dict(orient="records")
+            for r in records:
+                t_val = r["time"]
+                if hasattr(t_val, "tzinfo") and t_val.tzinfo is None:
+                    t_val = t_val.tz_localize("UTC")
+                ts = int(t_val.timestamp()) if hasattr(t_val, "timestamp") else int(t_val)
+                candles.append({
+                    "time": ts,
+                    "open": round(float(r["open"]), digits),
+                    "high": round(float(r["high"]), digits),
+                    "low": round(float(r["low"]), digits),
+                    "close": round(float(r["close"]), digits),
+                    "volume": float(r.get("volume", 0.0))
+                })
+        payload = {"symbol": sym, "timeframe": tf, "candles": candles,
+                   "prov": {"source": "mt5:copy_rates_from_pos", "kind": "live", "as_of": candles[-1]["time"] if candles else None,
+                            "freshness": str(df.attrs.get("freshness"))}}
+        self._CANDLES_CACHE[cache_key] = (payload, now)
+        self._send_json(payload)
+
+    def _get_rates(self, query):
+        """GET /api/rates"""
+        sym = query.get("symbol", ["XAUUSD"])[0]
+        tf = query.get("tf", query.get("timeframe", ["H1"]))[0]
+        trade_style = query.get("trade_style", [None])[0]
+        bars = max(1, min(5000, int(query.get("num_bars", query.get("bars", [150]))[0])))
+        if trade_style:
+            mtf = self.data_feed.fetch_multi_timeframe(sym, trade_style=trade_style, num_bars=bars)
+            res, prov = {}, {}
+            for role, df in mtf.items():
+                ok = _broker_frame(df)
+                res[role] = df.tail(bars).to_dict(orient="records") if ok else []
+                prov[role] = {"source": "mt5", "kind": "live", "as_of": None} if ok else _bars_unavailable(df)
+            self._send_json({"symbol": sym, "trade_style": trade_style, "rates": res, "prov": prov})
+        else:
+            df = self.data_feed.fetch_rates(sym, timeframe=tf, num_bars=bars, include_current_bar=True)
+            ok = _broker_frame(df)
+            self._send_json({"symbol": sym, "timeframe": tf, "rates": df.to_dict(orient="records") if ok else [],
+                             "prov": {"source": "mt5", "kind": "live", "as_of": None} if ok else _bars_unavailable(df)})
+
+    def _get_radar(self, query):
+        """GET /api/radar"""
+        style_filter = query.get("trade_style", query.get("style", [None]))[0]
+        opps = list(self.state_manager.radar_opportunities)
+
+        # A1: one canonical radar sort key, shared with orchestrator.py —
+        # see jarvis/application/radar_sort.py. (Used to be a drifted copy
+        # here, the only one that also fell back to `status_label`.)
+        if style_filter and style_filter.strip().upper() not in ("ALL", "", "NONE"):
+            s_norm = style_filter.strip().upper()
+            if s_norm in ("DAY", "DAY_TRADING", "INTRADAY"):
+                target_styles = {"DAY_TRADING", "DAY", "INTRADAY"}
+            elif s_norm in ("SCALP", "SCALPING"):
+                target_styles = {"SCALP", "SCALPING"}
+            elif s_norm in ("H4", "H4_SWING", "H4_TRADING"):
+                target_styles = {"H4_SWING", "H4", "H4_TRADING"}
+            elif s_norm in ("D1", "D1_SWING", "DAILY", "D1_TRADING"):
+                target_styles = {"D1_SWING", "D1", "DAILY", "D1_TRADING"}
+            elif s_norm == "SWING":
+                target_styles = {"SWING"}
+            else:
+                target_styles = {s_norm}
+            opps = [o for o in opps if str(o.get("trade_style", "")).upper() in target_styles]
+
+        opps.sort(key=radar_sort_key, reverse=True)
+        self._send_json({"opportunities": opps})
+
+    def _get_analytics_performance(self, query):
+        """GET /api/analytics/performance"""
+        from jarvis.analytics.performance import performance_report, GROUPS
+        from jarvis.data.database import TRADE_DB
+        by = (query.get("by", ["symbol"])[0] or "symbol").strip()
+        if by not in GROUPS:
+            self._send_json({"status": "FAILED", "error": f"by must be one of {list(GROUPS)}"}, status_code=400)
+        else:
+            mode = (query.get("mode", [""])[0] or "").strip() or None
+            acct_raw = (query.get("account", [""])[0] or "").strip()
+            acct = int(acct_raw) if acct_raw.isdigit() else None
+            self._send_json(performance_report(TRADE_DB, group_by=by, execution_mode=mode, account_login=acct))
+
+    def _get_calibration_deployment(self):
+        """GET /api/calibration/deployment"""
+        # Read-only: each traded symbol's calibrated out-of-sample evidence and
+        # whether the live deployment gate lets it trade.
+        from jarvis.backtesting import exit_geometry as _eg
+        from jarvis.config.settings import SETTINGS as _S
+        rows = []
+        for sym in list(getattr(_S.trading, "symbols", []) or []):
+            prof = _eg.live_profile(sym)
+            geom = getattr(prof, "geometry", None)
+            rows.append({
+                "symbol": sym,
+                "geometry_mode": getattr(prof, "geometry_mode", None),
+                "tp_r": getattr(geom, "tp_r", None),
+                "oos_trades": getattr(prof, "oos_trades", None),
+                "oos_win_rate": getattr(prof, "oos_win_rate", None),
+                "oos_expectancy_r": getattr(prof, "oos_expectancy_r", None),
+                "oos_profit_factor": getattr(prof, "oos_profit_factor", None),
+                "refusal": _eg.deployment_refusal(sym),
+                # The per-style engine holdout the gate actually decides on (the oos_* above are
+                # the calibrator's stamps, used only when no engine evidence exists).
+                "styles": {st: {"holdout_trades": ev.get("trades"),
+                                "holdout_expectancy_r": ev.get("expectancy_r"),
+                                "train_expectancy_r": ev.get("train_expectancy_r"),
+                                "dsr": ev.get("dsr"),
+                                "refusal": _eg.deployment_refusal(sym, st)}
+                           for st, ev in sorted((_eg._engine_evidence(sym) or {}).items())},
+            })
+        self._send_json({"min_oos_expectancy_r": _eg.MIN_OOS_EXPECTANCY_R,
+                         "min_oos_trades": _eg.MIN_OOS_TRADES, "symbols": rows})
+
+    def _get_history(self, query):
+        """GET /api/history"""
+        try:
+            from jarvis.data.database import TRADE_DB
+
+            # The route answers with a bare array — both existing
+            # consumers (the classic terminal and the console) read it
+            # that way — so query params narrow the result rather than
+            # wrapping it. Callers already send `limit` and `symbol`;
+            # until now both were ignored and the cap was hardcoded.
+            try:
+                limit = int((query.get("limit") or ["200"])[0])
+            except (TypeError, ValueError):
+                limit = 200
+            limit = max(1, min(limit, 2000))
+
+            try:
+                days = int((query.get("days") or ["60"])[0])
+            except (TypeError, ValueError):
+                days = 60
+            days = max(1, min(days, 3650))
+
+            # `days` has to reach the journal query as well as the MT5
+            # fetch below. It used to reach only MT5, so the Window
+            # filter left every journal row unfiltered — a "1 day"
+            # window answered with a month of trades.
+            # D1: `origin` is how a caller asks for real money only.
+            # Absent, it changes nothing; present but unrecognised, it
+            # selects nothing rather than quietly widening to
+            # everything — a filter that matches everything is
+            # indistinguishable from no filter, and far more dangerous
+            # because the caller believes it filtered.
+            raw_origin = str((query.get("origin") or [""])[0]).strip()
+            origin_filter = [p.strip() for p in raw_origin.split(",") if p.strip()] or None
+
+            trades = TRADE_DB.fetch_recent_trades(
+                limit=limit, days=days, origin=origin_filter) or []
+
+            # Also fetch live closed deals from MT5 broker account
+            # Deals merged in from MT5 are broker rows, so they only
+            # belong in an answer that is allowed to contain broker
+            # rows. Appending them under `origin=paper` would hand back
+            # real money inside a result the caller asked to be
+            # simulated — the exact mix D1 exists to prevent.
+            if (hasattr(self, "mt5_client") and self.mt5_client
+                    and getattr(self.mt5_client, "is_connected", False)
+                    and (origin_filter is None or "broker" in origin_filter)):
+                import MetaTrader5 as _mt5
+                now_ts = time.time()
+                cached_time, cached_deals = getattr(self.mt5_client, "_history_deals_cache", (0.0, None))
+                mt5_deals = None
+                if cached_deals is not None and (now_ts - cached_time) < 4.0:
+                    mt5_deals = cached_deals
+                else:
+                    try:
+                        self.mt5_client._shared_lock.acquire(timeout=0.25, task="api_history_deals")
+                        try:
+                            raw = _mt5.history_deals_get(datetime.now() - timedelta(days=days), datetime.now())
+                            mt5_deals = list(raw) if raw else []
+                            setattr(self.mt5_client, "_history_deals_cache", (now_ts, mt5_deals))
+                        finally:
+                            self.mt5_client._shared_lock.release()
+                    except Exception as lock_err:
+                        logger.debug(f"/api/history lock contention, fallback to cache: {lock_err}")
+                        mt5_deals = cached_deals or []
+                if mt5_deals:
+                    existing_tickets = {int(t.get("ticket", 0)) for t in trades if t.get("ticket")}
+                    for d in reversed(list(mt5_deals)):
+                        if getattr(d, "entry", 0) == 1 and getattr(d, "symbol", ""):
+                            if int(d.ticket) not in existing_tickets:
+                                sym_clean = str(d.symbol).replace("#", "").replace(".m", "").replace("m", "")
+                                comm = str(getattr(d, "comment", "") or "")
+                                if "[sl" in comm.lower():
+                                    exec_tag = "SL EXIT"
+                                elif "[tp" in comm.lower():
+                                    exec_tag = "TP EXIT"
+                                elif "jarvis" in comm.lower():
+                                    exec_tag = "BOT (AI)"
+                                else:
+                                    exec_tag = "MT5 BROKER"
+                                    
+                                # In MT5: entry 1 with type 1 (SELL) closed a BUY position; type 0 (BUY) closed a SELL position
+                                orig_action = "BUY" if d.type == 1 else ("SELL" if d.type == 0 else "CLOSE")
+                                trades.append({
+                                    "id": int(d.ticket),
+                                    "ticket": int(d.ticket),
+                                    "symbol": sym_clean,
+                                    "action": orig_action,
+                                    "type": orig_action,
+                                    "entry_price": float(d.price),
+                                    "volume": float(d.volume),
+                                    # The merge only keeps out-deals
+                                    # (entry == 1), so this moment
+                                    # really is the close — unlike a
+                                    # journal row, whose `timestamp` is
+                                    # the time it was logged.
+                                    "timestamp": datetime.fromtimestamp(d.time, tz=timezone.utc).isoformat(),
+                                    "closed_at": datetime.fromtimestamp(d.time, tz=timezone.utc).isoformat(),
+                                    "executor": exec_tag,
+                                    # D1: these rows are broker deals
+                                    # merged in from MT5, so their
+                                    # origin is `broker` by definition.
+                                    # Without the key a client filtering
+                                    # on `origin` matches nothing and
+                                    # renders the empty state on
+                                    # success — the exact failure of a
+                                    # frontend reading a field the
+                                    # server never sends.
+                                    "origin": "broker",
+                                    # The closing deal's own fill price.
+                                    # `d.price` on an out-deal is the
+                                    # EXIT price, so the row carries the
+                                    # outcome a client needs to draw an
+                                    # exit marker — without it the API
+                                    # sent a `realized_pnl` with no price
+                                    # it could have come from.
+                                    "exit_price": float(d.price),
+                                    "realized_pnl": round(float(d.profit), 2),
+                                    "profit": round(float(d.profit), 2)
+                                })
+            # Sort newest first
+            trades.sort(key=lambda x: str(x.get("timestamp", "")), reverse=True)
+
+            symbol_filter = str((query.get("symbol") or [""])[0]).strip().upper()
+            if symbol_filter:
+                trades = [t for t in trades if str(t.get("symbol", "")).upper() == symbol_filter]
+
+            self._send_json(trades[:limit])
+        except Exception as e:
+            logger.error(f"Error fetching trade history: {e}")
+            self._send_json({"error": str(e)})
+
+    def _get_news(self):
+        """GET /api/news"""
+        # Institutional Macro News & Economic Calendar (Unified State)
+        from jarvis.market.news import GLOBAL_NEWS_ENGINE
+        open_pos = getattr(self.state_manager, "positions", []) if self.state_manager else []
+        # On a cold cache, wait for the single in-flight live fetch
+        # instead of answering with the synthetic plan. Polling a warm
+        # calendar is still instant: nothing waits when real events are
+        # already cached.
+        cold_wait = 0.0 if GLOBAL_NEWS_ENGINE.has_cached_events() else 5.0
+        macro_state = GLOBAL_NEWS_ENGINE.get_unified_macro_state(
+            open_positions=open_pos, calendar_max_wait=cold_wait)
+        self._send_json(macro_state)
+
+    def _get_news_headlines(self, query):
+        """GET /api/news/headlines"""
+        from jarvis.market.news import GLOBAL_NEWS_ENGINE
+        curr = query.get("currency", ["ALL"])[0]
+        asset = query.get("asset_class", ["ALL"])[0]
+        sent = query.get("sentiment", ["ALL"])[0]
+        try:
+            lim = int(query.get("limit", [50])[0])
+        except (ValueError, TypeError):
+            lim = 50
+        headlines = GLOBAL_NEWS_ENGINE.get_live_headlines(
+            currency=curr, asset_class=asset, sentiment=sent, limit=lim
+        )
+        self._send_json({
+            "status": "SUCCESS",
+            "headlines": headlines,
+            "count": len(headlines),
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        })
+
+    def _get_pending_orders(self):
+        """GET /api/pending_orders"""
+        pending = self.mt5_client.get_pending_orders()
+        self._send_json(pending)
+
+    def _get_auth_me(self):
+        """GET /api/auth/me, /api/auth/verify"""
+        user = self._get_auth_user()
+        if user:
+            # Never echo the session token: it is HttpOnly for a reason (POST /verify strips it too).
+            self._send_json({"status": "AUTHENTICATED", "valid": True,
+                             "user": {k: v for k, v in user.items() if k != "token"}})
+        else:
+            self._send_json({"status": "UNAUTHORIZED", "valid": False, "error": "Not authenticated"}, status_code=401)
+
+    def _get_stream_telemetry(self):
+        """GET /api/stream/telemetry"""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        cors_origin = self._allowed_cors_origin(self.headers.get("Origin", ""))
+        if cors_origin:
+            self.send_header("Access-Control-Allow-Origin", cors_origin)
+        self.end_headers()
+
+        # Stream initial state DIGEST, not the full snapshot.
+        # A10: the full one measured 63 KB and was re-sent on every state
+        # change, up to once a second (~63 KB/s per client). The digest is
+        # ~30% of that and names the endpoint that still has the detail.
+        snap = self.state_manager.get_state_digest()
+        init_msg = f"event: telemetry\ndata: {json.dumps(snap, default=str)}\n\n"
+        try:
+            self.wfile.write(init_msg.encode("utf-8"))
+            self.wfile.flush()
+        except Exception:
+            return
+
+        # SSE Event Loop
+        from jarvis.markets import alerts as market_alerts
+        last_alert = _last_alert_id(self.headers.get("Last-Event-ID", ""), market_alerts)
+        last_ver = self.state_manager.get_state_version()
+        for _ in range(60): # 60 iterations (approx 1-2 mins before clean client reconnect)
+            time.sleep(1.0)
+            cur_ver = self.state_manager.get_state_version()
+            try:
+                fresh = market_alerts.recent_since(last_alert)
+                for a in fresh:
+                    self.wfile.write(market_alerts.sse_event(a).encode("utf-8"))
+                    last_alert = a["id"]
+                if fresh:
+                    self.wfile.flush()
+                if cur_ver != last_ver:
+                    last_ver = cur_ver
+                    cur_snap = self.state_manager.get_state_digest()
+                    msg = f"event: telemetry\ndata: {json.dumps(cur_snap, default=str)}\n\n"
+                    self.wfile.write(msg.encode("utf-8"))
+                    self.wfile.flush()
+                else:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+            except Exception:
+                break
+        return
+
+    def _get_diagnostics(self):
+        """GET /api/diagnostics"""
+        snap = self.state_manager.get_state_snapshot()
+        self._send_json({
+            "status": "SAFE_MODE" if snap["safe_mode"] else "OPERATIONAL",
+            "services": snap["services"],
+            "account": snap["account"],
+            "timestamp": snap["timestamp"]
+        })
+
+    def _get_risk_status(self):
+        """GET /api/risk_status, /api/risk/portfolio-heat"""
+        try:
+            acc = self.mt5_client.get_account_snapshot() if (hasattr(self, "mt5_client") and self.mt5_client) else None
+            pos = self.mt5_client.get_open_positions() if (hasattr(self, "mt5_client") and self.mt5_client) else []
+            # No broker handle: use the last synced account rather than an invented
+            # 10,000 (which showed a 94% "drawdown" on a $520 account).
+            synced = (self.state_manager.get_state_snapshot().get("account") or {}) if acc is None else {}
+            equity = float(getattr(acc, "equity", 0.0) or synced.get("equity") or 0.0)
+            balance = float(getattr(acc, "balance", 0.0) or synced.get("balance") or 0.0)
+            if equity <= 0:
+                self._send_json({"status": "UNAVAILABLE", "error": "No broker account synced yet"}, status_code=503)
+                return
+            if hasattr(self, "orchestrator") and self.orchestrator and hasattr(self.orchestrator, "risk_engine"):
+                r_status = self.orchestrator.risk_engine.get_risk_status(equity, balance, account=acc, positions=pos)
+            else:
+                from jarvis.risk.risk_engine import RiskEngine
+                re = RiskEngine()
+                r_status = re.get_risk_status(equity, balance, account=acc, positions=pos)
+            self._send_json(r_status)
+        except Exception as e:
+            logger.error(f"Error fetching risk status: {e}")
+            self._send_json({"error": str(e)}, status_code=500)
+
+
+    def _get_metrics(self, query):
+        """GET /api/metrics"""
+        self._send_metrics(query)
+
+    def _get_symbols_intelligence(self):
+        """GET /api/symbols/intelligence"""
+        try:
+            orch = self.orchestrator or JarvisRequestHandler.get_orchestrator()
+            active_symbols = set(orch.get_active_symbols() if orch and hasattr(orch, "get_active_symbols") else (SETTINGS.trading.symbols or []))
+
+            radar_map = {}
+            for item in list(self.state_manager.radar_opportunities):
+                s = item.get("symbol")
+                if s and s not in radar_map:
+                    radar_map[s] = item
+
+            latest_decisions = getattr(self.state_manager, "latest_decisions", {}) or {}
+
+            symbols_data = []
+            for sym_name, spec in _REGISTRY.items():
+                is_enabled = sym_name in active_symbols
+                profile = SYMBOL_PROFILES.get(sym_name)
+
+                # Session status
+                mkt_status = SessionEngine.get_market_trading_status(sym_name)
+                is_open = mkt_status.get("is_open", True)
+                session_name = mkt_status.get("current_session", "GLOBAL")
+
+                # Live quote / spread
+                sym_spec = self.mt5_client.get_symbol_trading_spec(sym_name) if (hasattr(self, "mt5_client") and self.mt5_client and hasattr(self.mt5_client, "get_symbol_trading_spec")) else {}
+                digits = int(sym_spec.get("digits") or spec.digits or 5)
+                pip_size = float(spec.pip_size or 0.0001)
+                point = float(sym_spec.get("point") or (10 ** -digits))
+                spread_pts = float(sym_spec.get("spread") or 0.0)
+                spread_pips = round((spread_pts * point) / pip_size, 1) if (pip_size > 0 and point > 0 and spread_pts > 0) else spec.typical_spread_pips
+
+                # Radar and decision data
+                radar_item = radar_map.get(sym_name, {})
+                dec_obj = latest_decisions.get(sym_name)
+
+                current_price = float(radar_item.get("current_price") or 0.0)
+                if current_price <= 0 and hasattr(self, "mt5_client") and self.mt5_client:
+                    try:
+                        resolved = self.mt5_client.resolve_symbol_name(sym_name)
+                        import MetaTrader5 as mt5
+                        t = mt5.symbol_info_tick(resolved)
+                        if t and getattr(t, "bid", 0.0) > 0:
+                            current_price = float(t.bid)
+                    except Exception:
+                        pass
+                bid = current_price
+                ask = round(current_price + (spread_pips * pip_size), digits) if current_price > 0 else 0.0
+
+                bias = radar_item.get("bias") or (getattr(dec_obj, "bias", None) if dec_obj else None) or "NEUTRAL"
+                decision = radar_item.get("decision") or (getattr(dec_obj, "decision", None) if dec_obj else None) or "NO_TRADE"
+                regime = radar_item.get("regime") or (dec_obj.regime.primary_regime.value if (dec_obj and hasattr(dec_obj, "regime") and dec_obj.regime and hasattr(dec_obj.regime, "primary_regime")) else "NORMAL")
+                default_strat = (list(profile.strategy_weights.keys())[0] if (profile and getattr(profile, "strategy_weights", None)) else "STRUCTURE")
+                strategy = radar_item.get("strategy") or (getattr(dec_obj, "strategy", None) if dec_obj else None) or default_strat
+                win_prob = float(radar_item.get("win_prob") or (round(dec_obj.model_confidence * 100.0, 1) if (dec_obj and hasattr(dec_obj, "model_confidence") and dec_obj.model_confidence is not None) else 50.0))
+                confluence_score = float(radar_item.get("confluence_score") or getattr(dec_obj, "master_confluence_score", 0.0) or 0.0)
+                confluence_tier = radar_item.get("confluence_tier") or getattr(dec_obj, "master_confluence_tier", "MODERATE")
+                rr_ratio = float(radar_item.get("risk_reward_ratio") or getattr(dec_obj, "risk_reward_ratio", 2.0) or 2.0)
+                ev = float(radar_item.get("ev") or getattr(dec_obj, "expected_value", 0.0) or 0.0)
+
+                # Grade calculation
+                if confluence_score >= 70 and win_prob >= 65 and decision == "EXECUTE":
+                    grade = "A+"
+                elif confluence_score >= 55 or (win_prob >= 60 and decision in ("EXECUTE", "WAIT")):
+                    grade = "A"
+                elif win_prob >= 52:
+                    grade = "B"
+                elif win_prob >= 45:
+                    grade = "C"
+                else:
+                    grade = "F"
+
+                # Actionable Master Trader AI suggestion
+                suggestion_type = "neutral"
+                if not is_open:
+                    suggestion = "Market Closed — Standby"
+                    suggestion_type = "closed"
+                elif spread_pips > (spec.max_spread_pips * 1.5):
+                    suggestion = f"Spread Alert ({spread_pips:.1f}p > {spec.max_spread_pips:.1f}p) — High Volatility"
+                    suggestion_type = "warning"
+                elif decision == "EXECUTE" and confluence_score >= 60:
+                    suggestion = f"Prime {bias} Opportunity (Grade {grade}) — High Confluence"
+                    suggestion_type = "prime"
+                elif decision == "WAIT" and bias in ("BUY", "SELL"):
+                    suggestion = f"High Potential {bias} Setup — Awaiting Retest / Confirmation"
+                    suggestion_type = "wait"
+                elif any(r in str(regime).upper() for r in ("CHOP", "RANGE", "COMPRESSION")) and confluence_score < 35:
+                    suggestion = "Choppy Low-Volume Range — Recommend Disabling to Conserve Capital"
+                    suggestion_type = "caution"
+                else:
+                    suggestion = f"Scanning {strategy} Patterns | Regime: {regime}"
+                    suggestion_type = "info"
+
+                allowed_strats = list(profile.strategy_weights.keys()) if (profile and getattr(profile, "strategy_weights", None)) else []
+                banned_strats = list(profile.banned_strategies) if (profile and getattr(profile, "banned_strategies", None)) else []
+
+                symbols_data.append({
+                    "symbol": sym_name,
+                    "canonical": spec.canonical,
+                    "asset_class": spec.asset_class,
+                    "is_enabled": is_enabled,
+                    "is_open": is_open,
+                    "session_name": session_name,
+                    "bid": bid,
+                    "ask": ask,
+                    "digits": digits,
+                    "spread_pips": spread_pips,
+                    "max_spread_pips": spec.max_spread_pips,
+                    # Contract data for the order ticket's money-at-risk preview.
+                    "tick_value": float(sym_spec.get("trade_tick_value") or spec.pip_value_per_lot or 0.0),
+                    "tick_size": float(sym_spec.get("trade_tick_size") or pip_size),
+                    "volume_min": float(sym_spec.get("volume_min") or 0.01),
+                    "volume_step": float(sym_spec.get("volume_step") or 0.01),
+                    "volume_max": float(sym_spec.get("volume_max") or 100.0),
+                    "bias": bias,
+                    "decision": decision,
+                    "regime": regime,
+                    "strategy": strategy,
+                    "win_prob": win_prob,
+                    "confluence_score": confluence_score,
+                    "confluence_tier": confluence_tier,
+                    "grade": grade,
+                    "risk_reward_ratio": rr_ratio,
+                    "ev": ev,
+                    "suggestion": suggestion,
+                    "suggestion_type": suggestion_type,
+                    "allowed_strategies": allowed_strats,
+                    "banned_strategies": banned_strats,
+                })
+
+            self._send_json({
+                "status": "SUCCESS",
+                "total_universe": len(symbols_data),
+                "active_count": len(active_symbols),
+                "active_symbols": sorted(list(active_symbols)),
+                "symbols": symbols_data,
+                "auto_tune": str(getattr(SETTINGS.trading, "auto_tune", "off") or "off"),
+                "last_auto_tune": getattr(orch, "last_auto_tune", None),
+            })
+        except Exception as e:
+            logger.error(f"Error fetching symbols intelligence: {e}", exc_info=True)
+            self._send_json({"error": str(e)}, status_code=500)
+
+
+    def _get_not_found(self):
+        """GET: no route matched."""
+        self.send_error(404, "Endpoint not found")
 
     def do_OPTIONS(self):
         try:
@@ -1445,527 +1577,55 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     return
 
             if path == "/api/copilot/ask":
-                query = data.get("query", "")
-                # The page tells us which instrument the trader is looking at so
-                # "why?" is answered about the chart on screen. Extra keys are
-                # ignored rather than rejected — this endpoint must stay usable
-                # from a one-line curl.
-                context = data.get("context") if isinstance(data.get("context"), dict) else None
-                # Conversation memory is per caller. A curl with no token and no
-                # local origin still gets the old stateless behaviour.
-                session_id = self._copilot_session_id()
-                from jarvis.ai import client as ai_client
-                if ai_client.get_provider() is not None:
-                    from jarvis.ai import copilot as ai_copilot
-                    ai = ai_copilot.ask(query, session_id=session_id, context=context)
-                    self._send_json({"query": query, "response": ai["answer"], "session": bool(session_id),
-                                     "provider": True, "ai": ai})
-                    return
-                response_text = self.copilot.ask(query, context=context,
-                                                 session_id=session_id)
-                # `session` and `provider` are additive: both front ends read
-                # `response` and nothing else. They exist so a caller can tell a
-                # stateless answer from a continued one without guessing.
-                self._send_json({
-                    "query": query,
-                    "response": response_text,
-                    "session": bool(session_id),
-                    "provider": bool(self.copilot.provider.available),
-                })
+                self._post_copilot_ask(data)
             elif path == "/api/system-alerts/ack":
-                # System (monitor/self-heal) alerts; /api/alerts/ack is for the user's market alert rules.
-                from jarvis.observability.alerting import ALERT_MANAGER
-                ids = data.get("ids") if isinstance(data.get("ids"), list) else [data.get("id")]
-                self._send_json({"acked": ALERT_MANAGER.acknowledge([str(i) for i in ids if i])})
+                self._post_system_alerts_ack(data)
             elif path.startswith("/api/ai/") or path in ("/api/alerts", "/api/alerts/delete", "/api/alerts/ack"):
-                self._ai_post(path, data)
+                self._post_ai_prefix(path, data)
             elif path == "/api/action/auto-select" or path.startswith("/api/backtest/") or path.startswith("/api/intelligence/"):
-                from jarvis.api.intelligence_api import INTELLIGENCE
-                if not INTELLIGENCE.handle_post(path, data, self):
-                    self.send_error(404, f"Intelligence API {path} not found")
+                self._post_action_auto_select_prefix(path, data)
             elif path == "/api/action/toggle_safe_mode":
-                is_safe = self.state_manager.toggle_safe_mode()
-                self._send_json({"safe_mode": is_safe})
+                self._post_action_toggle_safe_mode()
+            elif path == "/api/action/set_strategy_mode":
+                self._set_strategy_mode(data)
+            elif path == "/api/action/reset_kill_switch":
+                self._reset_kill_switch(data)
+            elif path == "/api/action/rollback_settings":
+                self._rollback_settings(data)
             elif path == "/api/action/set_trade_style":
-                style = str(data.get("trade_style", "SWING")).strip().upper()
-                if style not in ("ALL", "AUTO", "SCALP", "DAY_TRADING", "SWING", "H4_SWING", "D1_SWING"):
-                    self._send_json({"status": "ERROR", "error": f"Unknown trade style {style!r}"}, 400)
-                    return
-                self.state_manager.set_trade_style(style)
-                # Propagate to the LIVE orchestrator. This is the fix for a real
-                # bug: the old check was `hasattr(self, "orchestrator")` against
-                # an attribute that was never set, so it was always False and the
-                # selector silently changed nothing. The response now states
-                # whether the engine actually picked the change up.
-                applied = False
-                orch = self.orchestrator
-                if orch is not None:
-                    try:
-                        orch.trade_style = style
-                        applied = True
-                    except Exception as exc:
-                        logger.warning(f"Could not apply trade_style to orchestrator: {exc}")
-                self._send_json({
-                    "status": "SUCCESS",
-                    "trade_style": style,
-                    "applied_to_orchestrator": applied,
-                    "orchestrator_attached": orch is not None,
-                })
+                self._post_action_set_trade_style(data)
             elif path == "/api/action/toggle_symbol":
-                sym = str(data.get("symbol", "")).strip().upper()
-                enabled = bool(data.get("enabled", True))
-                if not sym:
-                    self._send_json({"status": "FAILED", "error": "Symbol is required"}, status_code=400)
-                    return
-                orch = self.orchestrator or JarvisRequestHandler.get_orchestrator()
-                if orch and hasattr(orch, "toggle_symbol"):
-                    orch.toggle_symbol(sym, enabled, persist=True)
-                    active_syms = orch.get_active_symbols()
-                else:
-                    from jarvis.config.settings import persist_allowed_symbols
-                    curr = set(SETTINGS.trading.symbols or [])
-                    if enabled:
-                        curr.add(sym)
-                    else:
-                        curr.discard(sym)
-                    active_syms = sorted(list(curr))
-                    persist_allowed_symbols(active_syms)
-
-                self.state_manager._bump_version()
-                self._send_json({
-                    "status": "SUCCESS",
-                    "symbol": sym,
-                    "enabled": enabled,
-                    "active_symbols": active_syms,
-                    "active_count": len(active_syms)
-                })
+                self._post_action_toggle_symbol(data)
             elif path == "/api/action/batch_symbols":
-                action = str(data.get("action", "")).strip().upper()
-                asset_class = str(data.get("asset_class", "ALL")).strip().upper()
-                target_symbols = data.get("symbols", None)
-
-                from jarvis.data.symbol_registry import _REGISTRY
-                all_universe = list(_REGISTRY.keys())
-                orch = self.orchestrator or JarvisRequestHandler.get_orchestrator()
-                curr_active = set(orch.get_active_symbols() if orch and hasattr(orch, "get_active_symbols") else (SETTINGS.trading.symbols or []))
-
-                if action == "ENABLE_ALL":
-                    if asset_class == "ALL":
-                        curr_active = set(all_universe)
-                    else:
-                        for s, spec in _REGISTRY.items():
-                            if spec.asset_class.upper() == asset_class:
-                                curr_active.add(s)
-                elif action == "DISABLE_ALL":
-                    if asset_class == "ALL":
-                        curr_active = set()
-                    else:
-                        for s, spec in _REGISTRY.items():
-                            if spec.asset_class.upper() == asset_class:
-                                curr_active.discard(s)
-                elif action == "SET" and isinstance(target_symbols, list):
-                    clean_targets = {str(s).strip().upper() for s in target_symbols if str(s).strip()}
-                    curr_active = clean_targets
-                elif action == "SET_AUTO_TUNE":
-                    from jarvis.config.settings import persist_auto_tune
-                    want = str(data.get("auto_tune", "")).strip().lower()
-                    if not persist_auto_tune(want):
-                        self._send_json({"status": "FAILED", "error": "auto_tune must be 'off' or 'dynamic'"}, status_code=400)
-                        return
-                    if orch is not None:
-                        orch._last_auto_tune_at = 0.0  # switching on runs it at the next watchdog tick
-                    self.state_manager._bump_version()
-                    self._send_json({"status": "SUCCESS", "action": action, "auto_tune": want})
-                    return
-                elif action == "AUTO_TUNE":
-                    from jarvis.intelligence.auto_tune_engine import AutoTuneEngine
-                    tune_mode = str(data.get("mode", "BALANCED")).strip().upper()
-                    target_class = str(data.get("asset_class", "ALL")).strip().upper()
-
-                    tune_result = AutoTuneEngine.tune_universe(
-                        orchestrator=orch,
-                        state_manager=self.state_manager,
-                        mt5_client=self.mt5_client,
-                        mode=tune_mode,
-                        asset_class=target_class
-                    )
-                    curr_active = set(tune_result["active_symbols"])
-                    new_active = sorted(list(curr_active))
-                    if orch is not None:
-                        tune_result.update(at=time.time(), trigger="manual",
-                                           changed=new_active != sorted(orch.get_active_symbols() if hasattr(orch, "get_active_symbols") else []))
-                        orch.last_auto_tune = tune_result
-                    if orch and hasattr(orch, "set_active_symbols"):
-                        orch.set_active_symbols(new_active, persist=True)
-                    else:
-                        from jarvis.config.settings import persist_allowed_symbols
-                        persist_allowed_symbols(new_active)
-
-                    self.state_manager._bump_version()
-                    self._send_json({
-                        "status": "SUCCESS",
-                        "action": action,
-                        "mode": tune_mode,
-                        "active_symbols": new_active,
-                        "active_count": len(new_active),
-                        "summary": tune_result.get("summary", ""),
-                        "details": tune_result.get("details", [])
-                    })
-                    return
-
-                new_active = sorted(list(curr_active))
-                if orch and hasattr(orch, "set_active_symbols"):
-                    orch.set_active_symbols(new_active, persist=True)
-                else:
-                    from jarvis.config.settings import persist_allowed_symbols
-                    persist_allowed_symbols(new_active)
-
-                self.state_manager._bump_version()
-                self._send_json({
-                    "status": "SUCCESS",
-                    "action": action,
-                    "active_symbols": new_active,
-                    "active_count": len(new_active)
-                })
-
+                self._post_action_batch_symbols(data)
             elif path == "/api/historical/download":
-                from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
-                sym = data.get("symbol", "XAUUSD").upper()
-                tf = data.get("timeframe", "H1").upper()
-                months = int(data.get("months", 6))
-                from datetime import datetime, timezone, timedelta
-                end = datetime.now(timezone.utc)
-                start = end - timedelta(days=months * 30)
-                res = HISTORICAL_DATA_ENGINE.download(sym, tf, start=start, end=end, force=data.get("force", False))
-                self._send_json(res)
+                self._post_historical_download(data)
             elif path == "/api/historical/replay":
-                from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
-                from jarvis.historical.replay_engine import MarketReplayEngine, RealisticExecutionSimulator
-                sym = data.get("symbol", "XAUUSD").upper()
-                tf = data.get("timeframe", "H1").upper()
-                bars = int(data.get("bars", 150))
-                df = HISTORICAL_DATA_ENGINE.get_market_data(sym, tf, num_bars=bars)
-                sim = RealisticExecutionSimulator()
-                engine = MarketReplayEngine(df, symbol=sym, timeframe=tf, simulator=sim)
-                def dummy_strat(b, h, s):
-                    pass
-                res = engine.run_replay(dummy_strat, start_idx=20)
-                self._send_json(res)
+                self._post_historical_replay(data)
             elif path == "/api/action/set_mode":
-                mode_str = data.get("mode", "PAPER").upper()
-                if mode_str == "LIVE":
-                    env_confirm = os.environ.get("JARVIS_CONFIRM_LIVE", "").strip().lower() in ("1", "true", "yes")
-                    payload_confirm = bool(data.get("confirm_live", False))
-                    if not (env_confirm or payload_confirm):
-                        self._send_json({
-                            "status": "FAILED",
-                            "error": "Switching to LIVE requires confirmation. Pass confirm_live=true or set JARVIS_CONFIRM_LIVE=1."
-                        }, status_code=403)
-                        return
-                try:
-                    mode = ExecutionMode(mode_str)
-                    if hasattr(self, "orchestrator") and self.orchestrator:
-                        res = self.orchestrator.apply_execution_mode(mode_str)
-                        self._send_json(
-                            res,
-                            status_code=200 if res.get("status") == "SUCCESS" else 409,
-                        )
-                        return
-                    self.state_manager.set_execution_mode(mode)
-                    self.mt5_client.mode = mode.value.lower()
-                    self._send_json({"status": "SUCCESS", "mode": mode.value})
-                except Exception as e:
-                    self._send_json({"status": "FAILED", "error": str(e)}, status_code=400)
+                self._post_action_set_mode(data)
             elif path == "/api/action/close_position":
-                ticket = int(data.get("ticket", 0))
-                if ticket <= 0:
-                    self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
-                    return
-                res = self.mt5_client.close_position(ticket)
-                # Re-sync positions in state manager immediately
-                fresh_pos = self.mt5_client.get_open_positions()
-                fresh_acc = self.mt5_client.get_account_snapshot()
-                self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
-                self._send_json(res)
+                self._post_action_close_position(data)
             elif path == "/api/action/close_all_positions":
-                results = self.mt5_client.close_all_positions()
-                fresh_pos = self.mt5_client.get_open_positions()
-                fresh_acc = self.mt5_client.get_account_snapshot()
-                self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
-                self._send_json({"status": "SUCCESS", "closed_count": len(results), "details": results})
+                self._post_action_close_all_positions()
             elif path == "/api/action/emergency_stop":
-                reason = str(data.get("reason") or "OPERATOR_EMERGENCY_STOP: Trading manually halted by user")
-                close_pos = bool(data.get("close_positions", False))
-                if hasattr(self, "orchestrator") and self.orchestrator:
-                    res = self.orchestrator.emergency_stop(reason=reason, close_positions=close_pos)
-                else:
-                    from jarvis.risk.circuit_breaker import CircuitBreaker
-                    cb = CircuitBreaker()
-                    cb.trip(reason)
-                    cancelled = self.mt5_client.cancel_all_pending_orders() if (hasattr(self, "mt5_client") and self.mt5_client) else []
-                    closed = self.mt5_client.close_all_positions() if (close_pos and hasattr(self, "mt5_client") and self.mt5_client) else []
-                    res = {"status": "SUCCESS", "circuit_breaker": "TRIPPED", "reason": reason, "orders_cancelled": len(cancelled), "positions_closed": len(closed)}
-                if close_pos and hasattr(self, "mt5_client") and self.mt5_client:
-                    fresh_pos = self.mt5_client.get_open_positions()
-                    fresh_acc = self.mt5_client.get_account_snapshot()
-                    self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
-                self._send_json(res)
+                self._post_action_emergency_stop(data)
             elif path in ("/api/action/resume_trading", "/api/action/reset_drawdown"):
-                if hasattr(self, "orchestrator") and self.orchestrator:
-                    res = self.orchestrator.resume_trading()
-                else:
-                    from jarvis.risk.circuit_breaker import CircuitBreaker
-                    cb = CircuitBreaker()
-                    cb.reset()
-                    res = {"status": "SUCCESS", "circuit_breaker": "RESET"}
-                self._send_json(res)
+                self._post_action_resume_trading()
             elif path == "/api/action/cancel_pending_order":
-                ticket = int(data.get("ticket", 0))
-                if ticket <= 0:
-                    self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
-                    return
-                res = self.mt5_client.cancel_pending_order(ticket)
-                self._send_json(res)
+                self._post_action_cancel_pending_order(data)
             elif path == "/api/action/place_pending_order":
-                sym = str(data.get("symbol", "") or "").strip().upper()
-                otype = str(data.get("order_type", data.get("type", "")) or "").strip().upper()
-                valid_types = {"BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP"}
-                if otype not in valid_types:
-                    self._send_json({"status": "FAILED", "error": f"order_type must be one of {sorted(valid_types)}"}, status_code=400)
-                    return
-                if not sym:
-                    self._send_json({"status": "FAILED", "error": "symbol is required"}, status_code=400)
-                    return
-                try:
-                    price = float(data.get("price", 0.0))
-                    lots = float(data.get("lots", data.get("volume", 0.01)))
-                except (TypeError, ValueError):
-                    self._send_json({"status": "FAILED", "error": "price and volume must be numbers"}, status_code=400)
-                    return
-                if not math.isfinite(price) or price <= 0:
-                    self._send_json({"status": "FAILED", "error": "a pending order needs a positive price"}, status_code=400)
-                    return
-                if not math.isfinite(lots) or lots <= 0:
-                    self._send_json({"status": "FAILED", "error": "volume must be a positive finite number"}, status_code=400)
-                    return
-                # A pending entry is a market order that fires later, so it must
-                # carry a protective stop for the same reason a market order does.
-                # Leaving it blank meant the eventual position had unbounded risk
-                # that no gate had measured.
-                sl = float(data.get("sl", data.get("sl_price", 0.0)) or 0.0)
-                tp = float(data.get("tp", data.get("tp_price", 0.0)) or 0.0)
-                if not (math.isfinite(sl) and sl > 0):
-                    self._send_json({
-                        "status": "FAILED",
-                        "error": "a pending entry requires a positive stop-loss (sl)",
-                    }, status_code=400)
-                    return
-                risk_err = self._validate_trade_risk(lots, symbol=sym, price=price, sl=sl)
-                if risk_err:
-                    self._send_json({"status": "FAILED", "reason": risk_err, "error": risk_err}, status_code=200)
-                    return
-                res = self.mt5_client.place_pending_order(
-                    symbol=sym,
-                    order_type=otype,
-                    price=price,
-                    volume=lots,
-                    sl_price=sl if math.isfinite(sl) and sl > 0 else 0.0,
-                    tp_price=tp if math.isfinite(tp) and tp > 0 else 0.0,
-                    comment=str(data.get("comment", "HMAlgo2_Pending"))[:26] or "HMAlgo2_Pending",
-                )
-                self._send_json(res)
+                self._post_action_place_pending_order(data)
             elif path == "/api/action/modify_pending_order":
-                ticket = int(data.get("ticket", 0) or 0)
-                if ticket <= 0:
-                    self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
-                    return
-
-                def _level(key: str, *aliases: str) -> Optional[float]:
-                    """None = leave alone; a number = set it (0 clears it)."""
-                    for k in (key,) + aliases:
-                        if k in data and data[k] not in (None, "", "null"):
-                            try:
-                                v = float(data[k])
-                            except (TypeError, ValueError):
-                                return None
-                            return v if math.isfinite(v) and v >= 0 else None
-                    return None
-
-                price = _level("price")
-                sl = _level("sl", "sl_price")
-                tp = _level("tp", "tp_price")
-                if price is None and sl is None and tp is None:
-                    self._send_json({"status": "FAILED", "error": "supply at least one of price, sl, tp"}, status_code=400)
-                    return
-                res = self.mt5_client.modify_pending_order(ticket, price=price, sl=sl, tp=tp)
-                self._send_json(res)
+                self._post_action_modify_pending_order(data)
             elif path in ("/api/action/manual_trade", "/api/action/place_order"):
-                sym = data.get("symbol", "XAUUSD")
-                action = data.get("action", data.get("order_type", data.get("side", "BUY"))).upper()
-                lots = float(data.get("lots", data.get("volume", 0.01)))
-                sl = float(data.get("sl", data.get("sl_price", 0.0)))
-                tp = float(data.get("tp", data.get("tp_price", 0.0)))
-                comment = data.get("comment", "HMAlgo2_ManualDesk")
-                current_price = float(data.get("price", data.get("current_price", 0.0)))
-                if action not in {"BUY", "SELL"}:
-                    self._send_json({"status": "FAILED", "error": "action must be BUY or SELL"}, status_code=400)
-                    return
-                if not math.isfinite(lots) or lots <= 0:
-                    self._send_json({"status": "FAILED", "error": "lots must be a positive finite number"}, status_code=400)
-                    return
-
-                # If sl <= 0 or tp <= 0, compute AI structural levels
-                if sl <= 0 or tp <= 0:
-                    try:
-                        from jarvis.intelligence.dynamic_levels import DYNAMIC_LEVELS_ENGINE
-                        ai_levels = DYNAMIC_LEVELS_ENGINE.calculate_manual_trade_levels(
-                            symbol=sym,
-                            action=action,
-                            current_price=current_price if current_price > 0 else None
-                        )
-                        if sl <= 0:
-                            sl = float(ai_levels.get("sl", 0.0))
-                        if tp <= 0:
-                            tp = float(ai_levels.get("tp", 0.0))
-                    except Exception as ex:
-                        logger.error(f"Error computing AI structural levels for {sym}: {ex}")
-                if not all(math.isfinite(v) and v > 0 for v in (sl, tp)):
-                    self._send_json({"status": "FAILED", "error": "Valid stop-loss and take-profit are required"}, status_code=400)
-                    return
-
-                risk_err = self._validate_trade_risk(
-                    lots,
-                    symbol=sym,
-                    price=current_price if current_price > 0 else None,
-                    sl=sl,
-                )
-                if risk_err:
-                    self._send_json({"status": "FAILED", "reason": risk_err, "error": risk_err}, status_code=200)
-                    return
-
-                # Operator override: verified in SHADOW only (never blocks) and journaled
-                # as origin=manual so manual orders are traceable next to the engine's.
-                _manual_trace = None
-                try:
-                    from types import SimpleNamespace as _NS
-                    from datetime import datetime as _dt, timezone as _tz
-                    from jarvis.risk import trade_guard as _tg
-                    from jarvis.observability import decision_journal as _dj
-                    _manual_trace = _dj.GateTrace(sym, "MANUAL", str(action).upper(), origin="manual")
-                    _acct = self.mt5_client.get_account_snapshot()
-                    _vres = _tg.verify_pre_send(_tg.PreSendContext(
-                        decision=_NS(symbol=sym, bias=str(action).upper(),
-                                     entry_price=float(current_price or 0.0) or float(sl),
-                                     stop_loss=float(sl), take_profit=float(tp), trade_style="MANUAL",
-                                     order_type="MARKET", timestamp=_dt.now(_tz.utc), dispatch_vetoes=[],
-                                     context=None),
-                        lots=float(lots), spec=self.mt5_client.get_symbol_trading_spec(sym) or {},
-                        tick=self.mt5_client.get_tick(sym) if hasattr(self.mt5_client, "get_tick") else None,
-                        positions=list(self.mt5_client.get_open_positions() or []),
-                        equity=float(getattr(_acct, "equity", 0.0) or 0.0), origin="manual"))
-                    _manual_trace.add("PRE_SEND_VERIFIER",
-                                      "PASS" if _vres["outcome"] == _tg.APPROVED else "SHADOW_REJECT",
-                                      "; ".join(f"{r['rule']}: {r['detail']}" for r in _vres["reasons"] if not r["ok"]),
-                                      ms=_vres["ms"])
-                except Exception as _mv_exc:
-                    logger.debug("manual-order shadow verification skipped: %s", _mv_exc)
-                res = self.mt5_client.send_market_order(
-                    symbol=sym,
-                    order_type=action,
-                    volume=lots,
-                    sl_price=sl,
-                    tp_price=tp,
-                    comment=comment,
-                    reference_price=current_price
-                )
-                if _manual_trace is not None:
-                    try:
-                        from jarvis.observability import decision_journal as _dj
-                        _dj.record_attempt(_manual_trace, status=(res or {}).get("status"),
-                                           ticket=(res or {}).get("ticket"), lots=lots)
-                    except Exception:
-                        pass
-                if res and res.get("status") in ("FILLED", "PARTIAL"):
-                    try:
-                        from jarvis.data.database import TRADE_DB
-                        TRADE_DB.log_trade(
-                            ticket=res.get("ticket", 0),
-                            symbol=sym,
-                            action=action,
-                            entry=float(res.get("price", 0.0)),
-                            sl=float(res.get("sl", sl) or sl),
-                            tp=float(res.get("tp", tp) or tp),
-                            volume=float(res.get("volume", lots) or lots),
-                            score=100.0,
-                            regime="MANUAL_EXECUTION",
-                            ev=0.0,
-                            executor="MANUAL_AI_ASSISTED",
-                            # D2: so the exit deal can find this row again.
-                            position_id=res.get("position_id"),
-                            # D1: the manual desk trades real money through the
-                            # same client; a fallback price must still be marked.
-                            origin=("synthetic" if res.get("is_fallback")
-                                    else ("paper" if self.mt5_client.mode == "paper"
-                                          else "broker")),
-                            # D1 (completed): the mode is a separate question
-                            # from the price. A fallback price on a live client
-                            # is still a live trade.
-                            execution_mode=(
-                                str(getattr(self.mt5_client, "mode", "") or "").lower()
-                                if str(getattr(self.mt5_client, "mode", "") or "").lower()
-                                in ("live", "paper", "demo") else "unknown"
-                            ),
-                        )
-                    except Exception as ex:
-                        logger.error(f"Error logging manual trade to DB: {ex}")
-
-                fresh_pos = self.mt5_client.get_open_positions()
-                fresh_acc = self.mt5_client.get_account_snapshot()
-                self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
-                self._send_json(res)
+                self._post_action_manual_trade(data)
             elif path in ("/api/action/news_refresh", "/api/news/refresh"):
-                from jarvis.market.news import GLOBAL_NEWS_ENGINE
-                open_pos = getattr(self.state_manager, "positions", []) if self.state_manager else []
-                # Wait on a REAL fetch (bounded), rather than asking a
-                # background thread to start and then reporting the old cache
-                # as "refreshed". 8s covers the feeds' 5-6s socket timeouts.
-                macro_state = GLOBAL_NEWS_ENGINE.get_unified_macro_state(
-                    open_positions=open_pos,
-                    force_refresh=True,
-                    calendar_max_wait=8.0,
-                    headlines_max_wait=5.0,
-                )
-                refreshed = bool(macro_state.get("calendar_refreshed"))
-                payload = {
-                    "status": "SUCCESS" if refreshed else "REFRESHING",
-                    "success": refreshed,
-                    "refreshed": refreshed,
-                    "macro_state": macro_state,
-                }
-                if not refreshed:
-                    payload["reason"] = (
-                        "The calendar feed did not answer within 8s; the "
-                        "previous snapshot is still on screen and a background "
-                        "refresh is running."
-                    )
-                self._send_json(payload)
+                self._post_action_news_refresh()
             elif path == "/api/action/set_manual_mode":
-                ticket_raw = data.get("ticket")
-                ticket = int(ticket_raw) if ticket_raw is not None and str(ticket_raw).strip() != "" else None
-                mode = str(data.get("mode", "AUTO_PILOT")).upper().strip()
-                if mode not in ("AUTO_PILOT", "TRAIL", "PROTECT_ONLY", "OFF"):
-                    self._send_json({"status": "FAILED", "reason": f"Invalid mode '{mode}'. Choose AUTO_PILOT, TRAIL, PROTECT_ONLY, or OFF", "success": False}, status_code=200)
-                    return
-
-                if hasattr(self, "orchestrator") and self.orchestrator and hasattr(self.orchestrator, "position_monitor") and self.orchestrator.position_monitor:
-                    applied_mode = self.orchestrator.position_monitor.set_manual_mode(ticket=ticket, mode=mode)
-                else:
-                    applied_mode = mode
-                if ticket is not None and self.state_manager:
-                    self.state_manager.enrich_position_telemetry(ticket, {"monitoring_mode": applied_mode})
-                self._send_json({"status": "SUCCESS", "ticket": ticket, "mode": applied_mode, "success": True})
+                self._post_action_set_manual_mode(data)
             else:
-                self.send_error(404, "Endpoint not found")
+                self._post_not_found()
         except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
             pass
         except Exception as e:
@@ -1977,6 +1637,572 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         finally:
             unbind(_bind_token)
             _request_timer.stop()
+
+    def _post_copilot_ask(self, data):
+        """POST /api/copilot/ask"""
+        query = data.get("query", "")
+        # The page tells us which instrument the trader is looking at so
+        # "why?" is answered about the chart on screen. Extra keys are
+        # ignored rather than rejected — this endpoint must stay usable
+        # from a one-line curl.
+        context = data.get("context") if isinstance(data.get("context"), dict) else None
+        # Conversation memory is per caller. A curl with no token and no
+        # local origin still gets the old stateless behaviour.
+        session_id = self._copilot_session_id()
+        from jarvis.ai import client as ai_client
+        if ai_client.get_provider() is not None:
+            from jarvis.ai import copilot as ai_copilot
+            ai = ai_copilot.ask(query, session_id=session_id, context=context)
+            self._send_json({"query": query, "response": ai["answer"], "session": bool(session_id),
+                             "provider": True, "ai": ai})
+            return
+        response_text = self.copilot.ask(query, context=context,
+                                         session_id=session_id)
+        # `session` and `provider` are additive: both front ends read
+        # `response` and nothing else. They exist so a caller can tell a
+        # stateless answer from a continued one without guessing.
+        self._send_json({
+            "query": query,
+            "response": response_text,
+            "session": bool(session_id),
+            "provider": bool(self.copilot.provider.available),
+        })
+
+    def _post_system_alerts_ack(self, data):
+        """POST /api/system-alerts/ack"""
+        # System (monitor/self-heal) alerts; /api/alerts/ack is for the user's market alert rules.
+        from jarvis.observability.alerting import ALERT_MANAGER
+        ids = data.get("ids") if isinstance(data.get("ids"), list) else [data.get("id")]
+        self._send_json({"acked": ALERT_MANAGER.acknowledge([str(i) for i in ids if i])})
+
+    def _post_ai_prefix(self, path, data):
+        """POST /api/ai/*, /api/alerts, /api/alerts/delete, /api/alerts/ack"""
+        self._ai_post(path, data)
+
+    def _post_action_auto_select_prefix(self, path, data):
+        """POST /api/action/auto-select, /api/backtest/*, /api/intelligence/*"""
+        from jarvis.api.intelligence_api import INTELLIGENCE
+        if not INTELLIGENCE.handle_post(path, data, self):
+            self.send_error(404, f"Intelligence API {path} not found")
+
+    def _post_action_toggle_safe_mode(self):
+        """POST /api/action/toggle_safe_mode"""
+        is_safe = self.state_manager.toggle_safe_mode()
+        self._send_json({"safe_mode": is_safe})
+
+    def _post_action_set_trade_style(self, data):
+        """POST /api/action/set_trade_style"""
+        style = str(data.get("trade_style", "SWING")).strip().upper()
+        if style not in ("ALL", "AUTO", "SCALP", "DAY_TRADING", "SWING", "H4_SWING", "D1_SWING"):
+            self._send_json({"status": "ERROR", "error": f"Unknown trade style {style!r}"}, 400)
+            return
+        self.state_manager.set_trade_style(style)
+        # Propagate to the LIVE orchestrator. This is the fix for a real
+        # bug: the old check was `hasattr(self, "orchestrator")` against
+        # an attribute that was never set, so it was always False and the
+        # selector silently changed nothing. The response now states
+        # whether the engine actually picked the change up.
+        applied = False
+        orch = self.orchestrator
+        if orch is not None:
+            try:
+                orch.trade_style = style
+                applied = True
+            except Exception as exc:
+                logger.warning(f"Could not apply trade_style to orchestrator: {exc}")
+        self._send_json({
+            "status": "SUCCESS",
+            "trade_style": style,
+            "applied_to_orchestrator": applied,
+            "orchestrator_attached": orch is not None,
+        })
+
+    def _post_action_toggle_symbol(self, data):
+        """POST /api/action/toggle_symbol"""
+        sym = str(data.get("symbol", "")).strip().upper()
+        enabled = bool(data.get("enabled", True))
+        if not sym:
+            self._send_json({"status": "FAILED", "error": "Symbol is required"}, status_code=400)
+            return
+        orch = self.orchestrator or JarvisRequestHandler.get_orchestrator()
+        if orch and hasattr(orch, "toggle_symbol"):
+            orch.toggle_symbol(sym, enabled, persist=True)
+            active_syms = orch.get_active_symbols()
+        else:
+            from jarvis.config.settings import persist_allowed_symbols
+            curr = set(SETTINGS.trading.symbols or [])
+            if enabled:
+                curr.add(sym)
+            else:
+                curr.discard(sym)
+            active_syms = sorted(list(curr))
+            persist_allowed_symbols(active_syms)
+
+        self.state_manager._bump_version()
+        self._send_json({
+            "status": "SUCCESS",
+            "symbol": sym,
+            "enabled": enabled,
+            "active_symbols": active_syms,
+            "active_count": len(active_syms)
+        })
+
+    def _post_action_batch_symbols(self, data):
+        """POST /api/action/batch_symbols"""
+        action = str(data.get("action", "")).strip().upper()
+        asset_class = str(data.get("asset_class", "ALL")).strip().upper()
+        target_symbols = data.get("symbols", None)
+
+        from jarvis.data.symbol_registry import _REGISTRY
+        all_universe = list(_REGISTRY.keys())
+        orch = self.orchestrator or JarvisRequestHandler.get_orchestrator()
+        curr_active = set(orch.get_active_symbols() if orch and hasattr(orch, "get_active_symbols") else (SETTINGS.trading.symbols or []))
+
+        if action == "ENABLE_ALL":
+            if asset_class == "ALL":
+                curr_active = set(all_universe)
+            else:
+                for s, spec in _REGISTRY.items():
+                    if spec.asset_class.upper() == asset_class:
+                        curr_active.add(s)
+        elif action == "DISABLE_ALL":
+            if asset_class == "ALL":
+                curr_active = set()
+            else:
+                for s, spec in _REGISTRY.items():
+                    if spec.asset_class.upper() == asset_class:
+                        curr_active.discard(s)
+        elif action == "SET" and isinstance(target_symbols, list):
+            clean_targets = {str(s).strip().upper() for s in target_symbols if str(s).strip()}
+            curr_active = clean_targets
+        elif action == "SET_AUTO_TUNE":
+            from jarvis.config.settings import persist_auto_tune
+            want = str(data.get("auto_tune", "")).strip().lower()
+            if not persist_auto_tune(want):
+                self._send_json({"status": "FAILED", "error": "auto_tune must be 'off' or 'dynamic'"}, status_code=400)
+                return
+            if orch is not None:
+                orch._last_auto_tune_at = 0.0  # switching on runs it at the next watchdog tick
+            self.state_manager._bump_version()
+            self._send_json({"status": "SUCCESS", "action": action, "auto_tune": want})
+            return
+        elif action == "AUTO_TUNE":
+            from jarvis.intelligence.auto_tune_engine import AutoTuneEngine
+            tune_mode = str(data.get("mode", "BALANCED")).strip().upper()
+            target_class = str(data.get("asset_class", "ALL")).strip().upper()
+
+            tune_result = AutoTuneEngine.tune_universe(
+                orchestrator=orch,
+                state_manager=self.state_manager,
+                mt5_client=self.mt5_client,
+                mode=tune_mode,
+                asset_class=target_class
+            )
+            curr_active = set(tune_result["active_symbols"])
+            new_active = sorted(list(curr_active))
+            if orch is not None:
+                tune_result.update(at=time.time(), trigger="manual",
+                                   changed=new_active != sorted(orch.get_active_symbols() if hasattr(orch, "get_active_symbols") else []))
+                orch.last_auto_tune = tune_result
+            if orch and hasattr(orch, "set_active_symbols"):
+                orch.set_active_symbols(new_active, persist=True)
+            else:
+                from jarvis.config.settings import persist_allowed_symbols
+                persist_allowed_symbols(new_active)
+
+            self.state_manager._bump_version()
+            self._send_json({
+                "status": "SUCCESS",
+                "action": action,
+                "mode": tune_mode,
+                "active_symbols": new_active,
+                "active_count": len(new_active),
+                "summary": tune_result.get("summary", ""),
+                "details": tune_result.get("details", [])
+            })
+            return
+
+        new_active = sorted(list(curr_active))
+        if orch and hasattr(orch, "set_active_symbols"):
+            orch.set_active_symbols(new_active, persist=True)
+        else:
+            from jarvis.config.settings import persist_allowed_symbols
+            persist_allowed_symbols(new_active)
+
+        self.state_manager._bump_version()
+        self._send_json({
+            "status": "SUCCESS",
+            "action": action,
+            "active_symbols": new_active,
+            "active_count": len(new_active)
+        })
+
+
+    def _post_historical_download(self, data):
+        """POST /api/historical/download"""
+        from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
+        sym = data.get("symbol", "XAUUSD").upper()
+        tf = data.get("timeframe", "H1").upper()
+        months = int(data.get("months", 6))
+        from datetime import datetime, timezone, timedelta
+        end = datetime.now(timezone.utc)
+        start = end - timedelta(days=months * 30)
+        res = HISTORICAL_DATA_ENGINE.download(sym, tf, start=start, end=end, force=data.get("force", False))
+        self._send_json(res)
+
+    def _post_historical_replay(self, data):
+        """POST /api/historical/replay"""
+        from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
+        from jarvis.historical.replay_engine import MarketReplayEngine, RealisticExecutionSimulator
+        sym = data.get("symbol", "XAUUSD").upper()
+        tf = data.get("timeframe", "H1").upper()
+        bars = int(data.get("bars", 150))
+        df = HISTORICAL_DATA_ENGINE.get_market_data(sym, tf, num_bars=bars)
+        sim = RealisticExecutionSimulator()
+        engine = MarketReplayEngine(df, symbol=sym, timeframe=tf, simulator=sim)
+        def dummy_strat(b, h, s):
+            pass
+        res = engine.run_replay(dummy_strat, start_idx=20)
+        self._send_json(res)
+
+    def _post_action_set_mode(self, data):
+        """POST /api/action/set_mode"""
+        mode_str = data.get("mode", "PAPER").upper()
+        if mode_str == "LIVE":
+            env_confirm = os.environ.get("JARVIS_CONFIRM_LIVE", "").strip().lower() in ("1", "true", "yes")
+            payload_confirm = bool(data.get("confirm_live", False))
+            if not (env_confirm or payload_confirm):
+                self._send_json({
+                    "status": "FAILED",
+                    "error": "Switching to LIVE requires confirmation. Pass confirm_live=true or set JARVIS_CONFIRM_LIVE=1."
+                }, status_code=403)
+                return
+        try:
+            mode = ExecutionMode(mode_str)
+            if hasattr(self, "orchestrator") and self.orchestrator:
+                res = self.orchestrator.apply_execution_mode(mode_str)
+                self._send_json(
+                    res,
+                    status_code=200 if res.get("status") == "SUCCESS" else 409,
+                )
+                return
+            self.state_manager.set_execution_mode(mode)
+            self.mt5_client.mode = mode.value.lower()
+            self._send_json({"status": "SUCCESS", "mode": mode.value})
+        except Exception as e:
+            self._send_json({"status": "FAILED", "error": str(e)}, status_code=400)
+
+    def _post_action_close_position(self, data):
+        """POST /api/action/close_position"""
+        ticket = int(data.get("ticket", 0))
+        if ticket <= 0:
+            self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
+            return
+        res = self.mt5_client.close_position(ticket)
+        # Re-sync positions in state manager immediately
+        fresh_pos = self.mt5_client.get_open_positions()
+        fresh_acc = self.mt5_client.get_account_snapshot()
+        self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
+        self._send_json(res)
+
+    def _post_action_close_all_positions(self):
+        """POST /api/action/close_all_positions"""
+        results = self.mt5_client.close_all_positions()
+        fresh_pos = self.mt5_client.get_open_positions()
+        fresh_acc = self.mt5_client.get_account_snapshot()
+        self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
+        self._send_json({"status": "SUCCESS", "closed_count": len(results), "details": results})
+
+    def _post_action_emergency_stop(self, data):
+        """POST /api/action/emergency_stop"""
+        reason = str(data.get("reason") or "OPERATOR_EMERGENCY_STOP: Trading manually halted by user")
+        close_pos = bool(data.get("close_positions", False))
+        if hasattr(self, "orchestrator") and self.orchestrator:
+            res = self.orchestrator.emergency_stop(reason=reason, close_positions=close_pos)
+        else:
+            from jarvis.risk.circuit_breaker import CircuitBreaker
+            cb = CircuitBreaker()
+            cb.trip(reason)
+            cancelled = self.mt5_client.cancel_all_pending_orders() if (hasattr(self, "mt5_client") and self.mt5_client) else []
+            closed = self.mt5_client.close_all_positions() if (close_pos and hasattr(self, "mt5_client") and self.mt5_client) else []
+            res = {"status": "SUCCESS", "circuit_breaker": "TRIPPED", "reason": reason, "orders_cancelled": len(cancelled), "positions_closed": len(closed)}
+        if close_pos and hasattr(self, "mt5_client") and self.mt5_client:
+            fresh_pos = self.mt5_client.get_open_positions()
+            fresh_acc = self.mt5_client.get_account_snapshot()
+            self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
+        self._send_json(res)
+
+    def _post_action_resume_trading(self):
+        """POST /api/action/resume_trading, /api/action/reset_drawdown"""
+        if hasattr(self, "orchestrator") and self.orchestrator:
+            res = self.orchestrator.resume_trading()
+        else:
+            from jarvis.risk.circuit_breaker import CircuitBreaker
+            cb = CircuitBreaker()
+            cb.reset()
+            res = {"status": "SUCCESS", "circuit_breaker": "RESET"}
+        self._send_json(res)
+
+    def _post_action_cancel_pending_order(self, data):
+        """POST /api/action/cancel_pending_order"""
+        ticket = int(data.get("ticket", 0))
+        if ticket <= 0:
+            self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
+            return
+        res = self.mt5_client.cancel_pending_order(ticket)
+        self._send_json(res)
+
+    def _post_action_place_pending_order(self, data):
+        """POST /api/action/place_pending_order"""
+        sym = str(data.get("symbol", "") or "").strip().upper()
+        otype = str(data.get("order_type", data.get("type", "")) or "").strip().upper()
+        valid_types = {"BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP"}
+        if otype not in valid_types:
+            self._send_json({"status": "FAILED", "error": f"order_type must be one of {sorted(valid_types)}"}, status_code=400)
+            return
+        if not sym:
+            self._send_json({"status": "FAILED", "error": "symbol is required"}, status_code=400)
+            return
+        try:
+            price = float(data.get("price", 0.0))
+            lots = float(data.get("lots", data.get("volume", 0.01)))
+        except (TypeError, ValueError):
+            self._send_json({"status": "FAILED", "error": "price and volume must be numbers"}, status_code=400)
+            return
+        if not math.isfinite(price) or price <= 0:
+            self._send_json({"status": "FAILED", "error": "a pending order needs a positive price"}, status_code=400)
+            return
+        if not math.isfinite(lots) or lots <= 0:
+            self._send_json({"status": "FAILED", "error": "volume must be a positive finite number"}, status_code=400)
+            return
+        # A pending entry is a market order that fires later, so it must
+        # carry a protective stop for the same reason a market order does.
+        # Leaving it blank meant the eventual position had unbounded risk
+        # that no gate had measured.
+        sl = float(data.get("sl", data.get("sl_price", 0.0)) or 0.0)
+        tp = float(data.get("tp", data.get("tp_price", 0.0)) or 0.0)
+        if not (math.isfinite(sl) and sl > 0):
+            self._send_json({
+                "status": "FAILED",
+                "error": "a pending entry requires a positive stop-loss (sl)",
+            }, status_code=400)
+            return
+        risk_err = self._validate_trade_risk(lots, symbol=sym, price=price, sl=sl)
+        if risk_err:
+            self._send_json({"status": "FAILED", "reason": risk_err, "error": risk_err}, status_code=200)
+            return
+        res = self.mt5_client.place_pending_order(
+            symbol=sym,
+            order_type=otype,
+            price=price,
+            volume=lots,
+            sl_price=sl if math.isfinite(sl) and sl > 0 else 0.0,
+            tp_price=tp if math.isfinite(tp) and tp > 0 else 0.0,
+            comment=str(data.get("comment", "HMAlgo2_Pending"))[:26] or "HMAlgo2_Pending",
+        )
+        self._send_json(res)
+
+    def _post_action_modify_pending_order(self, data):
+        """POST /api/action/modify_pending_order"""
+        ticket = int(data.get("ticket", 0) or 0)
+        if ticket <= 0:
+            self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
+            return
+
+        def _level(key: str, *aliases: str) -> Optional[float]:
+            """None = leave alone; a number = set it (0 clears it)."""
+            for k in (key,) + aliases:
+                if k in data and data[k] not in (None, "", "null"):
+                    try:
+                        v = float(data[k])
+                    except (TypeError, ValueError):
+                        return None
+                    return v if math.isfinite(v) and v >= 0 else None
+            return None
+
+        price = _level("price")
+        sl = _level("sl", "sl_price")
+        tp = _level("tp", "tp_price")
+        if price is None and sl is None and tp is None:
+            self._send_json({"status": "FAILED", "error": "supply at least one of price, sl, tp"}, status_code=400)
+            return
+        res = self.mt5_client.modify_pending_order(ticket, price=price, sl=sl, tp=tp)
+        self._send_json(res)
+
+    def _post_action_manual_trade(self, data):
+        """POST /api/action/manual_trade, /api/action/place_order"""
+        sym = data.get("symbol", "XAUUSD")
+        action = data.get("action", data.get("order_type", data.get("side", "BUY"))).upper()
+        lots = float(data.get("lots", data.get("volume", 0.01)))
+        sl = float(data.get("sl", data.get("sl_price", 0.0)))
+        tp = float(data.get("tp", data.get("tp_price", 0.0)))
+        comment = data.get("comment", "HMAlgo2_ManualDesk")
+        current_price = float(data.get("price", data.get("current_price", 0.0)))
+        if action not in {"BUY", "SELL"}:
+            self._send_json({"status": "FAILED", "error": "action must be BUY or SELL"}, status_code=400)
+            return
+        if not math.isfinite(lots) or lots <= 0:
+            self._send_json({"status": "FAILED", "error": "lots must be a positive finite number"}, status_code=400)
+            return
+
+        # If sl <= 0 or tp <= 0, compute AI structural levels
+        if sl <= 0 or tp <= 0:
+            try:
+                from jarvis.intelligence.dynamic_levels import DYNAMIC_LEVELS_ENGINE
+                ai_levels = DYNAMIC_LEVELS_ENGINE.calculate_manual_trade_levels(
+                    symbol=sym,
+                    action=action,
+                    current_price=current_price if current_price > 0 else None
+                )
+                if sl <= 0:
+                    sl = float(ai_levels.get("sl", 0.0))
+                if tp <= 0:
+                    tp = float(ai_levels.get("tp", 0.0))
+            except Exception as ex:
+                logger.error(f"Error computing AI structural levels for {sym}: {ex}")
+        if not all(math.isfinite(v) and v > 0 for v in (sl, tp)):
+            self._send_json({"status": "FAILED", "error": "Valid stop-loss and take-profit are required"}, status_code=400)
+            return
+
+        risk_err = self._validate_trade_risk(
+            lots,
+            symbol=sym,
+            price=current_price if current_price > 0 else None,
+            sl=sl,
+        )
+        if risk_err:
+            self._send_json({"status": "FAILED", "reason": risk_err, "error": risk_err}, status_code=200)
+            return
+
+        # Operator override: verified in SHADOW only (never blocks) and journaled
+        # as origin=manual so manual orders are traceable next to the engine's.
+        _manual_trace = None
+        try:
+            from types import SimpleNamespace as _NS
+            from datetime import datetime as _dt, timezone as _tz
+            from jarvis.risk import trade_guard as _tg
+            from jarvis.observability import decision_journal as _dj
+            _manual_trace = _dj.GateTrace(sym, "MANUAL", str(action).upper(), origin="manual")
+            _acct = self.mt5_client.get_account_snapshot()
+            _vres = _tg.verify_pre_send(_tg.PreSendContext(
+                decision=_NS(symbol=sym, bias=str(action).upper(),
+                             entry_price=float(current_price or 0.0) or float(sl),
+                             stop_loss=float(sl), take_profit=float(tp), trade_style="MANUAL",
+                             order_type="MARKET", timestamp=_dt.now(_tz.utc), dispatch_vetoes=[],
+                             context=None),
+                lots=float(lots), spec=self.mt5_client.get_symbol_trading_spec(sym) or {},
+                tick=self.mt5_client.get_tick(sym) if hasattr(self.mt5_client, "get_tick") else None,
+                positions=list(self.mt5_client.get_open_positions() or []),
+                equity=float(getattr(_acct, "equity", 0.0) or 0.0), origin="manual"))
+            _manual_trace.add("PRE_SEND_VERIFIER",
+                              "PASS" if _vres["outcome"] == _tg.APPROVED else "SHADOW_REJECT",
+                              "; ".join(f"{r['rule']}: {r['detail']}" for r in _vres["reasons"] if not r["ok"]),
+                              ms=_vres["ms"])
+        except Exception as _mv_exc:
+            logger.debug("manual-order shadow verification skipped: %s", _mv_exc)
+        res = self.mt5_client.send_market_order(
+            symbol=sym,
+            order_type=action,
+            volume=lots,
+            sl_price=sl,
+            tp_price=tp,
+            comment=comment,
+            reference_price=current_price
+        )
+        if _manual_trace is not None:
+            try:
+                from jarvis.observability import decision_journal as _dj
+                _dj.record_attempt(_manual_trace, status=(res or {}).get("status"),
+                                   ticket=(res or {}).get("ticket"), lots=lots)
+            except Exception:
+                pass
+        if res and res.get("status") in ("FILLED", "PARTIAL"):
+            try:
+                from jarvis.data.database import TRADE_DB
+                TRADE_DB.log_trade(
+                    ticket=res.get("ticket", 0),
+                    symbol=sym,
+                    action=action,
+                    entry=float(res.get("price", 0.0)),
+                    sl=float(res.get("sl", sl) or sl),
+                    tp=float(res.get("tp", tp) or tp),
+                    volume=float(res.get("volume", lots) or lots),
+                    score=100.0,
+                    regime="MANUAL_EXECUTION",
+                    ev=0.0,
+                    executor="MANUAL_AI_ASSISTED",
+                    # D2: so the exit deal can find this row again.
+                    position_id=res.get("position_id"),
+                    # D1: the manual desk trades real money through the
+                    # same client; a fallback price must still be marked.
+                    origin=("synthetic" if res.get("is_fallback")
+                            else ("paper" if self.mt5_client.mode == "paper"
+                                  else "broker")),
+                    # D1 (completed): the mode is a separate question
+                    # from the price. A fallback price on a live client
+                    # is still a live trade.
+                    execution_mode=(
+                        str(getattr(self.mt5_client, "mode", "") or "").lower()
+                        if str(getattr(self.mt5_client, "mode", "") or "").lower()
+                        in ("live", "paper", "demo") else "unknown"
+                    ),
+                )
+            except Exception as ex:
+                logger.error(f"Error logging manual trade to DB: {ex}")
+
+        fresh_pos = self.mt5_client.get_open_positions()
+        fresh_acc = self.mt5_client.get_account_snapshot()
+        self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
+        self._send_json(res)
+
+    def _post_action_news_refresh(self):
+        """POST /api/action/news_refresh, /api/news/refresh"""
+        from jarvis.market.news import GLOBAL_NEWS_ENGINE
+        open_pos = getattr(self.state_manager, "positions", []) if self.state_manager else []
+        # Wait on a REAL fetch (bounded), rather than asking a
+        # background thread to start and then reporting the old cache
+        # as "refreshed". 8s covers the feeds' 5-6s socket timeouts.
+        macro_state = GLOBAL_NEWS_ENGINE.get_unified_macro_state(
+            open_positions=open_pos,
+            force_refresh=True,
+            calendar_max_wait=8.0,
+            headlines_max_wait=5.0,
+        )
+        refreshed = bool(macro_state.get("calendar_refreshed"))
+        payload = {
+            "status": "SUCCESS" if refreshed else "REFRESHING",
+            "success": refreshed,
+            "refreshed": refreshed,
+            "macro_state": macro_state,
+        }
+        if not refreshed:
+            payload["reason"] = (
+                "The calendar feed did not answer within 8s; the "
+                "previous snapshot is still on screen and a background "
+                "refresh is running."
+            )
+        self._send_json(payload)
+
+    def _post_action_set_manual_mode(self, data):
+        """POST /api/action/set_manual_mode"""
+        ticket_raw = data.get("ticket")
+        ticket = int(ticket_raw) if ticket_raw is not None and str(ticket_raw).strip() != "" else None
+        mode = str(data.get("mode", "AUTO_PILOT")).upper().strip()
+        if mode not in ("AUTO_PILOT", "TRAIL", "PROTECT_ONLY", "OFF"):
+            self._send_json({"status": "FAILED", "reason": f"Invalid mode '{mode}'. Choose AUTO_PILOT, TRAIL, PROTECT_ONLY, or OFF", "success": False}, status_code=200)
+            return
+
+        if hasattr(self, "orchestrator") and self.orchestrator and hasattr(self.orchestrator, "position_monitor") and self.orchestrator.position_monitor:
+            applied_mode = self.orchestrator.position_monitor.set_manual_mode(ticket=ticket, mode=mode)
+        else:
+            applied_mode = mode
+        if ticket is not None and self.state_manager:
+            self.state_manager.enrich_position_telemetry(ticket, {"monitoring_mode": applied_mode})
+        self._send_json({"status": "SUCCESS", "ticket": ticket, "mode": applied_mode, "success": True})
+
+    def _post_not_found(self):
+        """POST: no route matched."""
+        self.send_error(404, "Endpoint not found")
 
     # Response headers applied to every JSON, HTML and static response.
     #
@@ -2044,6 +2270,22 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 "config": {"verifier": asdict(SETTINGS.verifier), "gates": asdict(SETTINGS.gates),
                            "forward_tests": asdict(SETTINGS.forward_tests), "monitor": asdict(SETTINGS.monitor)},
                 "maintenance": getattr(orch, "last_maintenance", None),
+            })
+        elif path == "/api/strategies":
+            from jarvis.forward_tests import modes as _modes
+            from jarvis.intelligence import allocator as _alloc
+            from jarvis.learning.model_registry import versions as _versions
+            reg = _versions("settings") or {}
+            hist = sorted(((v, i) for v, i in (reg.get("versions") or {}).items()),
+                          key=lambda x: (str(x[1].get("created", "")), int(str(x[0])[1:] or 0)), reverse=True)[:20]
+            self._send_json({
+                "modules": _modes.status(), "legacy": _modes.legacy_status(),
+                "valid_modes": list(_modes.VALID_MODES),
+                "allocator_validated": _alloc.VALIDATED,
+                "max_real_positions": int(getattr(SETTINGS.forward_tests, "max_real_positions", 0) or 0),
+                "settings_versions": [{"version": v, "active": v == reg.get("active"),
+                                       **{k: i.get(k) for k in ("created", "reason", "author", "status")}}
+                                      for v, i in hist],
             })
         elif path == "/api/gates/stats":
             from jarvis.observability.instruments import GATE_VERDICTS
@@ -2277,6 +2519,76 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         out = ai_copilot.ask(str(data.get("message", "")), session_id=self._ai_session(data), context=ctx, on_event=emit)
         emit("answer", out)
         emit("done", {})
+
+    # ── strategy modes (Phase C, reports/STYLE_REDESIGN_PREREG_2026-12-02.md) ──────────────────
+    def _actor(self) -> str:
+        user = self._get_auth_user() or {}
+        return str(user.get("username") or "unknown")
+
+    def _set_strategy_mode(self, data: Dict[str, Any]) -> None:
+        """{name, mode, confirm_unproven}: a module (gold_asia, ...) or a legacy style (legacy:SWING).
+        Real mode on a FAILED module or any legacy style needs confirm_unproven: true (HTTP 409 otherwise)."""
+        from jarvis.config import settings as _cfg
+        from jarvis.forward_tests import modes as _modes
+        from jarvis.learning.model_registry import audit
+        name = str(data.get("name", "")).strip()
+        mode = str(data.get("mode", "")).strip().lower()
+        confirm = data.get("confirm_unproven") is True
+        legacy = name.upper().startswith("LEGACY:")
+        style = name.split(":", 1)[1].upper() if legacy else ""
+        if legacy:
+            if style not in _cfg.LEGACY_STYLES or mode not in ("shadow", "real"):
+                self._send_json({"status": "ERROR", "error": f"legacy styles take shadow or real; got {name!r} {mode!r}"}, 400)
+                return
+            old = next(r["mode"] for r in _modes.legacy_status() if r["module"] == f"legacy:{style}")
+        else:
+            if name not in _modes.MODULES or mode not in _modes.VALID_MODES:
+                self._send_json({"status": "ERROR", "error": f"unknown module {name!r} or mode {mode!r}"}, 400)
+                return
+            old = _modes.module_mode(name)
+        unproven = legacy or _modes.GATE.get(name) != "PASSED"
+        if mode == "real" and unproven and not confirm:
+            self._send_json({"status": "CONFIRM_REQUIRED", "error": f"{name} failed the research gate; real mode "
+                             "risks money on an unproven rule. Resend with confirm_unproven: true."}, 409)
+            return
+        actor = self._actor()
+        ok = (_cfg.persist_legacy_dispatch(style, mode == "real", author=actor) if legacy
+              else _cfg.persist_strategy_mode(name, mode, author=actor))
+        if not ok:
+            self._send_json({"status": "ERROR", "error": "could not persist config/settings.json"}, 500)
+            return
+        if mode == "auto" and not legacy and old != "auto":
+            from jarvis.intelligence import allocator as _alloc
+            _alloc.start(name, was_real=(old == "real"), state_dir=_modes.STATE_DIR)  # starts where it was
+        audit("strategy_mode_changed", user=actor, name=name, old=old, new=mode, confirm_unproven=confirm)
+        self._send_json({"status": "SUCCESS", "name": name, "old": old, "mode": mode, "applied": True})
+
+    def _reset_kill_switch(self, data: Dict[str, Any]) -> None:
+        from jarvis.forward_tests import modes as _modes
+        from jarvis.learning.model_registry import audit
+        name = str(data.get("name", "")).strip()
+        st = _modes._kill_state(_modes.STATE_DIR)
+        if name not in st:
+            self._send_json({"status": "ERROR", "error": f"no tripped kill switch for {name!r}"}, 404)
+            return
+        was = st.pop(name)
+        tmp = os.path.join(_modes.STATE_DIR, _modes.KILL_FILE + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f, indent=1)
+        os.replace(tmp, os.path.join(_modes.STATE_DIR, _modes.KILL_FILE))
+        audit("kill_switch_reset", user=self._actor(), name=name, was=was)
+        self._send_json({"status": "SUCCESS", "name": name, "was": was})
+
+    def _rollback_settings(self, data: Dict[str, Any]) -> None:
+        from jarvis.config import settings as _cfg
+        version = str(data.get("version", "")).strip()
+        try:
+            _cfg.restore_settings_version(version, author=self._actor())
+        except KeyError:
+            self._send_json({"status": "ERROR", "error": f"no settings version {version!r}"}, 404)
+            return
+        self._send_json({"status": "SUCCESS", "version": version,
+                         "note": "strategy modes applied now; other settings in the file apply at the next restart"})
 
     def _send_json(self, data: Any, status_code: int = 200, cookies: Optional[list] = None):
         try:

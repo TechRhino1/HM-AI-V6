@@ -42,9 +42,16 @@ def test_oi_buildup_table(price, oi, label):
 
 
 def _fixture_analysis():
+    from datetime import datetime
+    from jarvis.markets.options.pricing import years_to_expiry
     fx = json.loads((Path(__file__).parent / "fixtures" / "nse_nifty_chain.json").read_text(encoding="utf-8"))
     chain = nse.parse_chain("NIFTY", fx["contract_info"], fx["v3"], fx["contract_info"]["expiryDates"][0], "h://x", True)
-    return chain, ca.analyse(chain)
+    # Price the chain at the moment it was captured (18-Nov-2026 11:11:12 IST), not at the wall clock:
+    # once the fixture's expiry has passed, time-to-expiry floors and the identities no longer hold.
+    captured = datetime(2026, 11, 18, 11, 11, 12, tzinfo=nse.IST)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(ca, "years_to_expiry", lambda e, now=None: years_to_expiry(e, now or captured))
+        return chain, ca.analyse(chain)
 
 
 def test_max_pain_minimises_writer_payout():

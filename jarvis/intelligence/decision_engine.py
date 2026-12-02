@@ -127,6 +127,71 @@ def _boosts_enabled() -> bool:
         return False  # unknown: reduce-only
 
 
+def _filter_candidates(candidates: List[str], regime_range: bool, regime_trend: bool,
+                       disabled: List[str], stand_down: bool) -> List[str]:
+    """Regime filter on the candidate strategies. Pure.
+
+    Blocks TREND_FOLLOWING/BREAKOUT in RANGE/COMPRESSION, RANGE_MEAN_REVERSION in trends, and every
+    strategy in trading.disabled_strategies (the code stays; the operator switched it off). When
+    everything is filtered, the legacy path forces TREND_PULLBACK; trading.stand_down_when_no_candidate
+    returns the empty list instead, which evaluate() reports as NO_STRATEGY (item 18).
+    """
+    off = {str(s).upper() for s in disabled}
+    out = [s for s in candidates
+           if s not in off
+           and not (regime_range and s in ("TREND_FOLLOWING", "BREAKOUT_EXPANSION"))
+           and not (regime_trend and s == "RANGE_MEAN_REVERSION")]
+    if not out and not stand_down and "TREND_PULLBACK" not in off:
+        out = ["TREND_PULLBACK"]
+    return out
+
+
+def spread_to_stop(spread_pips: float, pip_size: float, risk_dist: float) -> float:
+    """Round-trip spread as a fraction of the stop distance (both in price). Pure."""
+    return float(spread_pips) * float(pip_size) / risk_dist if risk_dist > 0 else float("inf")
+
+
+def _scalp_cost_cap(trade_style: str) -> float:
+    """trading.scalp_max_spread_to_stop for a SCALP decision, else 0 (gate off)."""
+    if "SCALP" not in str(trade_style or "").upper():
+        return 0.0
+    from jarvis.config.settings import SETTINGS
+    return float(getattr(SETTINGS.trading, "scalp_max_spread_to_stop", 0.0) or 0.0)
+
+
+def _probability_layer(calibrated_win_p: float, ml_win_p: float, honest_wr: Optional[float],
+                       honest_n: int, ml_steps: int, method: str = "bayes"):
+    """Base win probability -> (calibrated_win_p, final_win_p, loss_p). Pure; both methods journalled.
+
+    "bayes" (the behaviour before 2026-11-30): Bayes with the calibrated curve as the likelihood,
+    then a fixed 45/55 blend with the online model. "logodds" (item 16): a probability is not a
+    likelihood, so shrink toward the honest base rate in log-odds space, the curve's weight falling
+    as the base-rate sample grows; blend the online model 50/50 only after 100 trained trades.
+    loss_p is taken before the base-rate cap, as it always was.
+    """
+    if method == "logodds":
+        if honest_wr is not None and 0 < honest_wr < 1:
+            eps = 1e-6
+            p = min(1 - eps, max(eps, float(calibrated_win_p)))
+            b = min(1 - eps, max(eps, float(honest_wr)))
+            lo_b, lo_p = math.log(b / (1 - b)), math.log(p / (1 - p))
+            w = max(0.25, min(0.75, 50.0 / (float(honest_n or 0) + 50.0)))
+            calibrated_win_p = round(1.0 / (1.0 + math.exp(-(lo_b + w * (lo_p - lo_b)))), 4)
+        # training_steps starts at 10 (OnlineMLPredictor.__init__), so 110 = 100 trained trades.
+        final = round(0.5 * calibrated_win_p + 0.5 * ml_win_p, 4) if ml_steps >= 110 else round(calibrated_win_p, 4)
+    else:
+        if honest_wr is not None and 0 < honest_wr < 1:
+            prior, likelihood = honest_wr, calibrated_win_p
+            posterior = (prior * likelihood) / (prior * likelihood + (1 - prior) * (1 - likelihood))
+            calibrated_win_p = round(max(0.01, min(0.99, posterior)), 2)
+        final = round((0.45 * calibrated_win_p) + (0.55 * ml_win_p), 2)
+    final = max(0.01, min(0.99, final))
+    loss_p = round(1.0 - final, 2)
+    if honest_wr is not None and honest_n >= 20:
+        final = min(final, honest_wr + 0.05)  # cap at the honest base rate + 5%
+    return calibrated_win_p, final, loss_p
+
+
 def _bounded_bayesian_probability_update(
     current_p: float,
     boost: float,
@@ -688,23 +753,16 @@ class DecisionEngine:
         # i.e. logit(post) = logit(prior) + logit(cal) - logit(0.5): correct when the curve is
         # neutral at 0.5, which the hand-set curve is (it is not anchored to the live base rate;
         # refitting it from the journal is the fix, not changing this update).
-        if honest_wr is not None and honest_wr > 0 and honest_wr < 1:
-            prior = honest_wr
-            likelihood = calibrated_win_p
-            posterior = (prior * likelihood) / (prior * likelihood + (1 - prior) * (1 - likelihood))
-            calibrated_win_p = round(max(0.01, min(0.99, posterior)), 2)
-
-        # Blend with ML predictor (neutral in offline mode)
-        final_win_p = round((0.45 * calibrated_win_p) + (0.55 * ml_win_p), 2)
-        final_win_p = max(0.01, min(0.99, final_win_p))
-        loss_p = round(1.0 - final_win_p, 2)
-
-        # Cap final_win_p at honest base rate + 5% margin (prevents overstatement)
-        if honest_base_rate is not None and hbr.n >= 20:
-            cap = honest_wr + 0.05
-            if final_win_p > cap:
-                final_win_p = cap
-                logger.debug(f"[{context.symbol}] final_win_p capped at honest base rate + 5%: {cap:.2f}")
+        # Both methods run on every decision; trading.probability_layer picks the one used, and the
+        # pair is journalled so tools/probability_layer_brier.py can compare them on closed trades.
+        from jarvis.config.settings import SETTINGS
+        _n = int(getattr(honest_base_rate, "n", 0) or 0)
+        _steps = int(getattr(self.ml_predictor, "training_steps", 0) or 0)
+        _layers = {m: _probability_layer(calibrated_win_p, ml_win_p, honest_wr, _n, _steps, m)
+                   for m in ("bayes", "logodds")}
+        prob_layer = {f"win_p_{m}": round(float(v[1]), 4) for m, v in _layers.items()}
+        calibrated_win_p, final_win_p, loss_p = _layers[
+            "logodds" if getattr(SETTINGS.trading, "probability_layer", "bayes") == "logodds" else "bayes"]
 
         # --- Measured counterpart logging ---
         honest_base_rate = None
@@ -727,7 +785,7 @@ class DecisionEngine:
         contract_size = spec.contract_size
         
         if tentative_bias not in ["BUY", "SELL"]:
-            return final_win_p, loss_p, 0.0, hypotheses, calibrated_win_p, honest_base_rate, raw_prob
+            return final_win_p, loss_p, 0.0, hypotheses, calibrated_win_p, honest_base_rate, raw_prob, prob_layer
 
         est_lots = max(0.01, planned_risk_dollars / (max(risk_dist, 1e-4) * contract_size))
         pip_val_per_lot = spec.pip_value_per_lot
@@ -737,7 +795,7 @@ class DecisionEngine:
         ev_dollars = (final_win_p * planned_win_dollars) - (loss_p * planned_risk_dollars) - spread_cost - expected_slippage
         ev_dollars = round(float(ev_dollars), 2)
         ev_r = round(float(ev_dollars / max(planned_risk_dollars, 0.50)), 2)
-        return final_win_p, loss_p, ev_r, hypotheses, calibrated_win_p, honest_base_rate, raw_prob
+        return final_win_p, loss_p, ev_r, hypotheses, calibrated_win_p, honest_base_rate, raw_prob, prob_layer
 
     def _apply_quality_gate(
         self,
@@ -779,6 +837,109 @@ class DecisionEngine:
         is_index_asset = getattr(spec, "asset_class", "") == "INDEX" or any(k in sym_name for k in ["US500", "NAS100", "US30", "SPX", "NDX", "DJ30", "DJI", "DOW", "GER40", "UK100"])
         is_oil_asset = any(k in sym_name for k in ["WTI", "OIL", "CRUDE"])
 
+        (confluence_count, required_win_p, t_style_check, min_score, min_rr,
+         min_sl_atr_mult, max_spread) = self._gate_thresholds(
+            context, spec, spread, rr_ratio, is_fx, is_gold, is_crypto, is_jpy, is_micro_mode,
+            current_drawdown_pct, regime, trade_style, ev, sym_name, is_index_asset
+        )
+
+        (mtf_align, macro_bias, is_validated_reversal, d1_anchor_bias,
+         mtf_counter_trend, regime_trend_consistent, is_exhausted) = self._gate_direction_guards(
+            context, tentative_bias, strategy, ai_score, rr_ratio, t_style_check, regime
+        )
+
+        is_mkt_open, is_of_trap, is_prime_session_valid = self._gate_session_and_index(
+            context, tentative_bias, is_index_asset, sym_name, is_crypto, spread, spec, t_style_check,
+            ai_score, is_metal, is_oil_asset, is_jpy, is_micro_mode
+        )
+
+        (gold_trend_following_valid, crypto_macro_trend_valid,
+         forex_breakout_valid, index_counter_trend_valid,
+         low_beta_fx_macro_valid, jpy_momentum_valid, sol_confluence_valid,
+         us30_confluence_valid, order_flow_aligned, strategy_viable,
+         commodity_macro_valid) = self._gate_symbol_vetoes(
+            strategy, context, is_gold, tentative_bias, macro_bias, d1_anchor_bias, is_validated_reversal,
+            is_crypto, confluence_count, ai_score, t_style_check, sym_name, regime, calibrated_win_p,
+            is_index_asset, mtf_align, is_jpy, required_win_p, of_res, is_oil_asset
+        )
+
+        # Institutional Quality Gate Matrix
+        regime_viable = regime.primary_regime != MarketRegime.EVENT_RISK
+        if regime.primary_regime == MarketRegime.WEAK_TREND:
+            if not (ai_score >= 80.0 and calibrated_win_p >= 0.60):
+                regime_viable = False
+
+        # Honest base rate gate (Phase 1): final_win_p must align with honest base rate (>= 50% and within tolerance)
+        honest_base_rate_ok = True
+        honest_base_rate_info = ""
+        if honest_base_rate is not None and isinstance(honest_base_rate, HonestBaseRate):
+            hbr = honest_base_rate
+            if hbr.n >= 10:
+                # Dynamic floor based on breakeven hurdle for the target risk:reward
+                be_hurdle = 1.0 / (1.0 + max(1.0, rr_ratio))
+                min_wr = max(be_hurdle, hbr.win_rate - 0.05)
+                honest_base_rate_ok = final_win_p >= min_wr
+                if not honest_base_rate_ok:
+                    logger.warning(f"[{context.symbol}] Honest base rate gate FAILED: final_win_p={final_win_p:.2f} < min_honest_wr={min_wr:.2f} (honest wr={hbr.win_rate:.1%}, n={hbr.n}, be_hurdle={be_hurdle:.2f})")
+            else:
+                logger.debug(f"[{context.symbol}] Honest base rate n={hbr.n} < 10, gate skipped")
+        else:
+            logger.debug(f"[{context.symbol}] No honest base rate available, gate skipped")
+
+        gate_checks = {
+            "Market Session Open": is_mkt_open,
+            "Drawdown Safety Guard": current_drawdown_pct <= 10.0,
+            "Regime Viability": regime_viable,
+            "Regime Trend Consistency": regime_trend_consistent,
+            "Directional Bias": tentative_bias in ["BUY", "SELL"],
+            "Strategy Viable": strategy_viable,
+            "Strategy Triggered": strategy_triggered,
+            "Risk/Reward >= 1.5": rr_ratio >= min_rr,
+            "Positive Expected Value": (
+                (ev_dollars if ev_dollars is not None else (ev * planned_risk_dollars if planned_risk_dollars > 0 and ev < 10.0 else ev)) >= effective_min_ev
+                and ev > 0.02
+            ) if strategy_triggered else True,
+            "Spread Protection": spread <= max_spread and not context.volatility.is_excessive_spread,
+            "Volatility Spike Circuit Breaker": not getattr(context.volatility, "volatility_spike_breaker", False),
+            "AI Multi-Score Gate": ai_score >= min_score,
+            "Devil Adversarial Guard": devil_gate_passes(devil_report, context.symbol, ai_score, self.max_devil_penalty),
+            "Calibrated Win Prob >= 50%": calibrated_win_p >= (required_win_p - 0.005),
+            "Valid Stop Loss Distance": risk_dist >= (context.volatility.atr * min_sl_atr_mult),
+            "Premium/Discount Alignment": premium_discount_valid,
+            "No Active Macro Shock": regime.primary_regime != MarketRegime.EVENT_RISK,
+            "Order Flow Momentum": abs(context.momentum.trend_score) >= 10 or context.structure.bos or context.liquidity.sweep_detected,
+            "Order Flow Alignment": order_flow_aligned,
+            "Macro MTF Alignment": not mtf_counter_trend,
+            "Trend Not Exhausted": not is_exhausted,
+            "No Order Flow Absorption Trap": not is_of_trap,
+            "Forex Prime Session": is_prime_session_valid,
+            "Gold Session Window": (is_prime_session_valid if is_gold else True),
+            "Gold Trend Following Alignment": gold_trend_following_valid,
+            "Commodity Macro Alignment": commodity_macro_valid,
+            "Crypto Macro Trend Filter": crypto_macro_trend_valid,
+            "Forex Breakout Guard": forex_breakout_valid,
+            "Index Trend Alignment": index_counter_trend_valid,
+            "Low-Beta FX Macro Alignment": low_beta_fx_macro_valid,
+            "JPY Momentum Guard": jpy_momentum_valid,
+            "SOL Confluence Guard": sol_confluence_valid,
+            "US30 Confluence Guard": us30_confluence_valid,
+            "Margin Capacity Limit": account_balance >= 10.0 and planned_risk_dollars > 0,
+            "Honest Base Rate + 5%": honest_base_rate_ok,
+        }
+        _cost_cap = _scalp_cost_cap(trade_style)
+        if _cost_cap > 0:
+            gate_checks["SCALP Spread/Stop Cost"] = spread_to_stop(spread, spec.pip_size, risk_dist) <= _cost_cap
+
+        failing_reasons = [name for name, passed in gate_checks.items() if not passed]
+        gate_passed = len(failing_reasons) == 0
+
+        return TradeQualityGateResult(passed=gate_passed, checks=gate_checks, failing_reasons=failing_reasons)
+
+    def _gate_thresholds(
+        self, context, spec, spread, rr_ratio, is_fx, is_gold, is_crypto, is_jpy, is_micro_mode,
+        current_drawdown_pct, regime, trade_style, ev, sym_name, is_index_asset
+    ):
+        """Gates 1-3: confluence count, Kelly win-probability hurdle, AI minimum score, R:R / SL minimums."""
         # 1. Dynamic Confluence Count
         confluence_count = 0
         if bool(getattr(context.structure, "bos", False)):
@@ -914,7 +1075,12 @@ class DecisionEngine:
             min_score = max(min_score, 68.0)
         elif "BTC" in sym_name:
             min_score = max(min_score, 72.0)
+        return confluence_count, required_win_p, t_style_check, min_score, min_rr, min_sl_atr_mult, max_spread
 
+    def _gate_direction_guards(
+        self, context, tentative_bias, strategy, ai_score, rr_ratio, t_style_check, regime
+    ):
+        """Gates 4-5: MTF / regime counter-trend guards, validated reversal, RSI exhaustion."""
         # 4. Adaptive Macro MTF Confluence Guard (Zero Unvalidated Counter-Trend Trades)
         mtf_align = getattr(context, "mtf_alignment", {}) if isinstance(getattr(context, "mtf_alignment", {}), dict) else {}
         mom_ts = float(getattr(context.momentum, "trend_score", 0.0)) if hasattr(context, "momentum") else 0.0
@@ -1044,7 +1210,16 @@ class DecisionEngine:
         elif tentative_bias == "SELL" and rsi_val < rsi_lower:
             if has_bull_div or has_counter_choch or not is_expansion_reg:
                 is_exhausted = True
+        return (
+            mtf_align, macro_bias, is_validated_reversal, d1_anchor_bias, mtf_counter_trend,
+            regime_trend_consistent, is_exhausted
+        )
 
+    def _gate_session_and_index(
+        self, context, tentative_bias, is_index_asset, sym_name, is_crypto, spread, spec, t_style_check,
+        ai_score, is_metal, is_oil_asset, is_jpy, is_micro_mode
+    ):
+        """Market status, order-flow trap, killzone and the index session rules."""
         from jarvis.market.sessions import SessionEngine
         mkt_status = SessionEngine.get_market_trading_status(context.symbol, dt=getattr(context, "timestamp", None))
         is_mkt_open = mkt_status.get("is_open", True)
@@ -1124,7 +1299,14 @@ class DecisionEngine:
                     or _scalp_ok
                     or (spread <= spec.typical_spread_pips * 1.5 and ai_score >= 65.0)
                 )
+        return is_mkt_open, is_of_trap, is_prime_session_valid
 
+    def _gate_symbol_vetoes(
+        self, strategy, context, is_gold, tentative_bias, macro_bias, d1_anchor_bias, is_validated_reversal,
+        is_crypto, confluence_count, ai_score, t_style_check, sym_name, regime, calibrated_win_p,
+        is_index_asset, mtf_align, is_jpy, required_win_p, of_res, is_oil_asset
+    ):
+        """Gates 6-16: per-asset vetoes (gold, crypto, FX, index, JPY, ...), order flow, strategy viability."""
         # 6. Gold (XAUUSD) Directional Trend & Momentum Immunity Guard
         gold_trend_following_valid = True
         effective_strat = strategy or getattr(context, "strategy", "")
@@ -1350,75 +1532,11 @@ class DecisionEngine:
             elif tentative_bias == "BUY":
                 if (d1_b == "BEARISH" or macro_bias == "BEARISH" or ts_v <= -20.0) and not is_valid_reversal:
                     commodity_macro_valid = False
-
-        # Institutional Quality Gate Matrix
-        regime_viable = regime.primary_regime != MarketRegime.EVENT_RISK
-        if regime.primary_regime == MarketRegime.WEAK_TREND:
-            if not (ai_score >= 80.0 and calibrated_win_p >= 0.60):
-                regime_viable = False
-
-        # Honest base rate gate (Phase 1): final_win_p must align with honest base rate (>= 50% and within tolerance)
-        honest_base_rate_ok = True
-        honest_base_rate_info = ""
-        if honest_base_rate is not None and isinstance(honest_base_rate, HonestBaseRate):
-            hbr = honest_base_rate
-            if hbr.n >= 10:
-                # Dynamic floor based on breakeven hurdle for the target risk:reward
-                be_hurdle = 1.0 / (1.0 + max(1.0, rr_ratio))
-                min_wr = max(be_hurdle, hbr.win_rate - 0.05)
-                honest_base_rate_ok = final_win_p >= min_wr
-                if not honest_base_rate_ok:
-                    logger.warning(f"[{context.symbol}] Honest base rate gate FAILED: final_win_p={final_win_p:.2f} < min_honest_wr={min_wr:.2f} (honest wr={hbr.win_rate:.1%}, n={hbr.n}, be_hurdle={be_hurdle:.2f})")
-            else:
-                logger.debug(f"[{context.symbol}] Honest base rate n={hbr.n} < 10, gate skipped")
-        else:
-            logger.debug(f"[{context.symbol}] No honest base rate available, gate skipped")
-
-        gate_checks = {
-            "Market Session Open": is_mkt_open,
-            "Drawdown Safety Guard": current_drawdown_pct <= 10.0,
-            "Regime Viability": regime_viable,
-            "Regime Trend Consistency": regime_trend_consistent,
-            "Directional Bias": tentative_bias in ["BUY", "SELL"],
-            "Strategy Viable": strategy_viable,
-            "Strategy Triggered": strategy_triggered,
-            "Risk/Reward >= 1.5": rr_ratio >= min_rr,
-            "Positive Expected Value": (
-                (ev_dollars if ev_dollars is not None else (ev * planned_risk_dollars if planned_risk_dollars > 0 and ev < 10.0 else ev)) >= effective_min_ev
-                and ev > 0.02
-            ) if strategy_triggered else True,
-            "Spread Protection": spread <= max_spread and not context.volatility.is_excessive_spread,
-            "Volatility Spike Circuit Breaker": not getattr(context.volatility, "volatility_spike_breaker", False),
-            "AI Multi-Score Gate": ai_score >= min_score,
-            "Devil Adversarial Guard": devil_gate_passes(devil_report, context.symbol, ai_score, self.max_devil_penalty),
-            "Calibrated Win Prob >= 50%": calibrated_win_p >= (required_win_p - 0.005),
-            "Valid Stop Loss Distance": risk_dist >= (context.volatility.atr * min_sl_atr_mult),
-            "Premium/Discount Alignment": premium_discount_valid,
-            "No Active Macro Shock": regime.primary_regime != MarketRegime.EVENT_RISK,
-            "Order Flow Momentum": abs(context.momentum.trend_score) >= 10 or context.structure.bos or context.liquidity.sweep_detected,
-            "Order Flow Alignment": order_flow_aligned,
-            "Macro MTF Alignment": not mtf_counter_trend,
-            "Trend Not Exhausted": not is_exhausted,
-            "No Order Flow Absorption Trap": not is_of_trap,
-            "Forex Prime Session": is_prime_session_valid,
-            "Gold Session Window": (is_prime_session_valid if is_gold else True),
-            "Gold Trend Following Alignment": gold_trend_following_valid,
-            "Commodity Macro Alignment": commodity_macro_valid,
-            "Crypto Macro Trend Filter": crypto_macro_trend_valid,
-            "Forex Breakout Guard": forex_breakout_valid,
-            "Index Trend Alignment": index_counter_trend_valid,
-            "Low-Beta FX Macro Alignment": low_beta_fx_macro_valid,
-            "JPY Momentum Guard": jpy_momentum_valid,
-            "SOL Confluence Guard": sol_confluence_valid,
-            "US30 Confluence Guard": us30_confluence_valid,
-            "Margin Capacity Limit": account_balance >= 10.0 and planned_risk_dollars > 0,
-            "Honest Base Rate + 5%": honest_base_rate_ok,
-        }
-
-        failing_reasons = [name for name, passed in gate_checks.items() if not passed]
-        gate_passed = len(failing_reasons) == 0
-
-        return TradeQualityGateResult(passed=gate_passed, checks=gate_checks, failing_reasons=failing_reasons)
+        return (
+            gold_trend_following_valid, crypto_macro_trend_valid, forex_breakout_valid,
+            index_counter_trend_valid, low_beta_fx_macro_valid, jpy_momentum_valid, sol_confluence_valid,
+            us30_confluence_valid, order_flow_aligned, strategy_viable, commodity_macro_valid
+        )
 
     def _blended_ai_score(self, analyst_reports: Dict[str, AnalystReport],
                           symbol: str = "") -> float:
@@ -1743,10 +1861,112 @@ class DecisionEngine:
         # output (blended with the ML predictor, then boosted and penalised through
         # lines below), so fitting on it is fitting on the calibrator's own output.
         (final_win_p, loss_p, ev, hypotheses, calibrated_win_p,
-         honest_base_rate, raw_prob) = self._compute_blended_probability(
+         honest_base_rate, raw_prob, prob_layer) = self._compute_blended_probability(
             context, regime, analyst_reports, devil_report, tentative_bias, rr_ratio, risk_dist, account_balance, risk_per_trade_pct
         )
         
+        (pattern_memory, calibrated_win_p, final_win_p, ai_score,
+         is_micro_mode, _dissection_score, _dissection_tier,
+         _master_score, _master_tier, t_style, _min_confluence,
+         master_confluence_valid) = self._phase_probability_adjustments(
+            regime, context, calibrated_win_p, final_win_p, ai_score, style, account_balance, tentative_bias,
+            of_res, rr_ratio, ev, mtf_data
+        )
+
+
+        (_risk_dollars, _spread_cost, _slippage, is_gold_asset, _ev_rr,
+         strategy_triggered, best_strategy, final_win_p, loss_p, ev,
+         ev_dollars) = self._phase_select_strategy_by_ev(
+            strategy_probs, regime, context, t_style, account_balance, risk_per_trade_pct, risk_dist,
+            rr_ratio, final_win_p, style, is_micro_mode
+        )
+
+        (trend_score_val, quality_gate, mkt_status, is_mkt_open,
+         gate_passed, failing_reasons, meta_label_prob, softened_gates,
+         gate_policy_decision, calibrated_win_p, scalp_res, sl_price,
+         risk_dist, tp1_price, tp2_price, tp3_price, tp_price, rr_ratio) = self._phase_post_selection_gates(
+            context, tentative_bias, best_strategy, account_balance, risk_per_trade_pct, regime,
+            devil_report, ai_score, rr_ratio, ev, final_win_p, current_drawdown_pct, calibrated_win_p,
+            risk_dist, of_res, strategy_triggered, style, ev_dollars, honest_base_rate,
+            master_confluence_valid, _master_score, _min_confluence, recent_candles, entry_price, mtf_data,
+            sl_price, tp1_price, tp3_price, tp_price, tp2_price
+        )
+
+        (decision_action, waiting_reasons, rejection_reasons, bull_case,
+         bear_case, probabilities) = self._phase_decision_and_reasons(
+            is_mkt_open, gate_passed, tentative_bias, scalp_res, failing_reasons, quality_gate,
+            gate_policy_decision, softened_gates, mkt_status, calibrated_win_p, context, rr_ratio, ai_score,
+            ev, ev_dollars, regime, devil_report, analyst_reports, loss_p, hypotheses
+        )
+
+        (tp_dist, runner_trail_distance_atr, order_type_decision,
+         entry_price, sl_price, tp_price, tp1_price, tp2_price,
+         tp3_price, first_target_price, gate_passed,
+         gate_policy_decision, decision_action, risk_dist, rr_ratio,
+         ev, ev_dollars) = self._phase_order_type_and_geometry(
+            tp_price, entry_price, context, best_strategy, tentative_bias, trend_score_val, is_gold_asset,
+            style, sl_price, tp1_price, tp2_price, tp3_price, first_target_price, risk_dist, is_micro_mode,
+            regime, gate_passed, gate_policy_decision, decision_action, rejection_reasons, failing_reasons,
+            threat_lvl, _ev_rr, strategy_triggered, _spread_cost, _slippage, _risk_dollars, ev, final_win_p,
+            ev_dollars
+        )
+
+        return DecisionObject(
+            symbol=context.symbol,
+            timestamp=datetime.now(timezone.utc),
+            regime=regime,
+            bias=tentative_bias,
+            probabilities=probabilities,
+            strategy=best_strategy,
+            trade_style=style,
+            order_type=order_type_decision,
+            entry_price=entry_price,
+            stop_loss=sl_price,
+            take_profit=tp_price,
+            tp1_price=tp1_price,
+            tp2_price=tp2_price,
+            tp3_price=tp3_price,
+            as_limit_price=as_limit_price,
+            fallback_rung=getattr(self, "current_fallback_rung", "RUN"),
+            first_target_price=first_target_price,
+            first_target_volume_pct=first_target_volume_pct,
+            runner_trail_distance_atr=runner_trail_distance_atr,
+            sl_distance=risk_dist,
+            tp_distance=tp_dist,
+            risk_reward_ratio=rr_ratio,
+            calculated_risk_percent=round(risk_per_trade_pct * devil_report.invalidation_risk_coefficient, 2),
+            expected_value=ev,
+            expected_value_dollars=ev_dollars,
+            model_confidence=calibrated_win_p,
+            raw_win_prob=round(float(raw_prob), 4),
+            probability_layer=prob_layer,
+            ai_score=round(float(ai_score), 1),
+            adversarial_penalty=devil_report.penalty_score,
+            invalidation_levels=hypotheses.invalidation_criteria,
+            bull_case=bull_case[:4],
+            bear_case=bear_case[:4],
+            risk_factors=devil_report.threats_detected[:4],
+            quality_gate=quality_gate,
+            waiting_reasons=waiting_reasons,
+            rejection_reasons=rejection_reasons,
+            decision=decision_action,
+            honest_base_rate=(honest_base_rate.as_dict() if honest_base_rate is not None else None),
+            execution_authorized=gate_passed,
+            context=context,
+            pattern_sample_size=pattern_memory.get("sample_size", 0) if "pattern_memory" in locals() and pattern_memory else 0,
+            meta_label_prob=meta_label_prob,
+            gate_policy_decision=gate_policy_decision,
+            dissection_score=locals().get("_dissection_score", 0.0),
+            dissection_tier=locals().get("_dissection_tier", "UNKNOWN"),
+            master_confluence_score=locals().get("_master_score", 0.0),
+            master_confluence_tier=locals().get("_master_tier", "UNKNOWN")
+        )
+
+    def _phase_probability_adjustments(
+        self, regime, context, calibrated_win_p, final_win_p, ai_score, style, account_balance,
+        tentative_bias, of_res, rr_ratio, ev, mtf_data
+    ):
+        """Steps 1-4.8: win-probability adjustments (memory, news, MTF, flow, confluence, FVG/OB)."""
         # 1. Apply Empirical Trade Pattern Memory Feedback (B1-WIRING)
         regime_str = regime.primary_regime.value if regime and hasattr(regime, "primary_regime") else "GLOBAL"
         session_str = context.session.current_session if context.session else "UNKNOWN"
@@ -1967,8 +2187,16 @@ class DecisionEngine:
                         logger.info(f"[{context.symbol}] ICT FVG/OB Confluence boost +{_fvg_boost:.3f} (bias={tentative_bias}, ote={_in_ote}, fvg_ob_conf={_fvg_ob_conf})")
             except Exception as e:
                 logger.warning(f"[{context.symbol}] FVG analysis error: {e}")
+        return (
+            pattern_memory, calibrated_win_p, final_win_p, ai_score, is_micro_mode, _dissection_score,
+            _dissection_tier, _master_score, _master_tier, t_style, _min_confluence, master_confluence_valid
+        )
 
-
+    def _phase_select_strategy_by_ev(
+        self, strategy_probs, regime, context, t_style, account_balance, risk_per_trade_pct, risk_dist,
+        rr_ratio, final_win_p, style, is_micro_mode
+    ):
+        """Step 5: pick the candidate strategy with the best fitness / EV."""
         # =========================================================================
         # 5. DYNAMIC STRATEGY SELECTION BY EXPECTED VALUE (EV) & SETUP QUALITY
         # Regime -> Asset Class -> Strategy Candidates -> Setup Quality -> Expected Value -> Risk
@@ -1994,22 +2222,14 @@ class DecisionEngine:
             if "RANGE_MEAN_REVERSION" not in candidate_strategies:
                 candidate_strategies.append("RANGE_MEAN_REVERSION")
 
-        # Regime-based strategy filtering (Phase 3)
-        filtered_strategies = []
-        for strat in candidate_strategies:
-            # Block TREND_FOLLOWING/BREAKOUT in RANGE/COMPRESSION regimes
-            if regime_range and strat in ("TREND_FOLLOWING", "BREAKOUT_EXPANSION"):
-                logger.debug(f"[{context.symbol}] Blocking {strat} in RANGE regime")
-                continue
-            # Block counter-trend strategies in strong trends
-            if regime_trend and strat in ("RANGE_MEAN_REVERSION",):
-                logger.debug(f"[{context.symbol}] Blocking RANGE_MEAN_REVERSION in TREND regime")
-                continue
-            filtered_strategies.append(strat)
-
-        if not filtered_strategies:
-            filtered_strategies = ["TREND_PULLBACK"]
-        candidate_strategies = filtered_strategies
+        # Regime-based strategy filtering (Phase 3), plus the operator switches.
+        from jarvis.config.settings import SETTINGS
+        candidate_strategies = _filter_candidates(
+            candidate_strategies, regime_range, regime_trend,
+            list(getattr(SETTINGS.trading, "disabled_strategies", None) or [])
+            + (list(getattr(SETTINGS.trading, "scalp_disabled_strategies", None) or []) if "SCALP" in t_style else []),
+            bool(getattr(SETTINGS.trading, "stand_down_when_no_candidate", False)),
+        )
 
         strategy_evaluations: Dict[str, Dict[str, Any]] = {}
         _risk_dollars = max(0.50, account_balance * (risk_per_trade_pct / 100.0))
@@ -2110,7 +2330,19 @@ class DecisionEngine:
         loss_p = round(1.0 - final_win_p, 2)
         ev = selected_eval["ev"]
         ev_dollars = selected_eval.get("ev_dollars", round(ev * _risk_dollars, 2))
+        return (
+            _risk_dollars, _spread_cost, _slippage, is_gold_asset, _ev_rr, strategy_triggered, best_strategy,
+            final_win_p, loss_p, ev, ev_dollars
+        )
 
+    def _phase_post_selection_gates(
+        self, context, tentative_bias, best_strategy, account_balance, risk_per_trade_pct, regime,
+        devil_report, ai_score, rr_ratio, ev, final_win_p, current_drawdown_pct, calibrated_win_p, risk_dist,
+        of_res, strategy_triggered, style, ev_dollars, honest_base_rate, master_confluence_valid,
+        _master_score, _min_confluence, recent_candles, entry_price, mtf_data, sl_price, tp1_price,
+        tp3_price, tp_price, tp2_price
+    ):
+        """Gates after strategy selection, then scalp geometry; publishes the final gate state."""
         st = context.structure
         premium_discount_valid = True
         trend_score_val = getattr(context.momentum, "trend_score", 0.0) if hasattr(context, "momentum") else 0.0
@@ -2363,7 +2595,18 @@ class DecisionEngine:
         quality_gate.passed = bool(gate_passed)
         quality_gate.effective_passed = bool(gate_passed)
         quality_gate.softened_gates = list(softened_gates)
+        return (
+            trend_score_val, quality_gate, mkt_status, is_mkt_open, gate_passed, failing_reasons,
+            meta_label_prob, softened_gates, gate_policy_decision, calibrated_win_p, scalp_res, sl_price,
+            risk_dist, tp1_price, tp2_price, tp3_price, tp_price, rr_ratio
+        )
 
+    def _phase_decision_and_reasons(
+        self, is_mkt_open, gate_passed, tentative_bias, scalp_res, failing_reasons, quality_gate,
+        gate_policy_decision, softened_gates, mkt_status, calibrated_win_p, context, rr_ratio, ai_score, ev,
+        ev_dollars, regime, devil_report, analyst_reports, loss_p, hypotheses
+    ):
+        """Decision action, waiting / rejection reasons, bull / bear case, probability summary."""
         if not is_mkt_open:
             decision_action = "NO_TRADE"
         elif gate_passed:
@@ -2452,7 +2695,16 @@ class DecisionEngine:
             "sell": round(calibrated_win_p if tentative_bias == "SELL" else loss_p * 0.4, 2),
             "no_trade": round(hypotheses.no_trade_probability, 2)
         }
+        return decision_action, waiting_reasons, rejection_reasons, bull_case, bear_case, probabilities
 
+    def _phase_order_type_and_geometry(
+        self, tp_price, entry_price, context, best_strategy, tentative_bias, trend_score_val, is_gold_asset,
+        style, sl_price, tp1_price, tp2_price, tp3_price, first_target_price, risk_dist, is_micro_mode,
+        regime, gate_passed, gate_policy_decision, decision_action, rejection_reasons, failing_reasons,
+        threat_lvl, _ev_rr, strategy_triggered, _spread_cost, _slippage, _risk_dollars, ev, final_win_p,
+        ev_dollars
+    ):
+        """Order type, missed-the-boat and adversarial-barrier checks, and the final R:R."""
         tp_dist = abs(tp_price - entry_price)
 
         vol_state = getattr(context.volatility, "state", "NORMAL").upper()
@@ -2726,55 +2978,10 @@ class DecisionEngine:
             decision_action = "NO_TRADE"
             gate_passed = False
             rejection_reasons.append(f"Geometric R:R ratio {rr_ratio:.2f}:1 fails minimum required {min_allowed_rr:.2f}:1")
-
-        return DecisionObject(
-            symbol=context.symbol,
-            timestamp=datetime.now(timezone.utc),
-            regime=regime,
-            bias=tentative_bias,
-            probabilities=probabilities,
-            strategy=best_strategy,
-            trade_style=style,
-            order_type=order_type_decision,
-            entry_price=entry_price,
-            stop_loss=sl_price,
-            take_profit=tp_price,
-            tp1_price=tp1_price,
-            tp2_price=tp2_price,
-            tp3_price=tp3_price,
-            as_limit_price=as_limit_price,
-            fallback_rung=getattr(self, "current_fallback_rung", "RUN"),
-            first_target_price=first_target_price,
-            first_target_volume_pct=first_target_volume_pct,
-            runner_trail_distance_atr=runner_trail_distance_atr,
-            sl_distance=risk_dist,
-            tp_distance=tp_dist,
-            risk_reward_ratio=rr_ratio,
-            calculated_risk_percent=round(risk_per_trade_pct * devil_report.invalidation_risk_coefficient, 2),
-            expected_value=ev,
-            expected_value_dollars=ev_dollars,
-            model_confidence=calibrated_win_p,
-            raw_win_prob=round(float(raw_prob), 4),
-            ai_score=round(float(ai_score), 1),
-            adversarial_penalty=devil_report.penalty_score,
-            invalidation_levels=hypotheses.invalidation_criteria,
-            bull_case=bull_case[:4],
-            bear_case=bear_case[:4],
-            risk_factors=devil_report.threats_detected[:4],
-            quality_gate=quality_gate,
-            waiting_reasons=waiting_reasons,
-            rejection_reasons=rejection_reasons,
-            decision=decision_action,
-            honest_base_rate=(honest_base_rate.as_dict() if honest_base_rate is not None else None),
-            execution_authorized=gate_passed,
-            context=context,
-            pattern_sample_size=pattern_memory.get("sample_size", 0) if "pattern_memory" in locals() and pattern_memory else 0,
-            meta_label_prob=meta_label_prob,
-            gate_policy_decision=gate_policy_decision,
-            dissection_score=locals().get("_dissection_score", 0.0),
-            dissection_tier=locals().get("_dissection_tier", "UNKNOWN"),
-            master_confluence_score=locals().get("_master_score", 0.0),
-            master_confluence_tier=locals().get("_master_tier", "UNKNOWN")
+        return (
+            tp_dist, runner_trail_distance_atr, order_type_decision, entry_price, sl_price, tp_price,
+            tp1_price, tp2_price, tp3_price, first_target_price, gate_passed, gate_policy_decision,
+            decision_action, risk_dist, rr_ratio, ev, ev_dollars
         )
 
     def _check_pullback_reclaim(

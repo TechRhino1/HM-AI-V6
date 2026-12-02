@@ -86,12 +86,28 @@ def test_forex_day_lead_trades_only_in_session():
     assert not lead._in_session(pd.Timestamp("2026-11-17 18:00"))
 
 
-def test_engine_swing_lead_closes_after_48h():
-    o = _orch()
-    lead = rl.EngineSwingForwardTest(o)
-    old = SimpleNamespace(ticket=7, type="BUY", comment="FT_ESW_EURUSD", sl=1.08, open_price=1.09,
+def _old_swing(o):
+    old = SimpleNamespace(ticket=7, symbol="EURUSD#", type="BUY", comment="FT_ESW_EURUSD", sl=1.08,
+                          open_price=1.09,
                           open_time=(pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=49)).isoformat())
     o.mt5_client.get_open_positions.return_value = [old]
     o.mt5_client.close_position.return_value = {"status": "OPEN"}
-    lead._on_bar("EURUSD", _synth(1, 400))
+
+
+def test_engine_swing_lead_closes_after_48h(monkeypatch):
+    from jarvis.market.sessions import SessionEngine
+    monkeypatch.setattr(SessionEngine, "minutes_to_week_close", staticmethod(lambda s, dt=None: 600.0))
+    o = _orch()
+    _old_swing(o)
+    rl.EngineSwingForwardTest(o)._on_bar("EURUSD", _synth(1, 400))
     o.mt5_client.close_position.assert_called_once_with(7)
+
+
+def test_lead_close_is_deferred_while_market_closed(monkeypatch):
+    # The weekend restart of 2026-11-29 sent a close into a shut market ("Market closed").
+    from jarvis.market.sessions import SessionEngine
+    monkeypatch.setattr(SessionEngine, "minutes_to_week_close", staticmethod(lambda s, dt=None: 0.0))
+    o = _orch()
+    _old_swing(o)
+    rl.EngineSwingForwardTest(o)._on_bar("EURUSD", _synth(1, 400))
+    o.mt5_client.close_position.assert_not_called()

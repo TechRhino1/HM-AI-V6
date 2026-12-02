@@ -1,0 +1,206 @@
+{
+ "R-ECB": {
+  "ann_pct": 0.2,
+  "t": 0.18,
+  "sharpe": 0.05,
+  "t_2x_cost": -2.64,
+  "years_positive": "7/16",
+  "last12m_pct": -5.21,
+  "since2019_pct": -23.53,
+  "by_year_pct": {
+   "2011": 1.33,
+   "2012": 5.19,
+   "2013": 1.98,
+   "2014": 7.75,
+   "2015": 9.13,
+   "2016": 1.72,
+   "2017": -0.63,
+   "2018": 0.18,
+   "2019": -1.1,
+   "2020": -2.97,
+   "2021": -2.11,
+   "2022": -0.65,
+   "2023": -2.32,
+   "2024": -3.89,
+   "2025": -6.96,
+   "2026": -3.52
+  },
+  "checks": {
+   "t>=2": false,
+   "years+>=60%": false,
+   "last12m>0": false,
+   "since2019>0": false,
+   "2x_cost_t>=1": false
+  },
+  "ACCEPT": false
+ },
+ "R-GOLDASIA": {
+  "ann_pct": 6.64,
+  "t": 3.4,
+  "sharpe": 0.87,
+  "t_2x_cost": 2.18,
+  "years_positive": "11/16",
+  "last12m_pct": 15.26,
+  "since2019_pct": 75.69,
+  "by_year_pct": {
+   "2011": 0.0,
+   "2012": -5.53,
+   "2013": -3.61,
+   "2014": 1.88,
+   "2015": 10.96,
+   "2016": 19.88,
+   "2017": 5.22,
+   "2018": -2.5,
+   "2019": 0.76,
+   "2020": 7.18,
+   "2021": 10.01,
+   "2022": -4.93,
+   "2023": 12.41,
+   "2024": 11.81,
+   "2025": 25.14,
+   "2026": 13.32
+  },
+  "checks": {
+   "t>=2": true,
+   "years+>=60%": true,
+   "last12m>0": true,
+   "since2019>0": true,
+   "2x_cost_t>=1": true
+  },
+  "ACCEPT": true
+ },
+ "R-TOM": {
+  "ann_pct": -0.06,
+  "t": -0.05,
+  "sharpe": -0.01,
+  "t_2x_cost": -1.3,
+  "years_positive": "9/16",
+  "last12m_pct": 5.98,
+  "since2019_pct": 9.01,
+  "by_year_pct": {
+   "2011": 0.0,
+   "2012": 3.43,
+   "2013": -1.64,
+   "2014": 1.47,
+   "2015": -4.12,
+   "2016": -3.01,
+   "2017": 1.03,
+   "2018": -7.07,
+   "2019": 0.06,
+   "2020": 1.69,
+   "2021": 0.17,
+   "2022": -1.25,
+   "2023": 4.44,
+   "2024": -2.42,
+   "2025": 1.09,
+   "2026": 5.21
+  },
+  "checks": {
+   "t>=2": false,
+   "years+>=60%": false,
+   "last12m>0": true,
+   "since2019>0": true,
+   "2x_cost_t>=1": false,
+   "symbols+>=55%": true
+  },
+  "ACCEPT": false,
+  "symbols_positive": "12/19",
+  "per_symbol": {
+   "AUS200Cash#": {
+    "net_pct_unit": -15.68,
+    "t": -0.49,
+    "last12m_pct_unit": 8.53
+   },
+   "CA60Cash#": {
+    "net_pct_unit": 31.2,
+    "t": 1.5,
+    "last12m_pct_unit": 4.41
+   },
+   "CHN50Cash#": {
+    "net_pct_unit": 58.66,
+    "t": 1.16,
+    "last12m_pct_unit": -4.02
+   },
+   "ChinaHCash#": {
+    "net_pct_unit": -11.28,
+    "t": -0.25,
+    "last12m_pct_unit": -0.41
+   },
+   "EU50Cash#": {
+    "net_pct_unit": -17.93,
+    "t": -0.43,
+    "last12m_pct_unit": 12.69
+   },
+   "FRA40Cash#": {
+    "net_pct_unit": -6.09,
+    "t": -0.15,
+    "last12m_pct_unit": 10.67
+   },
+   "GER40Cash#": {
+    "net_pct_unit": 17.98,
+    "t": 0.44,
+    "last12m_pct_unit": 12.28
+   },
+   "GerMid50Cash#": {
+    "net_pct_unit": 42.15,
+    "t": 1.36,
+    "last12m_pct_unit": 17.84
+   },
+   "GerTech30Cash#": {
+    "net_pct_unit": 42.34,
+    "t": 1.3,
+    "last12m_pct_unit": 23.74
+   },
+   "HK50Cash#": {
+    "net_pct_unit": -1.03,
+    "t": -0.02,
+    "last12m_pct_unit": 4.02
+   },
+   "IT40Cash#": {
+    "net_pct_unit": 23.02,
+    "t": 0.5,
+    "last12m_pct_unit": 24.6
+   },
+   "JP225Cash#": {
+    "net_pct_unit": 18.18,
+    "t": 0.39,
+    "last12m_pct_unit": 19.18
+   },
+   "NETH25Cash#": {
+    "net_pct_unit": 5.6,
+    "t": 0.15,
+    "last12m_pct_unit": 11.34
+   },
+   "SA40Cash#": {
+    "net_pct_unit": 30.68,
+    "t": 1.13,
+    "last12m_pct_unit": 4.56
+   },
+   "SWI20Cash#": {
+    "net_pct_unit": 30.96,
+    "t": 0.94,
+    "last12m_pct_unit": 8.67
+   },
+   "Sing30Cash#": {
+    "net_pct_unit": -5.62,
+    "t": -0.2,
+    "last12m_pct_unit": 0.31
+   },
+   "SpainCash#": {
+    "net_pct_unit": -12.67,
+    "t": -0.29,
+    "last12m_pct_unit": 13.56
+   },
+   "TaiwanCash#": {
+    "net_pct_unit": 19.28,
+    "t": 0.7,
+    "last12m_pct_unit": 22.0
+   },
+   "UK100Cash#": {
+    "net_pct_unit": 13.76,
+    "t": 0.41,
+    "last12m_pct_unit": 8.42
+   }
+  }
+ }
+}
