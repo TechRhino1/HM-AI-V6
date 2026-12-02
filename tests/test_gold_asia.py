@@ -149,3 +149,52 @@ def test_off_unless_switched_on(monkeypatch):
     assert ga.build(object()) == []
     monkeypatch.setattr(SETTINGS.forward_tests, "gold_asia", True, raising=False)
     assert len(ga.build(SimpleNamespace(mode="demo"))) == 1
+
+
+def _stepper(tmp_path, monkeypatch, real_results=None):
+    from jarvis.forward_tests import research_leads
+    monkeypatch.setattr(research_leads, "forward_test_enabled", lambda o: True)
+    tick = {"ask": 3600.30, "bid": 3600.00, "age_s": 1}
+    client = SimpleNamespace(get_tick=lambda s: tick, get_account_snapshot=lambda: SimpleNamespace(equity=449.0, balance=449.0),
+                             get_symbol_trading_spec=lambda s: {"trade_contract_size": 100.0, "volume_min": 0.01})
+    t = ga.GoldAsiaForwardTest(SimpleNamespace(mt5_client=client), state_dir=str(tmp_path))
+    calls = []
+    results = list(real_results or [])
+    monkeypatch.setattr(t, "_real_entry", lambda ask, stop_pct: calls.append(ask) or (results.pop(0) if results else None))
+    monkeypatch.setattr(t, "_real_exit", lambda: None)
+    monkeypatch.setattr(t, "_symbol_info", lambda: None)
+    clock = {"t": None}
+    monkeypatch.setattr(ga, "broker_time", lambda now: clock["t"])
+
+    def at(hhmm):
+        clock["t"], t._last_check = datetime.fromisoformat(f"2026-12-01 {hhmm}"), 0.0
+        t.step()
+    return t, at, calls
+
+
+def test_a_trade_with_a_stop_is_held_between_entry_and_exit(tmp_path, monkeypatch):
+    """2026-12-01 live bug: the first check with no action closed the trade 46 s after entry."""
+    t, at, _ = _stepper(tmp_path, monkeypatch)
+    at("01:00")
+    assert t.state["open"] is not None and t.state["open"]["stop_px"]
+    at("01:01")
+    at("05:30")
+    assert t.state["open"] is not None and not (tmp_path / "gold_asia_shadow.jsonl").exists()
+    at("10:00")
+    assert t.state["open"] is None and (tmp_path / "gold_asia_shadow.jsonl").exists()
+
+
+def test_market_closed_real_entry_is_retried_inside_the_window_only(tmp_path, monkeypatch):
+    closed = {"status": "FAILED", "reason": "Market closed"}
+    t, at, calls = _stepper(tmp_path, monkeypatch, [closed, closed, {"status": "FILLED"}])
+    at("01:00")
+    assert len(calls) == 1 and t.state["open"]["real_retry"] is True
+    at("01:01")
+    at("01:02")
+    assert len(calls) == 3 and t.state["open"]["real_retry"] is False   # filled on the third try
+    at("01:03")
+    assert len(calls) == 3                                                # no further orders once filled
+    t2, at2, calls2 = _stepper(tmp_path / "b", monkeypatch, [closed])
+    at2("01:00")
+    at2("01:31")                                                          # window over: shadow only
+    assert len(calls2) == 1 and t2.state["open"] is not None

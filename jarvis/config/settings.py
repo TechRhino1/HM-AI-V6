@@ -285,6 +285,10 @@ class ForwardTestSettings:
     # Unproven research-book forward tests (SMC/ESW/trend router/session leads/KN/Donchian). Off by default:
     # they have no accepted edge and their min-lot orders compete for the same slots as the accepted gold rule.
     legacy_leads: bool = False
+    # At most this many real forward-test (FT_) positions open at once across all modules; 0 = no cap.
+    # 1 since 2026-12-02: at $449 the minimum lots of the sleeves together imply -50% years
+    # (reports/STYLE_REDESIGN_RESULTS_2026-12-02.md). Shadow journals are unaffected.
+    max_real_positions: int = 1
 
 
 @dataclass

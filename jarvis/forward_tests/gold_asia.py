@@ -64,6 +64,10 @@ def action(bt: datetime, open_day: Optional[str], last_day: Optional[str]) -> Op
     return None
 
 
+def _market_closed(res: Any) -> bool:
+    return isinstance(res, dict) and "market closed" in str(res.get("reason", "")).lower()
+
+
 def stop_pct_for_equity(equity: float, price: float, symbol_info: Optional[Dict[str, Any]] = None) -> float:
     """Widest stop whose 0.01-lot loss stays under the gold minimum-lot risk cap, capped at 1%.
 
@@ -139,10 +143,14 @@ class GoldAsiaForwardTest:
                 self.state["open"] = {"entry_ask": ask, "entry_utc": now.isoformat(), "day": day,
                                       "stop_pct": stop_pct, "stop_px": stop_px}
                 self.state["last_day"] = day
-                self._real_entry(ask, stop_pct)
-            else:
+                self.state["open"]["real_retry"] = _market_closed(self._real_entry(ask, stop_pct))
+            elif act == "EXIT":  # only an explicit exit closes (a stopped trade with no action used to close here)
                 self._close_shadow(o, float(tick["bid"]), now)
                 self._real_exit()
+            elif o and o.get("real_retry") and broker_time(now).strftime("%H:%M") < ENTRY_LATEST:
+                # XM quotes gold from 01:00 but rejected the 01:00:21 order as "Market closed" (2026-12-01):
+                # retry the real leg inside the entry window instead of losing the day
+                o["real_retry"] = _market_closed(self._real_entry(float(tick["ask"]), float(o.get("stop_pct") or 0.0)))
             self._save()
         except Exception as e:  # noqa: BLE001
             logger.warning("Forward test %s step failed: %s", TAG, e)
@@ -200,7 +208,8 @@ class GoldAsiaForwardTest:
             database.TRADE_DB.set_exit_reason(pos.ticket, f"{TAG}_SESSION_EXIT")
         logger.info("%s session exit #%s: %s", TAG, pos.ticket, res)
 
-    def _real_entry(self, ask: float, stop_pct: float) -> None:
+    def _real_entry(self, ask: float, stop_pct: float) -> Optional[Dict[str, Any]]:
+        """Send the real min-lot order; returns the broker result (None when skipped before sending)."""
         client = self.orch.mt5_client
         if stop_pct <= 0:
             logger.info("%s real entry skipped: even the tightest stop breaches the risk cap (shadow continues)", TAG)
@@ -234,6 +243,7 @@ class GoldAsiaForwardTest:
                 account_login=getattr(acct, "login", None), server=getattr(acct, "server", None),
                 strategy=STRATEGY, trade_style=STYLE, planned_rr=None, **(res.get("fill_quality") or {}),
             )
+        return res
 
 
 def build(orchestrator) -> List[GoldAsiaForwardTest]:

@@ -64,6 +64,7 @@
     "index_ibs": true,
     "index_ibs_real": true,
     "usdjpy_carry": true,
-    "legacy_leads": false
+    "legacy_leads": false,
+    "max_real_positions": 1
   }
 }

@@ -106,6 +106,17 @@ def gated_forward_entry(orch, sym: str, order: str, lots: float, stop: float, tp
             _dj.record_attempt(trace, status="BLOCKED", lots=lots)
         logger.info("%s %s skipped: %s", comment, order, stale)
         return {"status": "BLOCKED", "reason": stale}
+    cap = int(getattr(SETTINGS.forward_tests, "max_real_positions", 0) or 0)
+    if cap > 0:
+        mine = [p for p in (client.get_open_positions() or []) if str(getattr(p, "comment", "") or "").startswith("FT_")]
+        if len(mine) >= cap:
+            reason = f"MAX_REAL_POSITIONS: {len(mine)} forward-test position(s) open, cap {cap}"
+            if SETTINGS.forward_tests.gated:
+                trace = _dj.GateTrace(sym, style, order, origin=f"forward_test:{comment}")
+                trace.reject("MAX_REAL_POSITIONS", reason)
+                _dj.record_attempt(trace, status="BLOCKED", lots=lots)
+            logger.info("%s %s skipped: %s", comment, order, reason)
+            return {"status": "BLOCKED", "reason": reason}
     if not SETTINGS.forward_tests.gated:  # explicit opt-out only
         return client.send_market_order(sym, order, lots, sl_price=stop, tp_price=tp,
                                         comment=comment, reference_price=ref)
