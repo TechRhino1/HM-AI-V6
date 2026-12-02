@@ -79,8 +79,10 @@ class TradeRec(NamedTuple):
 
 
 def walk(B: Bars, e: int, x: int, side: int, ep: float, stop: float, R: float, ov: dict,
-         stop_path: Optional[np.ndarray] = None) -> tuple:
-    """Hold from bar e (filled at ep) to the open of bar x unless an exit fires. Returns (exit_bar, exit_px)."""
+         stop_path: Optional[np.ndarray] = None, tp: float = np.nan) -> tuple:
+    """Hold from bar e (filled at ep) to the open of bar x unless an exit fires. Returns (exit_bar, exit_px).
+    tp: optional absolute take-profit; filled at tp (or the open if it gapped through). If a bar touches
+    both the stop and the tp, the stop wins (the conservative reading of an M1/M5 bar)."""
     o, h, l, c, atr = B.o, B.h, B.l, B.c, B.atr
     be_r, trail, ts_bm, ibs_exit = ov.get("be_r"), ov.get("trail_atr"), ov.get("time_stop_bm"), ov.get("ibs_intraday")
     peak, ts_done = ep, False
@@ -98,6 +100,11 @@ def walk(B: Bars, e: int, x: int, side: int, ep: float, stop: float, R: float, o
                 return k, (min(o[k], stop) if k > e else stop)
             if side < 0 and h[k] >= stop:
                 return k, (max(o[k], stop) if k > e else stop)
+        if not np.isnan(tp):
+            if side > 0 and h[k] >= tp:
+                return k, (max(o[k], tp) if k > e else tp)
+            if side < 0 and l[k] <= tp:
+                return k, (min(o[k], tp) if k > e else tp)
         peak = max(peak, h[k]) if side > 0 else min(peak, l[k])
         run = (peak - ep) * side
         if be_r is not None and R > 0 and run >= be_r * R:
@@ -112,7 +119,7 @@ def walk(B: Bars, e: int, x: int, side: int, ep: float, stop: float, R: float, o
 
 
 def do_trade(B: Bars, e: int, x: int, side: int, stop0: float, ov: Optional[dict] = None,
-             stop_path=None, stop_pct=None, events=None) -> Optional[TradeRec]:
+             stop_path=None, stop_pct=None, events=None, tp: float = np.nan) -> Optional[TradeRec]:
     """One trade with overlays (entry vetoes, limit entry, stop, exits). None if the trade is not taken."""
     ov = ov or {}
     if e < 2 or x <= e or x >= len(B.o):
@@ -146,15 +153,17 @@ def do_trade(B: Bars, e: int, x: int, side: int, stop0: float, ov: Optional[dict
     if stop_pct is not None:
         stop0 = ep * (1.0 - side * stop_pct)
     R = abs(ep - stop0) if not np.isnan(stop0) else 0.0
-    xb, xp = walk(B, e, x, side, ep, stop0, R, ov, stop_path)
+    xb, xp = walk(B, e, x, side, ep, stop0, R, ov, stop_path, tp)
     return TradeRec(e, xb, side, ep, xp)
 
 
 def run_trades(B: Bars, trades: list, ov: Optional[dict] = None, stop_path=None, stop_pct=None,
                events=None) -> List[TradeRec]:
+    """trades: (e, x, side, stop0) or (e, x, side, stop0, tp) tuples."""
     out = []
-    for e, x, side, stop0 in trades:
-        r = do_trade(B, e, x, side, stop0, ov, stop_path, stop_pct, events)
+    for t in trades:
+        e, x, side, stop0 = t[:4]
+        r = do_trade(B, e, x, side, stop0, ov, stop_path, stop_pct, events, t[4] if len(t) > 4 else np.nan)
         if r is not None:
             out.append(r)
     return out

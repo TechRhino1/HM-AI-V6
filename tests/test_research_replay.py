@@ -49,3 +49,13 @@ def test_stop_inside_a_bar_fills_at_the_stop():
     B = _bars()
     xb, xp = R.walk(B, 2, 5, 1, 110.0, 100.0, 10.0, {})       # day 2: low 90 breaks the 100 stop intrabar
     assert xb == 3 and xp == 100.0
+
+
+def test_take_profit_fills_at_the_level_and_the_stop_wins_a_tie():
+    B = _bars()
+    xb, xp = R.walk(B, 0, 5, 1, 100.0, np.nan, 0.0, {}, tp=105.0)   # bar 1 trades up to 110
+    assert xb == 1 and xp == 105.0
+    xb, xp = R.walk(B, 2, 5, -1, 110.0, 120.0, 10.0, {}, tp=95.0)    # short: bar 3 low 90 hits the tp
+    assert xb == 3 and xp == 95.0
+    xb, xp = R.walk(B, 2, 5, 1, 110.0, 100.0, 10.0, {}, tp=111.0)    # bar 3 spans 90-110: the stop wins
+    assert xb == 3 and xp == 100.0
