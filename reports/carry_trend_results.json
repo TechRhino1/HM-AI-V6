@@ -1,0 +1,240 @@
+{
+ "book": {
+  "ann_pct": -0.05,
+  "sharpe": -0.02,
+  "t": -0.07
+ },
+ "book_half_swap": {
+  "ann_pct": -0.28,
+  "sharpe": -0.11,
+  "t": -0.44
+ },
+ "book_price_only": {
+  "ann_pct": -0.52,
+  "sharpe": -0.2,
+  "t": -0.8
+ },
+ "years_positive": "8/16",
+ "last12m_pct": 2.87,
+ "symbols_positive": "9/24",
+ "by_year_pct": {
+  "2011": 0.0,
+  "2012": 0.45,
+  "2013": 1.59,
+  "2014": 3.92,
+  "2015": -0.63,
+  "2016": -2.81,
+  "2017": -0.82,
+  "2018": -2.71,
+  "2019": -0.87,
+  "2020": -1.39,
+  "2021": 0.08,
+  "2022": 1.26,
+  "2023": 0.36,
+  "2024": 0.43,
+  "2025": -1.71,
+  "2026": 2.08
+ },
+ "checks": {
+  "t>=2": false,
+  "years+>=60%": false,
+  "last12m>0": true,
+  "half_swap_t>=1": false,
+  "symbols+>=55%": false
+ },
+ "ACCEPT": false,
+ "per_symbol": {
+  "AUDCAD#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 38.1,
+   "net_pct_unit": -20.54,
+   "t": -1.19,
+   "last12m_pct_unit": 3.75
+  },
+  "AUDCHF#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 29.0,
+   "net_pct_unit": -42.65,
+   "t": -1.73,
+   "last12m_pct_unit": 3.29
+  },
+  "AUDJPY#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 54.3,
+   "net_pct_unit": 19.17,
+   "t": 0.62,
+   "last12m_pct_unit": 5.23
+  },
+  "AUDNZD#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 43.2,
+   "net_pct_unit": -4.7,
+   "t": -0.31,
+   "last12m_pct_unit": 7.23
+  },
+  "CADCHF#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 28.4,
+   "net_pct_unit": -36.8,
+   "t": -1.54,
+   "last12m_pct_unit": 1.0
+  },
+  "EURAUD#": {
+   "side": "short",
+   "years": 15.0,
+   "in_market_pct": 37.4,
+   "net_pct_unit": -31.34,
+   "t": -1.57,
+   "last12m_pct_unit": 1.36
+  },
+  "EURCHF#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 28.7,
+   "net_pct_unit": -7.18,
+   "t": -0.72,
+   "last12m_pct_unit": -1.77
+  },
+  "EURGBP#": {
+   "side": "short",
+   "years": 15.0,
+   "in_market_pct": 47.6,
+   "net_pct_unit": -8.58,
+   "t": -0.49,
+   "last12m_pct_unit": 2.71
+  },
+  "EURTRY#": {
+   "side": "short",
+   "years": 15.0,
+   "in_market_pct": 6.5,
+   "net_pct_unit": -3.81,
+   "t": -0.34,
+   "last12m_pct_unit": 0.0
+  },
+  "EURUSD#": {
+   "side": "short",
+   "years": 15.0,
+   "in_market_pct": 48.4,
+   "net_pct_unit": 12.68,
+   "t": 0.54,
+   "last12m_pct_unit": 5.76
+  },
+  "EURZAR#": {
+   "side": "short",
+   "years": 15.0,
+   "in_market_pct": 35.6,
+   "net_pct_unit": -28.15,
+   "t": -0.98,
+   "last12m_pct_unit": 1.88
+  },
+  "GBPCAD#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 59.1,
+   "net_pct_unit": 4.46,
+   "t": 0.21,
+   "last12m_pct_unit": -1.34
+  },
+  "GBPCHF#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 34.1,
+   "net_pct_unit": -29.47,
+   "t": -1.22,
+   "last12m_pct_unit": 2.17
+  },
+  "GBPJPY#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 67.2,
+   "net_pct_unit": 62.56,
+   "t": 2.03,
+   "last12m_pct_unit": 1.66
+  },
+  "GOLD.i#": {
+   "side": "short",
+   "years": 15.0,
+   "in_market_pct": 37.4,
+   "net_pct_unit": 6.99,
+   "t": 0.19,
+   "last12m_pct_unit": 10.32
+  },
+  "NZDCHF#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 26.0,
+   "net_pct_unit": -42.64,
+   "t": -1.75,
+   "last12m_pct_unit": -3.22
+  },
+  "SILVER.i#": {
+   "side": "short",
+   "years": 15.0,
+   "in_market_pct": 45.0,
+   "net_pct_unit": 39.5,
+   "t": 0.59,
+   "last12m_pct_unit": 11.28
+  },
+  "USDCAD#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 64.2,
+   "net_pct_unit": 19.1,
+   "t": 0.86,
+   "last12m_pct_unit": 1.69
+  },
+  "USDCHF#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 43.6,
+   "net_pct_unit": -12.34,
+   "t": -0.45,
+   "last12m_pct_unit": 5.07
+  },
+  "USDCNH#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 54.2,
+   "net_pct_unit": 19.62,
+   "t": 1.38,
+   "last12m_pct_unit": 0.0
+  },
+  "USDJPY#": {
+   "side": "long",
+   "years": 15.0,
+   "in_market_pct": 64.3,
+   "net_pct_unit": 54.37,
+   "t": 1.88,
+   "last12m_pct_unit": 2.0
+  },
+  "USDMXN#": {
+   "side": "short",
+   "years": 15.0,
+   "in_market_pct": 42.2,
+   "net_pct_unit": -14.07,
+   "t": -0.55,
+   "last12m_pct_unit": -1.48
+  },
+  "USDTRY#": {
+   "side": "short",
+   "years": 15.0,
+   "in_market_pct": 4.0,
+   "net_pct_unit": -2.61,
+   "t": -0.38,
+   "last12m_pct_unit": 0.0
+  },
+  "USDZAR#": {
+   "side": "short",
+   "years": 15.0,
+   "in_market_pct": 31.1,
+   "net_pct_unit": -9.96,
+   "t": -0.34,
+   "last12m_pct_unit": -2.35
+  }
+ }
+}
