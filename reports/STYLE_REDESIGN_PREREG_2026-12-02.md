@@ -149,3 +149,35 @@ The allocator therefore decides, for each module in `auto` mode, whether it may 
 **Pass:** paired daily difference (allocator − baseline) OOS t ≥ 2.0 **and** holdout difference ≥ 0.
 
 **If it fails:** `auto` stays shadow-equivalent, and the dashboard marks it "not validated". The allocator still computes and shows its posterior and recommendation, but cannot place real orders.
+
+## Addendum 3: profit research round 2 (2026-12-02, written BEFORE any of these runs)
+Four studies. Same data, costs, mark-to-market booking and periods as above.
+
+### R1. Cost break-even (descriptive, no gate)
+Costs are linear in the spread multiple, so for every Phase A config and the four live sleeves the cost per day is c = 2·(r1 − r15) and the gross is g = r1 + c. The return at cost multiple m is r(m) = g − m·c (swap unchanged).
+- **Reported per config:** OOS t and annual % at m ∈ {0, 0.25, 0.5, 0.75, 1.0}, and the largest m with OOS t ≥ 2 and holdout > 0 (the break-even cost).
+- **Reading:** a rule with break-even m ≥ 0.5 would be worth it on an account with half XM's all-in cost. Those accounts are an operator decision; this study only measures.
+
+### R2. Lower-turnover variants of the live rules (paired overlays, gate as for X3/A1/A2)
+| Sleeve | Variant | Why it is slower |
+|---|---|---|
+| IBS | L1: entry IBS < 0.15 | Fewer trades |
+| IBS | L2: exit only on close > prior high | Drops the IBS > 0.75 exit, so holds are longer |
+| USDJPY | L3: SuperTrend(20, 4) on H1 | Fewer flips |
+| USDJPY | L4: SuperTrend(10, 3) on H4 | Fewer flips |
+| Gold Asia | L5: trade only when the D1 close > SMA20 | Fewer trades |
+| Gold Asia | L6: exit at 16:30 broker instead of 10:00 | Longer hold, same count |
+
+### R3. New families from the literature (full gate; DSR over these 7 configs)
+| ID | Family | Rule | Configs |
+|---|---|---|---|
+| N1 | FX cross-sectional momentum (Menkhoff et al. 2012) | The 7 majors as foreign-vs-USD (USDJPY, USDCAD, USDCHF inverted). Monthly, rank by the L-day return; long the top 2 and short the bottom 2 (in pair terms), each scaled to 10% vol, with swap. | L ∈ {21, 63, 126} |
+| N2 | Turn-of-month (Lakonishok & Smidt 1988) | US500, NAS100, US30: long from the close of the k-th last trading day of the month to the close of the 3rd trading day of the next. | k ∈ {1, 4} |
+| N3 | Pre-holiday (Ariel 1990) | US500, NAS100, US30: long from the close before a US cash holiday to the next session's close. A holiday is a weekday with no US cash session; the exchange calendar is published in advance. | 1 |
+| N4 | Halloween (Bouman & Jacobsen 2002) | Design indices: long November–April, flat May–October, with swap. Fresh check on the European fresh set. | 1 |
+
+### R4. Account size (descriptive)
+For equity E ∈ {449, 1000, 2000, 5000, 10000}, the live sleeves (with IBS NAS100 only where its minimum lot fits the 3.5% cap):
+- **(a) Minimum lots:** fixed notional at today's prices.
+- **(b) Risk-targeted lots:** each position sized to 1% equity risk at its stop, rounded down to the lot step, at least the minimum lot.
+- **Reported:** %/yr, worst day, worst month, worst calendar year and max drawdown since 2016-10 (all sleeves have real intraday bars from then).
