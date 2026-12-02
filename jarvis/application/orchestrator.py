@@ -322,18 +322,10 @@ class JarvisOrchestrator:
             # Demo-only probation run of KN-Adaptive on GBPUSD H4 (reports/KN_ADAPTIVE_RESEARCH_2026-11-24.md).
             from jarvis.forward_tests.kn_adaptive import build as _build_kn
             self.research_leads += _build_kn(self)
-        # Demo-only D1 index dip buying, shadow + min-lot real (forward_tests/index_dipbuy.py); forward_tests.index_dipbuy.
-        from jarvis.forward_tests.index_dipbuy import build as _build_index_dipbuy
-        self.research_leads += _build_index_dipbuy(self)
-        # Demo-only gold long 18:00-03:00 New York, shadow + min-lot real (forward_tests/gold_asia.py); forward_tests.gold_asia.
-        from jarvis.forward_tests.gold_asia import build as _build_gold_asia
-        self.research_leads += _build_gold_asia(self)
-        # Demo-only D1 equity-index IBS<0.25 mean reversion (forward_tests/index_ibs.py); forward_tests.index_ibs.
-        from jarvis.forward_tests.index_ibs import build as _build_index_ibs
-        self.research_leads += _build_index_ibs(self)
-        # Demo-only USDJPY H1 carry-aligned SuperTrend(10,3.0) (forward_tests/usdjpy_carry.py); forward_tests.usdjpy_carry.
-        from jarvis.forward_tests.usdjpy_carry import build as _build_usdjpy_carry
-        self.research_leads += _build_usdjpy_carry(self)
+        # The strategy modules (index dip-buy, gold Asia, index IBS, USDJPY carry), each run in its
+        # forward_tests.modes mode (off/shadow/real/auto) with a kill switch: jarvis/forward_tests/modes.py.
+        from jarvis.forward_tests.modes import build_all as _build_modules
+        self.research_leads += _build_modules(self)
         self.context_engine = MarketContextEngine()
         self.regime_classifier = MarketRegimeClassifier()
         self.analyst_cluster = ParallelAnalystCluster()
@@ -3190,6 +3182,11 @@ class JarvisOrchestrator:
                                        str(getattr(candidate, "bias", "") or ""))
                 if candidate.decision_obj is not None:
                     candidate.decision_obj.gate_trace = _trace
+                _styles = [str(s).upper() for s in (getattr(SETTINGS.trading, "engine_dispatch_styles", None) or [])]
+                if _styles and str(candidate.trade_style or "").upper() not in _styles:
+                    _trace.reject("STYLE_DISPATCH_OFF", f"{candidate.trade_style} not in trading.engine_dispatch_styles")
+                    _dj.record_attempt(_trace)
+                    continue
 
                 is_exec_ready = _is_exec_ready(candidate, d_action, failing_cnt)
                 if not is_exec_ready and self._calibrated_route_allows(candidate):

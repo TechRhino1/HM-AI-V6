@@ -117,6 +117,9 @@ class TradingSettings:
     disabled_strategies: List[str] = field(default_factory=list)
     # Styles never scanned by the live loop (e.g. ["SCALP"]); empty = all five.
     disabled_styles: List[str] = field(default_factory=list)
+    # Legacy engine: the styles allowed to send orders while engine_dispatch is on (empty = all).
+    # The scan, radar and counterfactual tracking keep running for every scanned style.
+    engine_dispatch_styles: List[str] = field(default_factory=list)
     # SCALP (M5) switches, pre-registered in reports/SCALP_M5_PREREG_2026-11-30.md; defaults = before.
     # H1: skip a SCALP entry when spread (price) / stop distance exceeds this fraction (0 = off).
     scalp_max_spread_to_stop: float = 0.0
@@ -289,6 +292,10 @@ class ForwardTestSettings:
     # 1 since 2026-12-02: at $449 the minimum lots of the sleeves together imply -50% years
     # (reports/STYLE_REDESIGN_RESULTS_2026-12-02.md). Shadow journals are unaffected.
     max_real_positions: int = 1
+    # Per-module run mode, {module: off|shadow|real|auto} (jarvis/forward_tests/modes.py). A module not
+    # listed keeps its legacy switches above (<module> on/off, <module>_real). "auto" runs as shadow
+    # until the Phase D allocator exists.
+    modes: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -338,6 +345,11 @@ def _load_section(obj: Any, section: str, data: Dict[str, Any]) -> None:
                     logger.warning(f"Ignoring invalid {section}.{key}={raw!r}: expected a list")
                     continue
                 val = [dict(x) for x in raw if isinstance(x, dict)]
+            elif isinstance(default, dict):
+                if not isinstance(raw, dict):
+                    logger.warning(f"Ignoring invalid {section}.{key}={raw!r}: expected an object")
+                    continue
+                val = {str(k): str(v).strip().lower() for k, v in raw.items()}  # values validated by the consumer
             elif isinstance(default, (int, float)):
                 val = type(default)(raw)
                 lo, hi = _BOUNDS.get((section, key), (float("-inf"), float("inf")))
@@ -447,6 +459,8 @@ class JarvisConfig:
                     cfg.trading.disabled_strategies = [str(s).upper() for s in t_data["disabled_strategies"]]
                 if isinstance(t_data.get("disabled_styles"), list):
                     cfg.trading.disabled_styles = [str(s).upper() for s in t_data["disabled_styles"]]
+                if isinstance(t_data.get("engine_dispatch_styles"), list):
+                    cfg.trading.engine_dispatch_styles = [str(s).upper() for s in t_data["engine_dispatch_styles"]]
                 if "engine_dispatch" in t_data:
                     raw = t_data["engine_dispatch"]
                     cfg.trading.engine_dispatch = (

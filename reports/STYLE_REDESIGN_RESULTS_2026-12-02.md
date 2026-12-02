@@ -131,3 +131,28 @@ Overlays:
     - keep gold in shadow until equity can absorb its 8× notional;
     - add equity.
 - **Research continues** (your "improve" choice). The data says the remaining room is in execution cost, not new signals. The next candidates must assume a lower-cost account, or hold longer than the cost horizon.
+
+## Phase B: strategy-module platform (2026-12-02)
+Built (branch feat/style-redesign):
+- **Per-module modes:** `jarvis/forward_tests/modes.py` handles `off | shadow | real | auto` per module (`forward_tests.modes` in `config/settings.json`). Modules not listed keep their old switches, so live behaviour is unchanged: gold, IBS and USDJPY `real`, dip-buy `shadow`. `auto` runs as shadow until the Phase D allocator exists. One registry (`build_all`) replaces the per-module start-up chain in the orchestrator.
+- **Kill switch:** real mode stops when a module's shadow journal shows a losing streak or a drawdown 1.5× its worst in the 2011–2026 replay. It is latched until an operator clears `data/forward_tests/kill_switch.json`; the shadow keeps running.
+
+  | Module | Kill switch at |
+  |---|---|
+  | gold_asia | 15 losses or −19.3 % |
+  | usdjpy_carry | 17 losses or −15.9 % |
+  | index_ibs | 26 losses or −101.7 % |
+  | index_dipbuy | 17 losses or −301 % |
+
+  The bad 46-second gold row of 2026-12-01 is excluded.
+- **Evidence counter:** a Wald SPRT on each module's shadow net per trade (H0 mean 0 against the replay mean; α 0.05, β 0.20). It reports only, through `modes.status()`, for Phase C and D.
+- **Legacy engine per style:** `trading.engine_dispatch_styles` (empty = all) lets single legacy styles send orders under the master `engine_dispatch`. A refusal is journaled as `STYLE_DISPATCH_OFF`.
+- **Counterfactual tracker:** `tools/research/counterfactual.py` replays every journaled engine setup at market on real M1 bars (journaled stop/target, time limit per style, net of costs). First run: 2026-11-18 → 12-02, 14,830 setups.
+  - SCALP −0.21R and DAY_TRADING −0.04R per setup.
+  - SWING +0.17R, H4_SWING +0.16R and D1_SWING +0.37R, **but almost entirely from gold and silver shorts in one 13-day gold decline** (other symbols ≈ 0R). Setups re-journaled hourly overlap, so these t-stats are not evidence. Legacy styles need months of this before any verdict.
+- **Parity tests** (`tests/research/test_parity.py`, `-m research_data`): the live `signal()` of IBS (15-bar window), dip-buy (120) and USDJPY (250 H1) agree with the replay bar by bar; the USDJPY window agrees with the full-history SuperTrend on at least 99% of sampled bars.
+
+Not built, with the reason:
+- **Shared base-class migration:** no new module passed Phase A, so the four working modules were not rewritten; modes and the kill switch reach them through `modes.py` instead.
+- **M1 fast loop:** no M1 module passed, so there is nothing to run on it.
+- **Daily data top-up:** `python -m tools.research.fetch_history --tf M1 --append` works (about 45–80 s per symbol, since each file is rewritten), but it is not scheduled; scheduling needs your OK.

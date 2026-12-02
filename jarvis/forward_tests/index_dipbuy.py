@@ -225,8 +225,9 @@ class IndexDipBuyForwardTest:
 
     def _real_entry(self, sym: str, ask: float, atr: float) -> None:
         from jarvis.config.settings import SETTINGS
-        if not bool(getattr(SETTINGS.forward_tests, "index_dipbuy_real", True)):
-            return                                                       # shadow only: unproven real book
+        from jarvis.forward_tests.modes import real_allowed
+        if not real_allowed("index_dipbuy")[0]:
+            return                                                       # shadow only, or the kill switch
         from jarvis.data.symbol_registry import asset_class_of
         if asset_class_of(sym) != "INDEX":
             return                                                       # shadow only: no registered spec
@@ -266,4 +267,5 @@ class IndexDipBuyForwardTest:
 def build(orchestrator) -> List[IndexDipBuyForwardTest]:
     """Off unless forward_tests.index_dipbuy is true (config/settings.json); demo mode only."""
     from jarvis.config.settings import SETTINGS
-    return [IndexDipBuyForwardTest(orchestrator)] if bool(getattr(SETTINGS.forward_tests, "index_dipbuy", False)) else []
+    from jarvis.forward_tests.modes import runs
+    return [IndexDipBuyForwardTest(orchestrator)] if runs("index_dipbuy") else []

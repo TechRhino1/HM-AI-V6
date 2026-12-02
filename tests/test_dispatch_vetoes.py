@@ -122,3 +122,25 @@ def test_calibrated_route_candidate_still_honours_the_quarantine_veto():
     assert rec.call_args[0][0]["status"] == "VETOED"  # ... and the veto still won
     assert rec.call_args[0][0]["vetoes"][0].startswith("STRATEGY_QUARANTINE: TREND_PULLBACK")
     o.mt5_client.get_account_snapshot.assert_not_called()
+
+
+def test_engine_dispatch_styles_limits_which_legacy_styles_may_send(monkeypatch):
+    """trading.engine_dispatch_styles: a style outside the list is refused before any order path runs."""
+    from unittest.mock import MagicMock
+    monkeypatch.setattr(SETTINGS.trading, "engine_dispatch_styles", ["D1_SWING"])
+    o = _orch()
+    o.trade_style = "SWING"
+    o.order_manager = MagicMock()
+    o.order_manager.cleanup_stale_pending_orders.return_value = []
+    o.state_manager = MagicMock()
+    o.mt5_client = MagicMock()
+    decision = SimpleNamespace(decision="BUY", order_type="MARKET", dispatch_vetoes=[])
+    cand = SimpleNamespace(symbol="XAUUSD", trade_style="SWING", bias="BUY", decision_obj=decision,
+                           setup_grade="GRADE A", is_actionable=True, expected_value=1.0,
+                           risk_reward_ratio=2.0, to_radar_item=lambda: {})
+    with patch.object(JarvisOrchestrator, "scan_all_modes", return_value=(None, [cand], [])), \
+         patch("jarvis.observability.decision_journal.record_dispatch") as rec:
+        o._orchestration_loop_single_pass()
+    rec.assert_called_once()
+    assert rec.call_args[0][0]["blocked_by"] == "STYLE_DISPATCH_OFF"
+    o.mt5_client.get_account_snapshot.assert_not_called()

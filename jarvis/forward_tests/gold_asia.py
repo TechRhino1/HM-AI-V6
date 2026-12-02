@@ -210,6 +210,11 @@ class GoldAsiaForwardTest:
 
     def _real_entry(self, ask: float, stop_pct: float) -> Optional[Dict[str, Any]]:
         """Send the real min-lot order; returns the broker result (None when skipped before sending)."""
+        from jarvis.forward_tests.modes import real_allowed
+        ok, why = real_allowed("gold_asia")
+        if not ok:
+            logger.info("%s real entry skipped: %s (shadow continues)", TAG, why)
+            return None
         client = self.orch.mt5_client
         if stop_pct <= 0:
             logger.info("%s real entry skipped: even the tightest stop breaches the risk cap (shadow continues)", TAG)
@@ -249,4 +254,5 @@ class GoldAsiaForwardTest:
 def build(orchestrator) -> List[GoldAsiaForwardTest]:
     """Off unless forward_tests.gold_asia is true (config/settings.json); demo mode only."""
     from jarvis.config.settings import SETTINGS
-    return [GoldAsiaForwardTest(orchestrator)] if bool(getattr(SETTINGS.forward_tests, "gold_asia", False)) else []
+    from jarvis.forward_tests.modes import runs
+    return [GoldAsiaForwardTest(orchestrator)] if runs("gold_asia") else []

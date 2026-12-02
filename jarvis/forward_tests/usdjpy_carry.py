@@ -222,7 +222,8 @@ class USDJPYCarryForwardTest:
         return not self.orch.drawdown_guard.check_limits(acct.equity, acct.balance).get("passed", False)
 
     def _real_entry(self, ask: float, stop: float) -> None:
-        if self._real_position() is not None or self._halted():
+        from jarvis.forward_tests.modes import real_allowed
+        if not real_allowed("usdjpy_carry")[0] or self._real_position() is not None or self._halted():
             return
         client = self.orch.mt5_client
         spec = client.get_symbol_trading_spec(SYMBOL) or {}
@@ -254,4 +255,5 @@ class USDJPYCarryForwardTest:
 
 def build(orchestrator) -> List[USDJPYCarryForwardTest]:
     from jarvis.config.settings import SETTINGS
-    return [USDJPYCarryForwardTest(orchestrator)] if bool(getattr(SETTINGS.forward_tests, "usdjpy_carry", False)) else []
+    from jarvis.forward_tests.modes import runs
+    return [USDJPYCarryForwardTest(orchestrator)] if runs("usdjpy_carry") else []

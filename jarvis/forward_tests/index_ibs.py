@@ -226,7 +226,8 @@ class IndexIBSForwardTest:
 
     def _real_entry(self, sym: str, ask: float, stop: float) -> None:
         from jarvis.config.settings import SETTINGS
-        if sym in SHADOW_ONLY or not bool(getattr(SETTINGS.forward_tests, "index_ibs_real", True)):
+        from jarvis.forward_tests.modes import real_allowed
+        if sym in SHADOW_ONLY or not real_allowed("index_ibs")[0]:
             return
         client = self.orch.mt5_client
         mine = [p for p in (client.get_open_positions() or []) if str(getattr(p, "comment", "") or "").startswith(TAG)]
@@ -263,4 +264,5 @@ class IndexIBSForwardTest:
 
 def build(orchestrator) -> List[IndexIBSForwardTest]:
     from jarvis.config.settings import SETTINGS
-    return [IndexIBSForwardTest(orchestrator)] if bool(getattr(SETTINGS.forward_tests, "index_ibs", False)) else []
+    from jarvis.forward_tests.modes import runs
+    return [IndexIBSForwardTest(orchestrator)] if runs("index_ibs") else []
