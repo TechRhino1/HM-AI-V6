@@ -14,8 +14,7 @@
     "allowed_symbols": [
       "ETHUSD",
       "SOLUSD",
-      "XAGUSD",
-      "XAUUSD"
+      "XAGUSD"
     ],
     "use_calibrated_entry_policy": false,
     "max_daily_entries_per_symbol": 4,
@@ -33,7 +32,7 @@
       "SOLUSD"
     ],
     "trade_style": "AUTO",
-    "auto_tune": "off"
+    "auto_tune": "dynamic"
   },
   "risk": {
     "max_risk_per_trade_pct": 1.0,
@@ -60,6 +59,12 @@
     "index_ibs_real": true,
     "usdjpy_carry": true,
     "legacy_leads": false,
-    "max_real_positions": 1
+    "max_real_positions": 1,
+    "modes": {
+      "index_dipbuy": "auto",
+      "usdjpy_carry": "auto",
+      "index_ibs": "auto",
+      "gold_asia": "real"
+    }
   }
 }

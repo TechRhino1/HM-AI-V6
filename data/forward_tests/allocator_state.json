@@ -1,0 +1,30 @@
+{
+ "index_dipbuy": {
+  "state": "shadow",
+  "reason": "holds shadow: P(edge) 0.69 after 0 trades",
+  "p_positive": 0.691,
+  "trades": 0,
+  "since": "2026-12-02T11:59:07+00:00"
+ },
+ "usdjpy_carry": {
+  "state": "real",
+  "reason": "holds real: P(edge) 0.69 after 1 trades",
+  "p_positive": 0.694,
+  "trades": 1,
+  "since": "2026-12-02T11:59:09+00:00"
+ },
+ "index_ibs": {
+  "state": "real",
+  "reason": "holds real: P(edge) 0.69 after 0 trades",
+  "p_positive": 0.691,
+  "trades": 0,
+  "since": "2026-12-02T11:59:10+00:00"
+ },
+ "gold_asia": {
+  "state": "real",
+  "reason": "holds real: P(edge) 0.69 after 0 trades",
+  "p_positive": 0.691,
+  "trades": 0,
+  "since": "2026-12-02T11:59:11+00:00"
+ }
+}
