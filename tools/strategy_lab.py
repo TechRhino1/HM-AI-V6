@@ -19,6 +19,9 @@ import numpy as np
 import pandas as pd
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
+from jarvis.analytics.trade_math import swap_frac  # noqa: E402  (one shared copy: mode 0 = disabled)
 DATA = os.path.join(REPO, "data", "market", "real")
 SPECS = os.path.join(DATA, "broker_specs.json")
 SLEEVE = os.path.join(REPO, "config", "strategy_sleeve.json")
@@ -27,7 +30,6 @@ SLIPPAGE_PIPS = 0.5
 TRAIN_BLOCKS = 3
 HOLDOUT_END = pd.Timestamp("2026-11-30")
 TFS = {"H1": "1h", "H4": "4h", "D1": "1D"}
-PER_LOT_MODES = {2, 3, 4}
 
 
 def fill_missing_spread(df: pd.DataFrame, point: float) -> pd.DataFrame:
@@ -147,16 +149,6 @@ FAMILIES: List[Tuple[str, Callable[[pd.DataFrame], np.ndarray]]] = (
 
 
 # ── costs and returns ─────────────────────────────────────────────────────────────
-def swap_frac(ref_price: float, swap: float, mode: int, point: float, contract: float) -> float:
-    """One night's swap as a signed fraction of notional (+ = credit), at the price today's rate is quoted at
-    (same conversion as tools/tsmom_study.py)."""
-    if mode in (0, 1):
-        return swap * point / ref_price
-    if mode in PER_LOT_MODES:
-        return swap / (ref_price * contract)
-    if mode in (5, 6):
-        return swap / 100.0 / 360.0
-    raise ValueError(f"unsupported swap mode {mode}")
 
 
 def net_daily(b: pd.DataFrame, pos: np.ndarray, spec: Dict, pip: float) -> pd.Series:

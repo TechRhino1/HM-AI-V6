@@ -296,6 +296,9 @@ class TradeQualityGateResult:
     # Adaptive policy telemetry: raw `passed` stays False when gates were
     # softened; `effective_passed` is the boolean the execution path used.
     softened_gates: List[str] = field(default_factory=list)
+    # Cost audit 2026-12-03: the consistent probability/EV/base-rate evaluation, journalled beside the
+    # live checks (old and new logic side by side) whether or not gates.consistent_probability_gates is on.
+    consistent: Optional[Dict[str, Any]] = None
     effective_passed: Optional[bool] = None
 
 @dataclass

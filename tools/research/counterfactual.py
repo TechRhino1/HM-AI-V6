@@ -54,6 +54,7 @@ def setups(since: str) -> pd.DataFrame:
                 rows.append({"ts": r["ts"], "symbol": str(r["symbol"]).upper(), "style": r["style"],
                              "strategy": r.get("strategy"), "side": 1 if r["bias"].upper() == "BUY" else -1,
                              "decision": r.get("decision"), "authorized": bool(r.get("authorized")),
+                             "failing": tuple(sorted(r.get("failing") or ())),
                              "entry": e, "sl": sl, "tp": tp})
     df = pd.DataFrame(rows)
     if df.empty:
@@ -98,6 +99,39 @@ def evaluate(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+def is_ready(df: pd.DataFrame) -> pd.Series:
+    """The engine said go: EXECUTE (what DecisionEngine emits) or the older BUY/SELL/TRADE, or authorized."""
+    return df["decision"].isin(["EXECUTE", "BUY", "SELL", "TRADE"]) | df["authorized"].astype(bool)
+
+
+def _stats(r: pd.Series) -> dict:
+    n = len(r)
+    sd = float(r.std(ddof=1)) if n > 1 else 0.0
+    half = 1.96 * sd / np.sqrt(n) if n > 1 else float("nan")
+    return {"n": int(n), "mean_R": round(float(r.mean()), 3) if n else None,
+            "ci95": [round(float(r.mean() - half), 3), round(float(r.mean() + half), 3)] if n > 1 else None}
+
+
+def gate_attribution(rejected: pd.DataFrame) -> dict:
+    """Which gate blocked what. Each unique setup counts once: 'sole' = setups where that gate was the ONLY
+    failure (its own counterfactual); setups failing several gates go to a co-failure matrix that is never
+    summed across gates, so one blocked setup is never credited to two gates."""
+    if rejected.empty or "failing" not in rejected:
+        return {}
+    fails = rejected["failing"].apply(lambda f: tuple(f) if isinstance(f, (list, tuple)) else ())
+    k = fails.apply(len)
+    sole = {g: _stats(rejected.loc[fails == (g,), "R"]) for g in sorted({f[0] for f in fails[k == 1]})}
+    pairs: dict = {}
+    for f in fails[k >= 2]:
+        for i, a in enumerate(f):
+            for b in f[i + 1:]:
+                pairs[f"{a} + {b}"] = pairs.get(f"{a} + {b}", 0) + 1
+    return {"unique_rejected_setups": int(len(rejected)),
+            "by_failure_count": {int(c): _stats(rejected.loc[k == c, "R"]) for c in sorted(k.unique())},
+            "sole_failure": dict(sorted(sole.items(), key=lambda kv: -kv[1]["n"])),
+            "co_failure_top_pairs": dict(sorted(pairs.items(), key=lambda kv: -kv[1])[:25])}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--since", default="2026-11-18")
@@ -105,7 +139,7 @@ def main(argv=None) -> int:
     res = evaluate(setups(a.since))
     done = res[(res["status"] == "done") & ~res["open_at_data_end"].fillna(False).astype(bool)]
     summary = defaultdict(dict)
-    ready = done["decision"].isin(["BUY", "SELL", "TRADE"]) | done["authorized"]
+    ready = is_ready(done)
     for (style, rdy), g in done.groupby(["style", ready]):
         sd = g["R"].std(ddof=1)
         summary[style]["engine_ready" if rdy else "engine_rejected"] = {
@@ -115,7 +149,7 @@ def main(argv=None) -> int:
     os.makedirs(OUT, exist_ok=True)
     res.to_parquet(os.path.join(OUT, "counterfactual.parquet"))
     payload = {"since": a.since, "setups": int(len(res)), "status": res["status"].value_counts().to_dict(),
-               "by_style": summary}
+               "by_style": summary, "gate_attribution": gate_attribution(done[~ready])}
     json.dump(payload, open(os.path.join(OUT, "counterfactual.json"), "w", encoding="utf-8"), indent=1, default=str)
     print(json.dumps(payload, indent=1, default=str))
     return 0

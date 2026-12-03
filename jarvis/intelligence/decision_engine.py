@@ -70,6 +70,78 @@ def _live_rr_for_ev(symbol: str, levels_rr: float) -> float:
         pass
     return float(levels_rr or 0.0)
 
+# Base-rate target widths measured by tools/audit_trade_quality.py (honest_base_rates); a setup whose RR is
+# further than this from every measured width has no base rate with the same outcome definition.
+_BASE_RATE_WIDTHS = (1.5, 2.0)
+_WIDTH_TOL = 0.25
+
+
+def consistent_gate(symbol: str, style: str, side: str, price: float, risk_dist: float, rr: float,
+                    spread_px: float, slip_px: float, lots: float, margin: float,
+                    base_rate_fn=None, mt5=None) -> Dict[str, Any]:
+    """Cost audit 2026-12-03: ONE probability, ONE RR and ONE cost for the win-prob, EV and honest gates.
+
+    p_calibrated: the gate score is hand-authored and measured skill-less (honest_base_rates docstring), so
+    no fitted calibration exists; the pooled fallback is the measured base rate at this target width.
+    p_used = min(p_calibrated, cluster-aware upper 95% bound); n_eff = trading days in the window (one
+    cluster per symbol-day: outcomes on one day are treated as fully correlated - conservative).
+    Money comes from MT5 order_calc_profit when a terminal is attached, else the registry; both cost and
+    risk use the same lot and the same conversion. Spread is a cost here because the levels are quoted off
+    the bid, not the executable ask. XM charges no commission (7,041 deals). Swap is not in c_R: the gate
+    does not know the hold, and the audited account was charged none on FX/metals.
+    """
+    from jarvis.analytics import trade_math as tm
+    out: Dict[str, Any] = {"rr": round(float(rr), 4), "margin": float(margin)}
+    try:
+        if side not in ("BUY", "SELL") or not (price > 0 and risk_dist > 0 and rr > 0 and lots > 0):
+            return dict(out, passes=False, reason="no priced bracket")
+        width = min(_BASE_RATE_WIDTHS, key=lambda w: abs(w - rr))
+        if abs(width - rr) > _WIDTH_TOL:
+            return dict(out, passes=False, reason=f"no base rate measured near RR {rr:.2f} (widths {_BASE_RATE_WIDTHS})")
+        if base_rate_fn is None:
+            from jarvis.intelligence.honest_base_rates import get_base_rate as base_rate_fn
+        hbr = base_rate_fn(symbol, style, tp=width)
+        if hbr is None or not hbr.n:
+            return dict(out, passes=False, reason=f"no measured base rate at {width}R")
+        n_eff = float(min(hbr.n, max(1.0, (hbr.bars or 0) / 24.0) if hbr.bars else hbr.n))
+        upper = tm.wilson_upper(hbr.win_rate, n_eff)
+        p_cal = float(hbr.win_rate)
+        p = tm.p_used(p_cal, upper)
+        sgn = 1.0 if side == "BUY" else -1.0
+        sl, tp = price - sgn * risk_dist, price + sgn * rr * risk_dist
+        money = "registry"
+        if mt5 is not None:
+            try:
+                o = tm.BUY if side == "BUY" else tm.SELL
+                risk_ccy, reward_ccy = tm.bracket_ccy(mt5, o, symbol, lots, price, sl, tp)
+                cost_ccy = tm.spread_cost_ccy(mt5, symbol, lots, price, price + spread_px) \
+                    + tm.spread_cost_ccy(mt5, symbol, lots, price, price + slip_px)
+                money = "mt5"
+            except Exception:  # noqa: BLE001 - fall back to the registry below
+                money = "registry"
+        if money == "registry":
+            from jarvis.data.symbol_registry import get_dollar_risk_per_price_unit
+            k = float(get_dollar_risk_per_price_unit(symbol, None) or 0.0) * lots
+            risk_ccy, reward_ccy, cost_ccy = risk_dist * k, rr * risk_dist * k, (spread_px + slip_px) * k
+        rr_money = reward_ccy / risk_ccy
+        c_r = tm.cost_r(cost_ccy, risk_ccy)
+        ok, req, why = tm.probability_gate(p, rr_money, c_r, margin)
+        ev = tm.ev_r(p, rr_money, c_r)
+        out.update(p_calibrated=round(p_cal, 4), p_upper=round(upper, 4), p_used=round(p, 4),
+                   n=int(hbr.n), n_eff=round(n_eff, 1), width=width, proxy=bool(hbr.proxy),
+                   rr=round(rr_money, 4), c_r=round(c_r, 4), p_be=round(tm.break_even_p(rr_money, c_r), 4),
+                   required=round(req, 4), ev_r=round(ev, 4), money=money,
+                   risk_ccy=round(risk_ccy, 4), cost_ccy=round(cost_ccy, 4))
+        if ok and ev <= 0:
+            logger.error(f"[{symbol}] consistent gate INCONSISTENT: p_used {p:.4f} >= {req:.4f} but EV_R {ev:.4f} <= 0")
+            return dict(out, passes=False, reason="calculation inconsistency: probability passed, EV_R <= 0")
+        if not ok and upper < req:
+            why = "history does not support break-even at this RR"
+        return dict(out, passes=bool(ok), reason=why)
+    except Exception as exc:  # noqa: BLE001 - never take the decision loop down; record why
+        return dict(out, passes=False, reason=f"error: {exc}")
+
+
 class LevelsResult(tuple):
     """An 8-tuple result containing (bias, entry, sl, tp, risk_dist, rr, first_target, volume_pct)
     preserving 100% backward compatibility with tuple unpacking, while exposing 3-tier milestone
@@ -930,10 +1002,33 @@ class DecisionEngine:
         if _cost_cap > 0:
             gate_checks["SCALP Spread/Stop Cost"] = spread_to_stop(spread, spec.pip_size, risk_dist) <= _cost_cap
 
+        # Cost audit 2026-12-03: the consistent evaluation runs on every directional setup and is journalled;
+        # only with gates.consistent_probability_gates does it replace the three probability-family checks.
+        # Every other gate (session, drawdown, spread, R:R floor, MTF, ...) is untouched.
+        consistent = None
+        if tentative_bias in ("BUY", "SELL"):
+            from jarvis.config.settings import SETTINGS as _S
+            _mt5 = None
+            try:
+                import MetaTrader5 as _mt5mod
+                _mt5 = _mt5mod if _mt5mod.terminal_info() is not None else None
+            except Exception:  # noqa: BLE001 - offline / backtest: registry money
+                _mt5 = None
+            _lots = max(0.01, planned_risk_dollars / (max(risk_dist, 1e-9) * spec.contract_size)) if risk_dist > 0 else 0.0
+            consistent = consistent_gate(
+                context.symbol, trade_style, tentative_bias, float(getattr(context, "current_price", 0.0) or 0.0),
+                float(risk_dist), _live_rr_for_ev(context.symbol, rr_ratio), float(spread) * spec.pip_size,
+                0.02 * float(getattr(context.volatility, "atr", 0.0) or 0.0), _lots,
+                float(getattr(_S.gates, "prob_policy_margin", 0.03)), mt5=_mt5)
+            if bool(getattr(_S.gates, "consistent_probability_gates", False)):
+                for _name in ("Calibrated Win Prob >= 50%", "Positive Expected Value", "Honest Base Rate + 5%"):
+                    gate_checks[_name] = bool(consistent.get("passes"))
+
         failing_reasons = [name for name, passed in gate_checks.items() if not passed]
         gate_passed = len(failing_reasons) == 0
 
-        return TradeQualityGateResult(passed=gate_passed, checks=gate_checks, failing_reasons=failing_reasons)
+        return TradeQualityGateResult(passed=gate_passed, checks=gate_checks, failing_reasons=failing_reasons,
+                                      consistent=consistent)
 
     def _gate_thresholds(
         self, context, spec, spread, rr_ratio, is_fx, is_gold, is_crypto, is_jpy, is_micro_mode,

@@ -141,6 +141,8 @@ def record(result: Dict[str, Any]) -> None:
             "auth_reason": result.get("auth_reason") or "",
             "executed": (result.get("execution") or {}).get("status"),
             "vetoes": list(getattr(d, "dispatch_vetoes", None) or []),
+            # cost audit 2026-12-03: the consistent probability/EV/base-rate gate beside the live checks
+            "consistent_gate": getattr(qg, "consistent", None),
         }
         verdict = json.dumps({k: row[k] for k in ("decision", "bias", "strategy", "failing",
                                                     "waiting", "authorized", "auth_reason", "executed",

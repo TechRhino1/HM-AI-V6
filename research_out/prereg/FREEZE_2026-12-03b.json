@@ -1,0 +1,49 @@
+{
+ "frozen_utc": "2026-12-03T06:56:39.262970+00:00",
+ "prereg": "reports/COSTFIX2_PREREG_2026-12-03.md (incl. amendment A)",
+ "git_head": "d167a09ef9cd9947c7f4cd3152de6926ff2016dd",
+ "code_sha256": {
+  "jarvis/data/mt5_history.py": "ab287df2bff7ff9fc6a503c676c1cceb56db19a919ab5d9af54e041feac83e35",
+  "tests/test_broker_symbols.py": "ed75469066c0f5f973494c76597d09994293526ac8eb07579cf5b835aadfea49",
+  "tools/research/data.py": "988c69edaad125444fc1ad38e5e252c1961854b4b21dd83a6b82ca9a55c886e3",
+  "tools/research/studies.py": "35510d1424a9d3ce2042019adef0c283354b242d9b89eed44c52737b0523151f",
+  "tools/research/verdict.py": "40399a6bba726d111b28c33c26d9f3d7dc2ee03372c7e774cabf26e979aa9a56",
+  "tools/research/replay.py": "5a73e074da7cc3a52029e4f2311b7c0c4369d386187c0d17786a266d6ca08ca3",
+  "tools/tsmom_study.py": "b2e5271443c8d7395fbaa7974fb7c17679e390f0b82a7c826be9ab3654e32454",
+  "tools/strategy_lab.py": "77ba21316e0911c348f2d20a368ac260025726ff7ab47acd029885e2cbf276f7",
+  "jarvis/analytics/trade_math.py": "ca5a08ecbf974035e23e434a69c642132ed595d8b3c0e9ac987536eb86be54ff",
+  "reports/COSTFIX2_PREREG_2026-12-03.md": "3338361a41721ed8ecf8c0be633116bb7ee330932d070c69a0b1b9defff922c9"
+ },
+ "data_root": "D:\\HM_V5.0\\market_traded",
+ "data_sha256": {
+  "EURUSD\\EURUSD_M1_full.parquet": "8b64639ca27d6e3aaaac34b83408b3dcbe2cb9954e69d1a4801b089e1dca90c4",
+  "EURUSD\\EURUSD_M5_5475d.parquet": "af96696f8285fd9093ecdaf8184d5367ff4afb349e00776517baaa879a643094",
+  "GBPUSD\\GBPUSD_M1_full.parquet": "dba30a79142a5c03dd81acd9d94e1503c28e587de476b62bf19ad87c565d93a1",
+  "GBPUSD\\GBPUSD_M5_5475d.parquet": "a300b6e1428de98af63cb424fca0dd05ea97cce7ce727890154ddb0a36df459a",
+  "USDJPY\\USDJPY_M1_full.parquet": "9fed046c8811d61c5022ea31e81325af77ab7335f1ff089c4178712da1a2b125",
+  "USDJPY\\USDJPY_M5_5475d.parquet": "c4075839e4aaf5bbdcd03ba97a0736f29efc453d3cc67f774973407bbdd2fe74",
+  "AUDUSD\\AUDUSD_M1_full.parquet": "fe44b848f978de5062068cb25eaac6a9f272974269434d73cec709d1ae573485",
+  "AUDUSD\\AUDUSD_M5_5475d.parquet": "e8db41ee8fc444d68e5fbe540eea46c759099f2e06acc8bb02d164d512a23074",
+  "USDCAD\\USDCAD_M1_full.parquet": "b72290dbbb8bfa663192ba1389673d0db92a9571df0ac24ed4d9d4a9075a3260",
+  "USDCAD\\USDCAD_M5_5475d.parquet": "dfaf15bd35242ba3f4159fecd3e26f0b46696b5937a459fcba7bc1117146f59d",
+  "USDCHF\\USDCHF_M1_full.parquet": "441167529494cca1b025509d72db2ebd7d8be2c032242f2460a0adda0c130427",
+  "USDCHF\\USDCHF_M5_5475d.parquet": "d8a59f99a6eb0765efabc5061e992cf887398c28e04d2234bf0eaff99b29c79b",
+  "NZDUSD\\NZDUSD_M1_full.parquet": "22ee2a13ef1f0f43e9dc4bee84a4d2b6baaeb4bbe6c33b7dc2823a32178c493f",
+  "NZDUSD\\NZDUSD_M5_5475d.parquet": "5dcef3b03b8630e722c9bed9489f9ab2c388b4607a09a4362e89f06581e7e091",
+  "broker_specs.json": "c942a44632de4a84595862dfe1710d01b0cc340d522770cac7027eb8558f17e4"
+ },
+ "runs": {
+  "phase_a": {
+   "families": "S1 S2 S3 S4 S5 D1 D2 W2 H1 H2 X1 X2 SLEEVES",
+   "out": "D:\\HM_V5.0\\research_out\\phase_a_traded"
+  },
+  "tsmom": {
+   "out": "reports/TSMOM_STUDY_TRADED_2026-12-03.md"
+  }
+ },
+ "acceptance": "unchanged: tools/research/verdict.py gates; TSMOM DSR>=0.95, >=60% years, >=half symbols",
+ "compare_to": [
+  "D:\\HM_V5.0\\research_out\\phase_a\\verdict.json",
+  "D:\\HM_V5.0\\research_out\\phase_a_costfix\\verdict.json"
+ ]
+}

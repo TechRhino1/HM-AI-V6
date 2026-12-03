@@ -286,6 +286,12 @@ def resolve_broker_symbol(symbol: str) -> str:
     """Map an internal symbol name to the broker's tradable name."""
     if not ensure_mt5_connection():
         return _BROKER_FALLBACK.get(symbol, symbol)
+    # The account's own instrument first: XM lists a plain EURUSD (Standard account, swap on, ~2x spread)
+    # beside the EURUSD# this account trades, and research must price the traded one.
+    from jarvis.data.broker_symbols import BROKER_ALIASES
+    for cand in BROKER_ALIASES.get(symbol, ()):
+        if mt5.symbol_info(cand) is not None:
+            return cand
     info = mt5.symbol_info(symbol)
     if info is not None:
         return symbol

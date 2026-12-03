@@ -19,22 +19,12 @@ from typing import Dict, List, NamedTuple, Optional
 import numpy as np
 import pandas as pd
 
+from jarvis.analytics.trade_math import swap_frac  # one shared copy: mode 0 = disabled
 from tools.research.data import spec as _spec
 
 SLIPPAGE_PIPS = 0.5
 
 
-def swap_frac(ref_price: float, swap: float, mode: int, point: float, contract: float) -> float:
-    """One night's swap as a signed fraction of notional (+ = credit)."""
-    if ref_price <= 0 or contract <= 0:
-        return 0.0
-    if mode in (0, 1):
-        return swap * point / ref_price
-    if mode in (2, 3, 4):
-        return swap / (ref_price * contract)
-    if mode in (5, 6):
-        return swap / 100.0 / 360.0
-    return 0.0
 
 
 class Bars:

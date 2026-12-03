@@ -1,0 +1,634 @@
+{
+ "freeze": "D:\\HM_V5.0\\HM_Algo_5.0\\research_out\\prereg\\FREEZE_2026-12-03.json",
+ "frozen_utc": "2026-12-03T06:18:53.985133+00:00",
+ "label": "diagnostic validation (inspected period)",
+ "exit_study_diag": {
+  "period": "diag",
+  "trades": 184,
+  "skipped": {
+   "no_original_target": 24
+  },
+  "slip_pips": 0.5,
+  "ticks_used": true,
+  "halves": {
+   "all": {
+    "actual_live": {
+     "n": 184,
+     "mean_R": -0.0532,
+     "ci95": [
+      -0.1552,
+      0.0518
+     ],
+     "profit_factor": 0.819,
+     "max_dd_R": 18.39,
+     "capture": 0.308,
+     "reached_1R": 63,
+     "winners_to_breakeven": 9
+    },
+    "fixed": {
+     "n": 184,
+     "mean_R": 0.0689,
+     "ci95": [
+      -0.1051,
+      0.2509
+     ],
+     "profit_factor": 1.152,
+     "max_dd_R": 34.4,
+     "capture": 0.587,
+     "reached_1R": 63,
+     "winners_to_breakeven": 4,
+     "ambiguous_bars": 0
+    },
+    "be1": {
+     "n": 184,
+     "mean_R": 0.0528,
+     "ci95": [
+      -0.1033,
+      0.2211
+     ],
+     "profit_factor": 1.137,
+     "max_dd_R": 29.66,
+     "capture": 0.597,
+     "reached_1R": 63,
+     "winners_to_breakeven": 28,
+     "ambiguous_bars": 0
+    },
+    "trail1": {
+     "n": 184,
+     "mean_R": 0.0525,
+     "ci95": [
+      -0.0942,
+      0.2129
+     ],
+     "profit_factor": 1.136,
+     "max_dd_R": 24.76,
+     "capture": 0.625,
+     "reached_1R": 63,
+     "winners_to_breakeven": 5,
+     "ambiguous_bars": 0
+    },
+    "partial1": {
+     "n": 184,
+     "mean_R": 0.0381,
+     "ci95": [
+      -0.0965,
+      0.1837
+     ],
+     "profit_factor": 1.099,
+     "max_dd_R": 21.4,
+     "capture": 0.574,
+     "reached_1R": 63,
+     "winners_to_breakeven": 0,
+     "ambiguous_bars": 0
+    },
+    "loose_lock": {
+     "n": 184,
+     "mean_R": 0.0766,
+     "ci95": [
+      -0.0879,
+      0.2501
+     ],
+     "profit_factor": 1.185,
+     "max_dd_R": 26.73,
+     "capture": 0.621,
+     "reached_1R": 63,
+     "winners_to_breakeven": 2,
+     "ambiguous_bars": 0
+    }
+   }
+  }
+ },
+ "counterfactual": {
+  "status": {
+   "done": 17605,
+   "no_bars_after": 989
+  },
+  "engine_ready": {
+   "n": 283,
+   "mean_R": 0.068,
+   "ci95": [
+    -0.112,
+    0.254
+   ]
+  },
+  "engine_rejected": {
+   "n": 14574,
+   "mean_R": -0.028,
+   "ci95": [
+    -0.048,
+    -0.007
+   ]
+  },
+  "gate_attribution": {
+   "unique_rejected_setups": 14574,
+   "by_failure_count": {
+    "0": {
+     "n": 1554,
+     "mean_R": 0.039,
+     "ci95": [
+      -0.017,
+      0.095
+     ]
+    },
+    "1": {
+     "n": 3078,
+     "mean_R": 0.1,
+     "ci95": [
+      0.049,
+      0.15
+     ]
+    },
+    "2": {
+     "n": 3226,
+     "mean_R": -0.054,
+     "ci95": [
+      -0.096,
+      -0.011
+     ]
+    },
+    "3": {
+     "n": 2448,
+     "mean_R": -0.073,
+     "ci95": [
+      -0.123,
+      -0.023
+     ]
+    },
+    "4": {
+     "n": 1867,
+     "mean_R": -0.087,
+     "ci95": [
+      -0.139,
+      -0.035
+     ]
+    },
+    "5": {
+     "n": 1121,
+     "mean_R": -0.115,
+     "ci95": [
+      -0.179,
+      -0.051
+     ]
+    },
+    "6": {
+     "n": 610,
+     "mean_R": -0.069,
+     "ci95": [
+      -0.145,
+      0.007
+     ]
+    },
+    "7": {
+     "n": 357,
+     "mean_R": -0.228,
+     "ci95": [
+      -0.32,
+      -0.137
+     ]
+    },
+    "8": {
+     "n": 198,
+     "mean_R": 0.012,
+     "ci95": [
+      -0.102,
+      0.126
+     ]
+    },
+    "9": {
+     "n": 82,
+     "mean_R": -0.111,
+     "ci95": [
+      -0.26,
+      0.038
+     ]
+    },
+    "10": {
+     "n": 30,
+     "mean_R": -0.088,
+     "ci95": [
+      -0.295,
+      0.12
+     ]
+    },
+    "11": {
+     "n": 3,
+     "mean_R": 0.04,
+     "ci95": [
+      -0.376,
+      0.456
+     ]
+    }
+   },
+   "sole_failure": {
+    "Premium/Discount Alignment": {
+     "n": 576,
+     "mean_R": 0.167,
+     "ci95": [
+      0.032,
+      0.302
+     ]
+    },
+    "Calibrated Win Prob >= 50%": {
+     "n": 519,
+     "mean_R": -0.096,
+     "ci95": [
+      -0.189,
+      -0.002
+     ]
+    },
+    "Macro MTF Alignment": {
+     "n": 392,
+     "mean_R": -0.233,
+     "ci95": [
+      -0.347,
+      -0.118
+     ]
+    },
+    "Forex Prime Session": {
+     "n": 299,
+     "mean_R": -0.022,
+     "ci95": [
+      -0.107,
+      0.062
+     ]
+    },
+    "Devil Adversarial Guard": {
+     "n": 197,
+     "mean_R": 0.134,
+     "ci95": [
+      -0.038,
+      0.306
+     ]
+    },
+    "Crypto Macro Trend Filter": {
+     "n": 142,
+     "mean_R": 0.126,
+     "ci95": [
+      -0.095,
+      0.347
+     ]
+    },
+    "Strategy Viable": {
+     "n": 136,
+     "mean_R": 0.133,
+     "ci95": [
+      -0.094,
+      0.36
+     ]
+    },
+    "Gold Trend Following Alignment": {
+     "n": 134,
+     "mean_R": 1.226,
+     "ci95": [
+      0.903,
+      1.549
+     ]
+    },
+    "Trend Not Exhausted": {
+     "n": 114,
+     "mean_R": -0.348,
+     "ci95": [
+      -0.439,
+      -0.256
+     ]
+    },
+    "Metals Premium/Discount Discipline": {
+     "n": 106,
+     "mean_R": 0.929,
+     "ci95": [
+      0.51,
+      1.349
+     ]
+    },
+    "Strategy Triggered": {
+     "n": 53,
+     "mean_R": 0.635,
+     "ci95": [
+      0.164,
+      1.106
+     ]
+    },
+    "Valid Stop Loss Distance": {
+     "n": 48,
+     "mean_R": 1.483,
+     "ci95": [
+      0.639,
+      2.327
+     ]
+    },
+    "Index Trend Alignment": {
+     "n": 43,
+     "mean_R": -0.425,
+     "ci95": [
+      -0.762,
+      -0.088
+     ]
+    },
+    "Volatility Spike Circuit Breaker": {
+     "n": 38,
+     "mean_R": -0.196,
+     "ci95": [
+      -0.532,
+      0.139
+     ]
+    },
+    "Risk/Reward >= 1.5": {
+     "n": 36,
+     "mean_R": 0.46,
+     "ci95": [
+      0.351,
+      0.568
+     ]
+    },
+    "Positive Expected Value": {
+     "n": 34,
+     "mean_R": -0.917,
+     "ci95": [
+      -1.132,
+      -0.702
+     ]
+    },
+    "AI Multi-Score Gate": {
+     "n": 27,
+     "mean_R": 0.452,
+     "ci95": [
+      -0.111,
+      1.015
+     ]
+    },
+    "Regime Trend Consistency": {
+     "n": 23,
+     "mean_R": 0.32,
+     "ci95": [
+      -0.073,
+      0.712
+     ]
+    },
+    "Market Session Open": {
+     "n": 19,
+     "mean_R": -1.005,
+     "ci95": [
+      -1.006,
+      -1.004
+     ]
+    },
+    "Metals Pullback OTE Proximity": {
+     "n": 19,
+     "mean_R": 0.711,
+     "ci95": [
+      -0.038,
+      1.46
+     ]
+    },
+    "Forex Breakout Guard": {
+     "n": 15,
+     "mean_R": -0.25,
+     "ci95": [
+      -0.629,
+      0.128
+     ]
+    },
+    "Commodity Macro Alignment": {
+     "n": 13,
+     "mean_R": -0.162,
+     "ci95": [
+      -0.566,
+      0.241
+     ]
+    },
+    "Scalp Quality AI Score below minimum hurdle (47.0/100 < 58).": {
+     "n": 13,
+     "mean_R": -0.079,
+     "ci95": [
+      -0.704,
+      0.546
+     ]
+    },
+    "Microstructure in CHOP / Unstable Liquidity state: Microstructure is CHOPPY (frequent alternations with zero displacement).": {
+     "n": 12,
+     "mean_R": 0.119,
+     "ci95": [
+      -0.73,
+      0.967
+     ]
+    },
+    "JPY Momentum Guard": {
+     "n": 10,
+     "mean_R": -0.56,
+     "ci95": [
+      -1.296,
+      0.176
+     ]
+    },
+    "US30 Confluence Guard": {
+     "n": 10,
+     "mean_R": -0.245,
+     "ci95": [
+      -0.977,
+      0.487
+     ]
+    },
+    "Honest Base Rate + 5%": {
+     "n": 9,
+     "mean_R": 1.82,
+     "ci95": [
+      -0.015,
+      3.655
+     ]
+    },
+    "Master Confluence Minimum": {
+     "n": 6,
+     "mean_R": 0.108,
+     "ci95": [
+      -0.944,
+      1.16
+     ]
+    },
+    "Scalp Quality AI Score below minimum hurdle (43.0/100 < 58).": {
+     "n": 5,
+     "mean_R": -0.798,
+     "ci95": [
+      -1.312,
+      -0.283
+     ]
+    },
+    "ZERO UNVALIDATED COUNTER-TREND TRADES: Missing required reversal confirmations: Step 1: Liquidity Sweep, Step 2: Rejection / Absorption": {
+     "n": 4,
+     "mean_R": 0.228,
+     "ci95": [
+      -1.329,
+      1.785
+     ]
+    },
+    "Order Flow Momentum": {
+     "n": 3,
+     "mean_R": 0.586,
+     "ci95": [
+      -1.324,
+      2.495
+     ]
+    },
+    "Scalp Quality AI Score below minimum hurdle (40.0/100 < 58).": {
+     "n": 3,
+     "mean_R": 0.263,
+     "ci95": [
+      -1.589,
+      2.115
+     ]
+    },
+    "Scalp Quality AI Score below minimum hurdle (40.5/100 < 58).": {
+     "n": 2,
+     "mean_R": -1.153,
+     "ci95": [
+      -1.388,
+      -0.918
+     ]
+    },
+    "Scalp Quality AI Score below minimum hurdle (45.5/100 < 58).": {
+     "n": 2,
+     "mean_R": -1.14,
+     "ci95": [
+      -1.381,
+      -0.9
+     ]
+    },
+    "Scalp Quality AI Score below minimum hurdle (48.0/100 < 58).": {
+     "n": 2,
+     "mean_R": 0.546,
+     "ci95": [
+      -3.195,
+      4.287
+     ]
+    },
+    "Scalp Quality AI Score below minimum hurdle (49.5/100 < 58).": {
+     "n": 2,
+     "mean_R": 0.577,
+     "ci95": [
+      -3.094,
+      4.247
+     ]
+    },
+    "ZERO UNVALIDATED COUNTER-TREND TRADES: Missing required reversal confirmations: Step 1: Liquidity Sweep, Step 2: Rejection / Absorption, Step 4: Micro BOS": {
+     "n": 2,
+     "mean_R": -1.328,
+     "ci95": [
+      -1.623,
+      -1.033
+     ]
+    },
+    "Microstructure in CHOP / Unstable Liquidity state: Buy-Side Liquidity Swept above micro swing high with immediate rejection.": {
+     "n": 1,
+     "mean_R": -1.465,
+     "ci95": null
+    },
+    "Microstructure in CHOP / Unstable Liquidity state: Sell-Side Liquidity Swept below micro swing low with immediate absorption.": {
+     "n": 1,
+     "mean_R": -0.2,
+     "ci95": null
+    },
+    "Microstructure in CHOP / Unstable Liquidity state: Spread expanded 2.5x above normal.": {
+     "n": 1,
+     "mean_R": -0.179,
+     "ci95": null
+    },
+    "Scalp Quality AI Score below minimum hurdle (44.0/100 < 58).": {
+     "n": 1,
+     "mean_R": 1.631,
+     "ci95": null
+    },
+    "Scalp Quality AI Score below minimum hurdle (44.5/100 < 58).": {
+     "n": 1,
+     "mean_R": -1.033,
+     "ci95": null
+    },
+    "Scalp Quality AI Score below minimum hurdle (48.5/100 < 58).": {
+     "n": 1,
+     "mean_R": 0.542,
+     "ci95": null
+    },
+    "Scalp Quality AI Score below minimum hurdle (49.0/100 < 58).": {
+     "n": 1,
+     "mean_R": -1.019,
+     "ci95": null
+    },
+    "ZERO UNVALIDATED COUNTER-TREND TRADES: Missing required reversal confirmations: Step 1: Liquidity Sweep, Step 2: Rejection / Absorption, Step 3: Displacement Candle (>=50% body), Step 4: Micro BOS": {
+     "n": 1,
+     "mean_R": -1.479,
+     "ci95": null
+    },
+    "ZERO UNVALIDATED COUNTER-TREND TRADES: Missing required reversal confirmations: Step 4: Micro BOS": {
+     "n": 1,
+     "mean_R": 0.646,
+     "ci95": null
+    },
+    "ZERO UNVALIDATED COUNTER-TREND TRADES: Missing required reversal confirmations: Step 4: Micro BOS, Step 5: Retracement to Favorable Zone (currently PREMIUM)": {
+     "n": 1,
+     "mean_R": -0.342,
+     "ci95": null
+    }
+   },
+   "co_failure_top_pairs": {
+    "Calibrated Win Prob >= 50% + Macro MTF Alignment": 2421,
+    "AI Multi-Score Gate + Calibrated Win Prob >= 50%": 1964,
+    "Calibrated Win Prob >= 50% + Devil Adversarial Guard": 1866,
+    "Devil Adversarial Guard + Macro MTF Alignment": 1810,
+    "Calibrated Win Prob >= 50% + Crypto Macro Trend Filter": 1549,
+    "Calibrated Win Prob >= 50% + Positive Expected Value": 1520,
+    "Calibrated Win Prob >= 50% + Premium/Discount Alignment": 1513,
+    "Calibrated Win Prob >= 50% + Risk/Reward >= 1.5": 1398,
+    "Devil Adversarial Guard + Premium/Discount Alignment": 1217,
+    "Calibrated Win Prob >= 50% + Honest Base Rate + 5%": 1175,
+    "Macro MTF Alignment + Premium/Discount Alignment": 1077,
+    "AI Multi-Score Gate + Macro MTF Alignment": 995,
+    "Calibrated Win Prob >= 50% + Strategy Viable": 864,
+    "Macro MTF Alignment + Regime Trend Consistency": 804,
+    "AI Multi-Score Gate + Devil Adversarial Guard": 772,
+    "AI Multi-Score Gate + Crypto Macro Trend Filter": 731,
+    "Calibrated Win Prob >= 50% + Forex Prime Session": 714,
+    "Crypto Macro Trend Filter + Macro MTF Alignment": 710,
+    "Crypto Macro Trend Filter + Risk/Reward >= 1.5": 703,
+    "Macro MTF Alignment + Positive Expected Value": 660,
+    "Calibrated Win Prob >= 50% + Regime Trend Consistency": 609,
+    "Devil Adversarial Guard + Regime Trend Consistency": 598,
+    "Devil Adversarial Guard + Forex Prime Session": 591,
+    "Calibrated Win Prob >= 50% + Strategy Triggered": 590,
+    "AI Multi-Score Gate + Honest Base Rate + 5%": 586
+   }
+  },
+  "consistent_gate": {
+   "rejected_unique_setups": 14574,
+   "rejected_only_by_probability_family": {
+    "n": 674,
+    "mean_R": -0.13,
+    "ci95": [
+     -0.218,
+     -0.036
+    ]
+   },
+   "newly_admitted_by_consistent_gate": {
+    "n": 0,
+    "mean_R": null
+   },
+   "still_rejected_reasons": {
+    "no base rate measured near RR 2.50 (widths (1.5, 2.0))": 192,
+    "history does not support break-even at this RR": 70,
+    "no base rate measured near RR 2.85 (widths (1.5, 2.0))": 44,
+    "no measured base rate at 2.0R": 34,
+    "no base rate measured near RR 2.30 (widths (1.5, 2.0))": 22,
+    "no base rate measured near RR 2.47 (widths (1.5, 2.0))": 21,
+    "no base rate measured near RR 2.72 (widths (1.5, 2.0))": 17,
+    "no base rate measured near RR 2.64 (widths (1.5, 2.0))": 15
+   }
+  }
+ },
+ "phase_a_costfix": {
+  "studies_rc": 0,
+  "verdict_rc": 0,
+  "folder": "D:\\HM_V5.0\\research_out\\phase_a_costfix"
+ },
+ "tsmom_costfix": {
+  "rc": 0,
+  "report": "reports/TSMOM_STUDY_COSTFIX_2026-12-03.md"
+ },
+ "minutes": 11.4
+}

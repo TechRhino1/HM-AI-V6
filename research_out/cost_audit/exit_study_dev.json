@@ -1,0 +1,266 @@
+{
+ "period": "dev",
+ "trades": 574,
+ "skipped": {
+  "no_m1:ETHBTC#": 17
+ },
+ "slip_pips": 0.5,
+ "ticks_used": true,
+ "halves": {
+  "first_half": {
+   "actual_live": {
+    "n": 287,
+    "mean_R": -0.217,
+    "ci95": [
+     -0.3335,
+     -0.0921
+    ],
+    "profit_factor": 0.515,
+    "max_dd_R": 72.44,
+    "capture": 0.143,
+    "reached_1R": 109,
+    "winners_to_breakeven": 22
+   },
+   "fixed": {
+    "n": 287,
+    "mean_R": -0.2254,
+    "ci95": [
+     -0.3971,
+     -0.0359
+    ],
+    "profit_factor": 0.703,
+    "max_dd_R": 98.89,
+    "capture": 0.437,
+    "reached_1R": 109,
+    "winners_to_breakeven": 1,
+    "ambiguous_bars": 0
+   },
+   "be1": {
+    "n": 287,
+    "mean_R": -0.2764,
+    "ci95": [
+     -0.4087,
+     -0.1245
+    ],
+    "profit_factor": 0.545,
+    "max_dd_R": 89.09,
+    "capture": 0.426,
+    "reached_1R": 109,
+    "winners_to_breakeven": 65,
+    "ambiguous_bars": 0
+   },
+   "trail1": {
+    "n": 287,
+    "mean_R": -0.2437,
+    "ci95": [
+     -0.3626,
+     -0.1266
+    ],
+    "profit_factor": 0.596,
+    "max_dd_R": 78.23,
+    "capture": 0.526,
+    "reached_1R": 109,
+    "winners_to_breakeven": 13,
+    "ambiguous_bars": 1
+   },
+   "partial1": {
+    "n": 287,
+    "mean_R": -0.2405,
+    "ci95": [
+     -0.3579,
+     -0.1192
+    ],
+    "profit_factor": 0.6,
+    "max_dd_R": 75.43,
+    "capture": 0.475,
+    "reached_1R": 109,
+    "winners_to_breakeven": 0,
+    "ambiguous_bars": 0
+   },
+   "loose_lock": {
+    "n": 287,
+    "mean_R": -0.1976,
+    "ci95": [
+     -0.3499,
+     -0.0292
+    ],
+    "profit_factor": 0.705,
+    "max_dd_R": 81.39,
+    "capture": 0.506,
+    "reached_1R": 109,
+    "winners_to_breakeven": 1,
+    "ambiguous_bars": 0
+   }
+  },
+  "second_half": {
+   "actual_live": {
+    "n": 287,
+    "mean_R": -0.1405,
+    "ci95": [
+     -0.2223,
+     -0.0615
+    ],
+    "profit_factor": 0.558,
+    "max_dd_R": 40.33,
+    "capture": 0.128,
+    "reached_1R": 71,
+    "winners_to_breakeven": 14
+   },
+   "fixed": {
+    "n": 287,
+    "mean_R": -0.195,
+    "ci95": [
+     -0.3338,
+     -0.0352
+    ],
+    "profit_factor": 0.659,
+    "max_dd_R": 56.36,
+    "capture": 0.482,
+    "reached_1R": 71,
+    "winners_to_breakeven": 0,
+    "ambiguous_bars": 0
+   },
+   "be1": {
+    "n": 287,
+    "mean_R": -0.2086,
+    "ci95": [
+     -0.3366,
+     -0.0586
+    ],
+    "profit_factor": 0.578,
+    "max_dd_R": 60.28,
+    "capture": 0.492,
+    "reached_1R": 71,
+    "winners_to_breakeven": 38,
+    "ambiguous_bars": 1
+   },
+   "trail1": {
+    "n": 287,
+    "mean_R": -0.2261,
+    "ci95": [
+     -0.3323,
+     -0.1234
+    ],
+    "profit_factor": 0.541,
+    "max_dd_R": 66.26,
+    "capture": 0.533,
+    "reached_1R": 71,
+    "winners_to_breakeven": 8,
+    "ambiguous_bars": 1
+   },
+   "partial1": {
+    "n": 287,
+    "mean_R": -0.2048,
+    "ci95": [
+     -0.313,
+     -0.0917
+    ],
+    "profit_factor": 0.584,
+    "max_dd_R": 59.2,
+    "capture": 0.499,
+    "reached_1R": 71,
+    "winners_to_breakeven": 0,
+    "ambiguous_bars": 1
+   },
+   "loose_lock": {
+    "n": 287,
+    "mean_R": -0.2237,
+    "ci95": [
+     -0.3411,
+     -0.1044
+    ],
+    "profit_factor": 0.582,
+    "max_dd_R": 64.63,
+    "capture": 0.481,
+    "reached_1R": 71,
+    "winners_to_breakeven": 0,
+    "ambiguous_bars": 0
+   }
+  },
+  "all": {
+   "actual_live": {
+    "n": 574,
+    "mean_R": -0.1787,
+    "ci95": [
+     -0.2544,
+     -0.0989
+    ],
+    "profit_factor": 0.533,
+    "max_dd_R": 102.6,
+    "capture": 0.137,
+    "reached_1R": 180,
+    "winners_to_breakeven": 36
+   },
+   "fixed": {
+    "n": 574,
+    "mean_R": -0.2102,
+    "ci95": [
+     -0.3192,
+     -0.0923
+    ],
+    "profit_factor": 0.684,
+    "max_dd_R": 141.11,
+    "capture": 0.455,
+    "reached_1R": 180,
+    "winners_to_breakeven": 1,
+    "ambiguous_bars": 0
+   },
+   "be1": {
+    "n": 574,
+    "mean_R": -0.2425,
+    "ci95": [
+     -0.3377,
+     -0.1456
+    ],
+    "profit_factor": 0.56,
+    "max_dd_R": 139.61,
+    "capture": 0.452,
+    "reached_1R": 180,
+    "winners_to_breakeven": 103,
+    "ambiguous_bars": 1
+   },
+   "trail1": {
+    "n": 574,
+    "mean_R": -0.2349,
+    "ci95": [
+     -0.3151,
+     -0.1537
+    ],
+    "profit_factor": 0.571,
+    "max_dd_R": 135.26,
+    "capture": 0.529,
+    "reached_1R": 180,
+    "winners_to_breakeven": 21,
+    "ambiguous_bars": 2
+   },
+   "partial1": {
+    "n": 574,
+    "mean_R": -0.2227,
+    "ci95": [
+     -0.3015,
+     -0.1442
+    ],
+    "profit_factor": 0.593,
+    "max_dd_R": 128.22,
+    "capture": 0.485,
+    "reached_1R": 180,
+    "winners_to_breakeven": 0,
+    "ambiguous_bars": 1
+   },
+   "loose_lock": {
+    "n": 574,
+    "mean_R": -0.2107,
+    "ci95": [
+     -0.3083,
+     -0.1121
+    ],
+    "profit_factor": 0.65,
+    "max_dd_R": 130.9,
+    "capture": 0.497,
+    "reached_1R": 180,
+    "winners_to_breakeven": 1,
+    "ambiguous_bars": 0
+   }
+  }
+ }
+}

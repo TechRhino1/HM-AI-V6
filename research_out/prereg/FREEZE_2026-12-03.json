@@ -1,0 +1,81 @@
+{
+ "frozen_utc": "2026-12-03T06:18:53.985133+00:00",
+ "git_head": "d167a09ef9cd9947c7f4cd3152de6926ff2016dd",
+ "working_tree_code_sha256": "9dcbfb7488ab01941175aef3dcb50adb284e113c752be0292c92e739d1241f90",
+ "data": {
+  "mt5_deals.parquet": "d947519c5ab378c5",
+  "mt5_orders.parquet": "69034c2fe59f4296",
+  "mt5_specs.json": "1b572ad5c52fe12c",
+  "jarvis_history.db": "d9a3b19f20d64113"
+ },
+ "split": {
+  "development": "< 2026-11-01",
+  "diagnostic_validation": ">= 2026-11-01 (already inspected - NOT a holdout)",
+  "independent_confirmation": "forward shadow from the freeze timestamp, same frozen spec"
+ },
+ "inspected_before_freeze": [
+  "executed_trades Aug-Dec 2026: monthly P&L, exit reasons, R distribution (this session)",
+  "decision journal 2026-11-16..2026-12-03: decision counts, failing-gate frequencies (this session)",
+  "Auto-tune walk-forward on 377 live trades through 2026-12-02 (earlier this session)",
+  "MT5 deals/orders Feb-Dec 2026: swap, commission, slippage, position nights (this session)",
+  "prereg addenda 1-5, gold Asia forward shadow, mode_evidence v1/v2 (earlier sessions)",
+  "exit_study development halves (< 2026-11-01) - run before this freeze"
+ ],
+ "maths": {
+  "RR": "gross_reward_ccy / initial_risk_ccy",
+  "c_R": "round_trip_cost_ccy / initial_risk_ccy",
+  "P_BE": "(1 + c_R) / (1 + RR)",
+  "EV_R": "p*RR - (1-p) - c_R",
+  "money": "mt5.order_calc_profit, registry when offline"
+ },
+ "probability": {
+  "p_calibrated": "pooled base rate at the setup's target width (no fitted calibration exists: gate score measured skill-less)",
+  "p_used": "min(p_calibrated, Wilson upper 95% at n_eff)",
+  "n_eff": "min(n, H1 bars/24) - one cluster per symbol-day",
+  "widths": [
+   1.5,
+   2.0
+  ],
+  "width_tolerance": 0.25,
+  "policy_margin": 0.03,
+  "pooled_groups": "universe median (proxy) at 1.5R only; asset-class x style groups unavailable - the audit measured SWING(H1) only",
+  "min_n_eff_for_symbol_calibration": 200
+ },
+ "costs": {
+  "swap_spec": "MT5 swap mode semantics, mode 0 = disabled",
+  "swap_measured": "research_out/cost_reality/*_measured.json",
+  "commission": "account deals: 0 on 7,041 deals",
+  "slippage": "0.5 pip adverse on stops (market-order slippage unmeasurable)",
+  "conversion": {
+   "max_gap_minutes": 5,
+   "max_gap_weekend_hours": 72,
+   "rule": "at-or-before M1 close; else unresolved"
+  }
+ },
+ "exit_candidates": [
+  "fixed",
+  "be1",
+  "trail1",
+  "partial1",
+  "loose_lock"
+ ],
+ "exit_acceptance": "mean R up with CI, max DD and capture not worse, in BOTH development halves; survive stop-first ambiguity; PF alone never",
+ "gate_acceptance": "newly admitted setups (old fail only on probability-family gates, consistent gate passes) net R >= 0 with CI on the diagnostic period; inconclusive if CI spans 0",
+ "research_acceptance": "unchanged pre-registered gates of reports/STYLE_REDESIGN_PREREG_2026-12-02.md (tools/research/verdict.py)",
+ "forward_shadow": {
+  "start": "freeze timestamp",
+  "evaluate_at": "8 weeks or n_eff >= 200 resolved outcomes per group, whichever first",
+  "if_short": "inconclusive - no extension, no change",
+  "store": "decision journal consistent_gate field; never live P&L"
+ },
+ "not_run": {
+  "mode_evidence_v3": "engine grid revalidation takes hours and promotes into data/models; deferred to the operator (tools/revalidate.py --no-promote)"
+ },
+ "new_files_hashed": [
+  "jarvis/analytics/trade_math.py",
+  "tools/research/cost_reality.py",
+  "tools/research/trade_ledger.py",
+  "tools/research/exit_study.py",
+  "tools/research/consolidated_eval.py"
+ ]
+}

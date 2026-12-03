@@ -718,3 +718,18 @@ class TestOtherResolversExist:
         'unresolved' from 'resolves to itself'."""
         import inspect
         assert "None" in inspect.getdoc(bs.resolve_broker_symbol)
+
+
+def test_mt5_history_resolver_prefers_the_accounts_traded_instrument(monkeypatch):
+    """XM lists plain EURUSD (swap on, ~2x spread) beside the EURUSD# this account trades (cost audit 2026-12-03)."""
+    from types import SimpleNamespace
+    from jarvis.data import mt5_history as mh
+    listed = {"EURUSD", "EURUSD#", "GOLD.i#"}
+    monkeypatch.setattr(mh, "ensure_mt5_connection", lambda: True)
+    monkeypatch.setattr(mh, "mt5", SimpleNamespace(symbol_info=lambda s: object() if s in listed else None,
+                                                   symbols_get=lambda: []))
+    assert mh.resolve_broker_symbol("EURUSD") == "EURUSD#"
+    assert mh.resolve_broker_symbol("XAUUSD") == "GOLD.i#"
+    listed.discard("EURUSD#")
+    assert mh.resolve_broker_symbol("EURUSD") == "EURUSD"         # plain only when the account's one is absent
+    assert mh.resolve_broker_symbol("NOPE") == "NOPE"             # contract unchanged: input back on failure

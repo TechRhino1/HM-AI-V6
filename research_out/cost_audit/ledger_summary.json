@@ -1,0 +1,17 @@
+{
+ "backfill": {
+  "mt5_order": 799,
+  "sl_events": 0,
+  "journal": 57,
+  "unknown": 1764
+ },
+ "positions": 3429,
+ "with_initial_sl": 799,
+ "money_r_resolved": 799,
+ "conversion_unresolved": 0,
+ "reconciled": {
+  "null": 2448,
+  "true": 887,
+  "false": 94
+ }
+}

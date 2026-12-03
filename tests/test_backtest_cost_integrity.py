@@ -105,6 +105,15 @@ def test_commission_argument_is_honoured():
     assert eng._calc_commission("EURUSD", 0.0) == pytest.approx(0.0)
 
 
+def test_default_engine_charges_the_accounts_real_commission():
+    """Cost audit 2026-12-03: the audited XM account paid 0 commission on 7,041 deals, and the mode-evidence
+    runner builds BacktestEngine() without an argument - it used to be charged $5/lot by default."""
+    from jarvis.backtesting.engine import BacktestEngine
+
+    assert BacktestEngine()._calc_commission("EURUSD", 2.0) == 0.0
+    assert BacktestEngine()._calc_commission("XAUUSD", 0.01) == 0.0
+
+
 def test_a_zero_profile_commission_falls_back_to_the_constructor(monkeypatch):
     """Every shipped profile carries 0.0, so 0.0 must mean 'not configured here'."""
     from jarvis.backtesting import engine

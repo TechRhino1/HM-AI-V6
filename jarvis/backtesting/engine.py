@@ -74,7 +74,7 @@ class BacktestEngine:
         self,
         initial_balance: float = 10000.0,
         risk_per_trade_pct: float = 0.5,
-        commission_per_lot: float = 5.0,
+        commission_per_lot: Optional[float] = None,
         slippage_pips: float = 0.5
     ):
         self.initial_balance = initial_balance
@@ -184,10 +184,11 @@ class BacktestEngine:
     def _calc_commission(self, symbol: str, lots: float, price: float = 0.0) -> float:
         cfg = get_symbol_profile_config(symbol)
         comm_per_lot = getattr(cfg, "commission_per_lot", None)
-        # Shipped symbol profiles carry commission_per_lot = 0.0 (unconfigured),
-        # so fall back to self.commission_per_lot when profile commission is 0.0 or None.
+        # A non-zero profile commission wins. A 0.0 profile falls back only to an EXPLICIT constructor value
+        # (callers modelling another account); by default it is the account's real figure: XM Ultra Low
+        # charges none (0 commission on all 7,041 deals of the audited account, cost audit 2026-12-03).
         if comm_per_lot is None or float(comm_per_lot) == 0.0:
-            comm_per_lot = float(self.commission_per_lot or 0.0)
+            comm_per_lot = float(self.commission_per_lot) if self.commission_per_lot is not None else 0.0
         return round(lots * float(comm_per_lot), 4)
 
     # How many bars of each role the context builder gets. Matches the legacy
@@ -380,7 +381,8 @@ class BacktestEngine:
         _tf_minutes = int(_TF_MINUTES.get(str(timeframe or "H1").upper(), 60))
         from jarvis.config.settings import SETTINGS as _S
         _scalp_stag_min = int(getattr(_S.trading, "scalp_stagnation_minutes", SCALP_STAGNATION_MINUTES))  # 0 = off
-        _per_bar = bool(getattr(_S.trading, "backtest_per_bar_spread", False)) and "spread" in df_h1.columns
+        _pb = kwargs.get("per_bar_spread")   # an evidence run can ask for the bars' real spread outright
+        _per_bar = bool(getattr(_S.trading, "backtest_per_bar_spread", False) if _pb is None else _pb)             and "spread" in df_h1.columns
         _bar_scale = 60.0 / _tf_minutes
 
         cooldown_mgr = LossCooldownManager()

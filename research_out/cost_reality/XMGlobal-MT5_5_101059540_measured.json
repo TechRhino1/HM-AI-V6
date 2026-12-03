@@ -1,0 +1,546 @@
+{
+ "by_symbol": {
+  "ARBUSD#": {
+   "positions": 2,
+   "positions_held_overnight": 0,
+   "position_nights": 0,
+   "lot_nights": 0.0,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 0.0,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-04-10 01:17:43",
+    "2026-04-10 08:53:05"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "AUDUSD#": {
+   "positions": 12,
+   "positions_held_overnight": 1,
+   "position_nights": 1,
+   "lot_nights": 0.01,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": -0.04,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-09-09 11:40:02",
+    "2026-10-28 02:30:01"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "BTCUSD#": {
+   "positions": 559,
+   "positions_held_overnight": 35,
+   "position_nights": 40,
+   "lot_nights": 11.84,
+   "swap_total": -358.66,
+   "swap_at_current_spec": -269.48,
+   "swap_old_research_model": -269.48,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-02-15 17:57:26",
+    "2026-11-19 14:21:44"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account"
+  },
+  "ETCUSD#": {
+   "positions": 2,
+   "positions_held_overnight": 0,
+   "position_nights": 0,
+   "lot_nights": 0.0,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 0.0,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-04-25 09:49:04",
+    "2026-04-25 17:27:59"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "ETHBTC#": {
+   "positions": 17,
+   "positions_held_overnight": 2,
+   "position_nights": 2,
+   "lot_nights": 0.03,
+   "swap_total": -0.08,
+   "swap_at_current_spec": -0.07,
+   "swap_old_research_model": -0.07,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-09-27 16:05:12",
+    "2026-10-07 13:47:34"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "ETHUSD#": {
+   "positions": 136,
+   "positions_held_overnight": 21,
+   "position_nights": 27,
+   "lot_nights": 3.01,
+   "swap_total": -2.29,
+   "swap_at_current_spec": -1.93,
+   "swap_old_research_model": -1.93,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-03-01 00:59:22",
+    "2026-12-01 12:14:28"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account"
+  },
+  "EURUSD#": {
+   "positions": 140,
+   "positions_held_overnight": 19,
+   "position_nights": 26,
+   "lot_nights": 0.26,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 0.11,
+   "measured_swap_zero": true,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-08-27 15:13:30",
+    "2026-12-01 13:31:54"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account"
+  },
+  "GBPNZD#": {
+   "positions": 2,
+   "positions_held_overnight": 0,
+   "position_nights": 0,
+   "lot_nights": 0.0,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 0.0,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-04-20 00:25:00",
+    "2026-04-20 06:57:45"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "GBPUSD#": {
+   "positions": 65,
+   "positions_held_overnight": 4,
+   "position_nights": 4,
+   "lot_nights": 0.04,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": -0.15,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-08-27 15:19:42",
+    "2026-11-30 01:00:03"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "GER40Cash#": {
+   "positions": 4,
+   "positions_held_overnight": 0,
+   "position_nights": 0,
+   "lot_nights": 0.0,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 0.0,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-10-21 19:15:24",
+    "2026-11-24 16:34:41"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "GOLD.i#": {
+   "positions": 2304,
+   "positions_held_overnight": 23,
+   "position_nights": 37,
+   "lot_nights": 4.33,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": -278.8,
+   "measured_swap_zero": true,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-02-16 05:26:33",
+    "2026-11-27 11:55:00"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account"
+  },
+  "NZDUSD#": {
+   "positions": 16,
+   "positions_held_overnight": 2,
+   "position_nights": 3,
+   "lot_nights": 0.03,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": -0.02,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-10-19 07:48:53",
+    "2026-11-30 01:00:02"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "OILCash#": {
+   "positions": 30,
+   "positions_held_overnight": 2,
+   "position_nights": 2,
+   "lot_nights": 0.04,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 0.0,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-04-08 11:58:38",
+    "2026-10-28 15:00:46"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "SILVER.i#": {
+   "positions": 7,
+   "positions_held_overnight": 2,
+   "position_nights": 9,
+   "lot_nights": 0.09,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": -8.2,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-02-18 16:25:01",
+    "2026-05-08 23:36:25"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "SOLUSD#": {
+   "positions": 59,
+   "positions_held_overnight": 9,
+   "position_nights": 13,
+   "lot_nights": 0.7,
+   "swap_total": -0.53,
+   "swap_at_current_spec": -0.41,
+   "swap_old_research_model": -0.41,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-04-11 13:08:56",
+    "2026-12-01 12:14:28"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account"
+  },
+  "SpaceX": {
+   "positions": 1,
+   "positions_held_overnight": 1,
+   "position_nights": 16,
+   "lot_nights": 3.2,
+   "swap_total": -1.72,
+   "swap_at_current_spec": NaN,
+   "swap_old_research_model": NaN,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-06-17 20:19:36",
+    "2026-07-09 22:44:02"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account"
+  },
+  "UK100Cash#": {
+   "positions": 10,
+   "positions_held_overnight": 0,
+   "position_nights": 0,
+   "lot_nights": 0.0,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 0.0,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-10-20 13:53:27",
+    "2026-11-26 18:31:17"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "US100Cash#": {
+   "positions": 6,
+   "positions_held_overnight": 0,
+   "position_nights": 0,
+   "lot_nights": 0.0,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 0.0,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-10-19 09:14:03",
+    "2026-10-27 20:00:42"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "US30Cash#": {
+   "positions": 6,
+   "positions_held_overnight": 2,
+   "position_nights": 2,
+   "lot_nights": 0.2,
+   "swap_total": -0.73,
+   "swap_at_current_spec": -0.78,
+   "swap_old_research_model": -0.78,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-10-19 07:50:09",
+    "2026-11-27 02:00:57"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "US500Cash#": {
+   "positions": 3,
+   "positions_held_overnight": 0,
+   "position_nights": 0,
+   "lot_nights": 0.0,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 0.0,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-10-28 15:39:22",
+    "2026-10-28 20:00:44"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "USDCAD#": {
+   "positions": 22,
+   "positions_held_overnight": 2,
+   "position_nights": 2,
+   "lot_nights": 1.02,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 1.51,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-03-26 02:59:17",
+    "2026-11-19 14:30:05"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "USDCHF#": {
+   "positions": 4,
+   "positions_held_overnight": 0,
+   "position_nights": 0,
+   "lot_nights": 0.0,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": 0.0,
+   "measured_swap_zero": false,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-09-10 12:45:07",
+    "2026-11-26 19:23:42"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account; < 10 position-nights: inconclusive"
+  },
+  "USDJPY#": {
+   "positions": 22,
+   "positions_held_overnight": 12,
+   "position_nights": 19,
+   "lot_nights": 0.19,
+   "swap_total": 0.0,
+   "swap_at_current_spec": 0.0,
+   "swap_old_research_model": -1.02,
+   "measured_swap_zero": true,
+   "commission_total": 0.0,
+   "commission_per_lot_side": 0.0,
+   "commission_min_charge": 0.0,
+   "fee_total": 0.0,
+   "period": [
+    "2026-10-14 18:49:14",
+    "2026-12-02 08:09:11"
+   ],
+   "sample_limits": "one account, one period; zero here does not mean zero in future or on another account"
+  }
+ },
+ "pending_fill_slippage": {
+  "BTCUSD#": {
+   "n": 142,
+   "median_px": -1.749999999996362,
+   "mean_px": -4.0873943661983345,
+   "adverse_share": 0.007042253521126761,
+   "mean_ccy": -0.04387887323944647
+  },
+  "ETHUSD#": {
+   "n": 38,
+   "median_px": -0.07000000000005002,
+   "mean_px": -0.04526315789472559,
+   "adverse_share": 0.02631578947368421,
+   "mean_ccy": 0.07219736842105429
+  },
+  "EURUSD#": {
+   "n": 8,
+   "median_px": 0.0,
+   "mean_px": -2.500000000016378e-06,
+   "adverse_share": 0.0,
+   "mean_ccy": -0.002500000000016378
+  },
+  "GBPUSD#": {
+   "n": 6,
+   "median_px": 0.0,
+   "mean_px": -4.999999999995748e-06,
+   "adverse_share": 0.0,
+   "mean_ccy": -0.014999999999987244
+  },
+  "GER40Cash#": {
+   "n": 2,
+   "median_px": -0.3999999999996362,
+   "mean_px": -0.3999999999996362,
+   "adverse_share": 0.0,
+   "mean_ccy": -0.03999999999996362
+  },
+  "GOLD.i#": {
+   "n": 29,
+   "median_px": -0.02999999999974534,
+   "mean_px": -0.08896551724132976,
+   "adverse_share": 0.0,
+   "mean_ccy": -0.30793103448137304
+  },
+  "NZDUSD#": {
+   "n": 1,
+   "median_px": 0.0,
+   "mean_px": 0.0,
+   "adverse_share": 0.0,
+   "mean_ccy": 0.0
+  },
+  "OILCash#": {
+   "n": 1,
+   "median_px": 0.0,
+   "mean_px": 0.0,
+   "adverse_share": 0.0,
+   "mean_ccy": 0.0
+  },
+  "UK100Cash#": {
+   "n": 5,
+   "median_px": -0.050000000001091394,
+   "mean_px": -0.07000000000043656,
+   "adverse_share": 0.0,
+   "mean_ccy": -0.007000000000043656
+  },
+  "US100Cash#": {
+   "n": 2,
+   "median_px": -0.3350000000009459,
+   "mean_px": -0.3350000000009459,
+   "adverse_share": 0.0,
+   "mean_ccy": -0.03350000000009459
+  },
+  "US30Cash#": {
+   "n": 2,
+   "median_px": -1.9899999999979627,
+   "mean_px": -1.9899999999979627,
+   "adverse_share": 0.0,
+   "mean_ccy": -0.19899999999979628
+  },
+  "US500Cash#": {
+   "n": 1,
+   "median_px": -0.21000000000003638,
+   "mean_px": -0.21000000000003638,
+   "adverse_share": 0.0,
+   "mean_ccy": -0.02100000000000364
+  },
+  "USDCAD#": {
+   "n": 2,
+   "median_px": -1.4999999999987246e-05,
+   "mean_px": -1.4999999999987246e-05,
+   "adverse_share": 0.0,
+   "mean_ccy": -0.017524183373091792
+  }
+ },
+ "market_order_slippage": "unmeasurable: 5461 market orders carry no requested price",
+ "account": {
+  "login": 101059540,
+  "server": "XMGlobal-MT5 5",
+  "currency": "USD",
+  "trade_mode": 0,
+  "leverage": 1000,
+  "margin_mode": 2,
+  "company": "XM Global Limited"
+ },
+ "snapshot": "D:\\HM_V5.0\\research_copies\\2026-12-03",
+ "note": "historical charges on this account only; demo (trade_mode 0)"
+}

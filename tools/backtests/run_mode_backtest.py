@@ -136,6 +136,7 @@ def run_one(args: Dict[str, Any]) -> Dict[str, Any]:
             wr_profile=prof,
             trade_style=style,
             mtf_frames=frames,  # was mtf_source=, which the engine never read
+            per_bar_spread=True,  # the bars' real spread (cost audit 2026-12-03), typical spread only where 0
         )
         elapsed = time.time() - t0
 

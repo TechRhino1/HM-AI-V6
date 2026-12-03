@@ -123,6 +123,8 @@ class HonestBaseRate:
     break_even_wr: float
     proxy: bool = False
     source: str = ""
+    bars: int = 0          # H1 bars in the window: bars/24 ~ trading days, the cluster count for n_eff
+    tp_r: float = 1.5      # target width this rate was measured at (outcome = target before stop)
 
     def as_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -235,8 +237,10 @@ def get_base_rate(
     symbol: str,
     style: Optional[str] = "SWING",
     path: str = DEFAULT_REPORT_PATH,
+    tp: float = 1.5,
 ) -> Optional[HonestBaseRate]:
-    """Measured base rate for ``symbol``/``style``, or a flagged proxy."""
+    """Measured base rate for ``symbol``/``style`` at target ``tp`` R (1.5 or 2.0 measured), or a flagged
+    proxy. A width the report does not carry returns the proxy, never a rate from another width."""
     data = _load(path)
     if not data:
         return None
@@ -254,7 +258,7 @@ def get_base_rate(
                 if str(key).upper() == canon:
                     block = val
                     break
-        m = (block or {}).get(_METRIC_BLOCK) or {}
+        m = (block or {}).get(_METRIC_BLOCK if tp == 1.5 else f"tp{tp:.1f}_costs") or {}
         if m.get("n"):
             return HonestBaseRate(
                 symbol=canon,
@@ -267,10 +271,14 @@ def get_base_rate(
                 break_even_wr=float(m.get("break_even_wr", 0.4)),
                 proxy=False,
                 source=os.path.basename(path),
+                bars=int((block or {}).get("bars") or 0),
+                tp_r=float(tp),
             )
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"Honest base rates: lookup failed for {symbol}: {exc}")
 
+    if tp != 1.5:
+        return None  # the universe proxy is measured at 1.5R only
     proxy = _cache.get("median")
     if proxy is not None:
         logger.debug(f"Honest base rates: no measurement for {symbol!r}; using {proxy.describe()}")

@@ -112,7 +112,7 @@ def _empty_pnl():
 #       a closed row carried no outcome at all: `realized_pnl` defaulted to 0.0
 #       (a scratch trade) whether the trade had closed or not, and the exit price
 #       was never stored.
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def _migration_1(conn) -> None:
@@ -307,8 +307,21 @@ def _migration_8(conn) -> None:
         "UNIQUE(ticket, mode))")
 
 
+def _migration_9(conn) -> None:
+    """The ORIGINAL stop, kept apart from `sl` (cost audit 2026-12-03). Only 18% of stored `sl` values
+    matched the stop sent with the broker's opening order: broker-synced rows take the exit comment's
+    final (trailed) stop. `initial_sl` is written at order creation and is write-once (trigger); history
+    is backfilled only from verified records, each with its source and confidence - never from `sl`."""
+    add_columns(conn, "executed_trades", {"initial_sl": "REAL", "initial_sl_source": "TEXT",
+                                          "initial_sl_confidence": "TEXT"})
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS initial_sl_write_once BEFORE UPDATE OF initial_sl ON executed_trades "
+        "WHEN OLD.initial_sl IS NOT NULL AND (NEW.initial_sl IS NULL OR NEW.initial_sl != OLD.initial_sl) "
+        "BEGIN SELECT RAISE(ABORT, 'initial_sl is write-once'); END")
+
+
 MIGRATIONS = {1: _migration_1, 2: _migration_2, 3: _migration_3, 4: _migration_4, 5: _migration_5,
-              6: _migration_6, 7: _migration_7, 8: _migration_8}
+              6: _migration_6, 7: _migration_7, 8: _migration_8, 9: _migration_9}
 
 # MT5 DEAL_REASON_* of a closing deal -> why the trade ended. The engine's own
 # reason (TIME_STOP, REVERSAL, ...) is written first by set_exit_reason and wins.
@@ -533,9 +546,10 @@ class SQLiteTradeDB:
                     is_prime_session, adx, plus_di, minus_di, spread_pips,
                     mtf_alignment, threats_json, features_json,
                     account_login, server, strategy, trade_style, planned_rr,
-                    requested_price, fill_price, spread_at_fill, fill_latency_ms
+                    requested_price, fill_price, spread_at_fill, fill_latency_ms,
+                    initial_sl, initial_sl_source, initial_sl_confidence
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 ticket, position_id, origin, execution_mode, symbol, action, entry, sl, tp, volume,
                 datetime.now(timezone.utc).isoformat(),
@@ -549,6 +563,8 @@ class SQLiteTradeDB:
                 adx, plus_di, minus_di, spread_pips, mtf_alignment, threats_json, features_json,
                 account_login, server, strategy, trade_style, planned_rr,
                 requested_price, fill_price, spread_at_fill, fill_latency_ms,
+                # the stop sent with the order, captured once at creation (write-once trigger, migration 9)
+                *((_num(sl), "order_send", "high") if (_num(sl) or 0) > 0 else (None, None, None)),
             ))
             conn.commit()
         except Exception as e:

@@ -32,6 +32,7 @@ if REPO not in sys.path:
 
 from tools.loss_audit_eval import dsr  # noqa: E402  (the DSR edge_study.py uses)
 from tools.revalidate import SYMBOLS  # noqa: E402
+from jarvis.analytics.trade_math import swap_frac  # noqa: E402  (one shared copy: mode 0 = disabled)
 
 PRIMARY = 252
 VARIANTS = (252, 21, 63)
@@ -67,8 +68,6 @@ Pre-registered rules (fixed before any result was looked at)
 
 # ENUM_SYMBOL_SWAP_MODE: 0 DISABLED, 1 POINTS, 2 CURRENCY_SYMBOL, 3 CURRENCY_MARGIN,
 # 4 CURRENCY_DEPOSIT, 5/6 INTEREST_*.
-_POINT_MODES = {0, 1}   # XM reports mode 0 with non-zero swaps on metals; charged as points (conservative)
-_PER_LOT_MODES = {2, 3, 4}
 
 
 # ── pure simulation (unit-tested) ───────────────────────────────────────────
@@ -88,20 +87,6 @@ def vol_weight(close: pd.Series, bars_per_year: float, atr_frac: pd.Series, cap_
     return np.minimum(w, (cap_pct / 100.0) / atr_frac.replace(0, np.nan))
 
 
-def swap_frac(ref_price: float, swap: float, mode: int, point: float, contract: float) -> float:
-    """One night's swap as a signed fraction of notional (+ = credit), at the price the rate is quoted at.
-
-    Today's swap is an absolute amount (points / money per lot) set for today's price, so it is turned
-    into a carry rate at today's close and that rate is applied to history; dividing today's points by a
-    2007 price would multiply the rate by the price ratio (gold: ~6%/yr becomes ~39%/yr).
-    """
-    if mode in _POINT_MODES:
-        return swap * point / ref_price
-    if mode in _PER_LOT_MODES:
-        return swap / (ref_price * contract)
-    if mode in (5, 6):
-        return swap / 100.0 / 360.0
-    raise ValueError(f"unsupported swap mode {mode}")
 
 
 def simulate(df: pd.DataFrame, lookback: int, spec: Dict[str, Any], cap_pct: float) -> pd.DataFrame:

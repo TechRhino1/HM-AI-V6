@@ -198,6 +198,12 @@ class GateSettings:
     # never validated against outcomes; live winners realised +0.66R against a planned 2.54R.
     # Off = reduce-only probability stack (2026-11-29). Penalties always apply.
     probability_boosts: bool = False
+    # Cost audit 2026-12-03: one probability, one RR, one cost for the win-prob, EV and honest gates
+    # (decision_engine.consistent_gate). Off = today's gates; the consistent result is journalled either way.
+    consistent_probability_gates: bool = False
+    # Fixed conservative buffer over the cost-adjusted break-even, for estimation error. Policy, not
+    # proof: clearing it does not make a setup profitable. Applied once, in the probability gate only.
+    prob_policy_margin: float = 0.03
 
 
 @dataclass
