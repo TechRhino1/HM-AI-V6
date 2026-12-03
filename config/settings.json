@@ -7,14 +7,27 @@
     "disabled_styles": [
       "SCALP"
     ],
-    "engine_dispatch": false,
+    "engine_dispatch": true,
     "magic_number": 888999,
     "default_mode": "demo",
     "primary_timeframe": "H1",
     "allowed_symbols": [
+      "AUDUSD",
+      "BTCUSD",
       "ETHUSD",
+      "EURUSD",
+      "GBPUSD",
+      "GER40",
+      "NAS100",
+      "NZDUSD",
       "SOLUSD",
-      "XAGUSD"
+      "UK100",
+      "US30",
+      "USDCAD",
+      "USDCHF",
+      "USDJPY",
+      "XAGUSD",
+      "XAUUSD"
     ],
     "use_calibrated_entry_policy": false,
     "max_daily_entries_per_symbol": 4,
@@ -32,7 +45,13 @@
       "SOLUSD"
     ],
     "trade_style": "AUTO",
-    "auto_tune": "dynamic"
+    "auto_tune": "off",
+    "engine_dispatch_styles": [
+      "D1_SWING",
+      "DAY_TRADING",
+      "H4_SWING",
+      "SWING"
+    ]
   },
   "risk": {
     "max_risk_per_trade_pct": 1.0,

@@ -1,5 +1,5 @@
 {
-  "active": "v18",
+  "active": "v20",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -178,6 +178,26 @@
       "created": "2026-12-03T09:18:24Z",
       "reason": "persist forward_tests.modes",
       "author": "admin",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v19": {
+      "file": "v19.json",
+      "sha256": "ad5c987472610149",
+      "parent": "v18",
+      "created": "2026-12-03T11:22:46Z",
+      "reason": "persist trading.engine_dispatch, trading.engine_dispatch_styles",
+      "author": "claude (operator request 2026-12-03: turn engine on, demo)",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v20": {
+      "file": "v20.json",
+      "sha256": "e3ae73d357158bac",
+      "parent": "v19",
+      "created": "2026-12-03T11:27:48Z",
+      "reason": "persist trading.allowed_symbols, trading.auto_tune",
+      "author": "claude (operator request 2026-12-03: all 16 symbols, demo)",
       "validation": {},
       "status": "ACTIVE"
     }
