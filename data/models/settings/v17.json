@@ -1,0 +1,70 @@
+{
+  "trading": {
+    "disabled_strategies": [
+      "CHOCH_STRUCTURAL_REVERSAL",
+      "BEAR_MARKET_SHORT"
+    ],
+    "disabled_styles": [
+      "SCALP"
+    ],
+    "engine_dispatch": false,
+    "magic_number": 888999,
+    "default_mode": "demo",
+    "primary_timeframe": "H1",
+    "allowed_symbols": [
+      "ETHUSD",
+      "SOLUSD",
+      "XAGUSD"
+    ],
+    "use_calibrated_entry_policy": false,
+    "max_daily_entries_per_symbol": 4,
+    "quarantine_expectancy_r": -0.15,
+    "quarantine_window": 30,
+    "calibrated_policy_trader": true,
+    "forward_test_modes": [
+      "paper",
+      "demo"
+    ],
+    "exit_mode": "institutional_lock",
+    "exit_hold_symbols": [
+      "BTCUSD",
+      "ETHUSD",
+      "SOLUSD"
+    ],
+    "trade_style": "AUTO",
+    "auto_tune": "dynamic"
+  },
+  "risk": {
+    "max_risk_per_trade_pct": 1.0,
+    "min_lot_max_risk_pct": 2.5,
+    "max_portfolio_risk_pct": 2.5,
+    "max_daily_loss_pct": 5.0,
+    "max_weekly_loss_pct": 10.0,
+    "max_drawdown_pct": 20.0,
+    "max_open_positions": 3,
+    "max_sector_exposure_count": 2,
+    "correlation_scaling_enabled": true,
+    "correlation_scaling_floor": 0.4,
+    "breakeven_clears_correlation": true
+  },
+  "gates": {
+    "promotion_hole_mode": "enforce",
+    "deployment_overrides": []
+  },
+  "forward_tests": {
+    "index_dipbuy": true,
+    "index_dipbuy_real": false,
+    "gold_asia": true,
+    "index_ibs": true,
+    "index_ibs_real": true,
+    "usdjpy_carry": true,
+    "legacy_leads": false,
+    "max_real_positions": 1,
+    "modes": {
+      "index_dipbuy": "auto",
+      "usdjpy_carry": "real",
+      "index_ibs": "auto",
+      "gold_asia": "real"
+    }
+  }
+}

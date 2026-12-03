@@ -62,8 +62,8 @@
     "max_real_positions": 1,
     "modes": {
       "index_dipbuy": "auto",
-      "usdjpy_carry": "auto",
-      "index_ibs": "auto",
+      "usdjpy_carry": "real",
+      "index_ibs": "real",
       "gold_asia": "real"
     }
   }

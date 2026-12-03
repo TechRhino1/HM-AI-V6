@@ -1,12 +1,4 @@
 {
- "open": {
-  "entry_ask": 3637.21,
-  "entry_utc": "2026-12-02T23:00:38.414044+00:00",
-  "day": "2026-12-03",
-  "stop_pct": 0.00424,
-  "stop_px": 3621.7882296,
-  "v_pending": false,
-  "real_retry": false
- },
+ "open": null,
  "last_day": "2026-12-03"
 }

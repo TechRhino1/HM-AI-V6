@@ -1,5 +1,5 @@
 {
-  "active": "v16",
+  "active": "v18",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -158,6 +158,26 @@
       "created": "2026-12-03T03:30:11Z",
       "reason": "persist forward_tests.modes",
       "author": "claude",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v17": {
+      "file": "v17.json",
+      "sha256": "6a5f8cc3e1204d1d",
+      "parent": "v16",
+      "created": "2026-12-03T09:18:24Z",
+      "reason": "persist forward_tests.modes",
+      "author": "admin",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v18": {
+      "file": "v18.json",
+      "sha256": "ca59dd1e6cc447fa",
+      "parent": "v17",
+      "created": "2026-12-03T09:18:24Z",
+      "reason": "persist forward_tests.modes",
+      "author": "admin",
       "validation": {},
       "status": "ACTIVE"
     }
