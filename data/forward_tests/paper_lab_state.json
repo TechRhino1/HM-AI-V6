@@ -1,0 +1,30 @@
+{
+ "eurusd_ny_long": {
+  "open": {
+   "entry_utc": "2026-12-03T16:00:01.058517+00:00",
+   "exit_at": "2026-12-03T21:55:00+00:00",
+   "entry_px": 1.08259
+  },
+  "last_day": "2026-12-03"
+ },
+ "eurusd_eu_short": {
+  "open": null,
+  "last_day": null
+ },
+ "btc_weekend_high": {
+  "open": null,
+  "last_day": null
+ },
+ "btc_late_utc": {
+  "open": null,
+  "last_day": null
+ },
+ "us500_turnaround_tue": {
+  "open": null,
+  "last_day": null
+ },
+ "wti_thu_fri": {
+  "open": null,
+  "last_day": null
+ }
+}

@@ -1,5 +1,5 @@
 {
-  "active": "v20",
+  "active": "v22",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -198,6 +198,26 @@
       "created": "2026-12-03T11:27:48Z",
       "reason": "persist trading.allowed_symbols, trading.auto_tune",
       "author": "claude (operator request 2026-12-03: all 16 symbols, demo)",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v21": {
+      "file": "v21.json",
+      "sha256": "c992419590de73ed",
+      "parent": "v20",
+      "created": "2026-12-03T14:24:55Z",
+      "reason": "persist gates.practice_mode",
+      "author": "claude: user asked 'Add practice mode' (demo only)",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v22": {
+      "file": "v22.json",
+      "sha256": "89580c76c0dbff77",
+      "parent": "v21",
+      "created": "2026-12-03T17:46:02Z",
+      "reason": "persist gates.deployment_overrides",
+      "author": "claude: user said 'Yes, demo override'",
       "validation": {},
       "status": "ACTIVE"
     }
