@@ -24,6 +24,7 @@ def test_edge_shrinks_live_toward_the_prior():
 
 def test_hysteresis_needs_more_to_switch_on_than_to_stay_on():
     assert dynamic_on(-0.10, was_on=True) and not dynamic_on(-0.10, was_on=False)
+    assert not dynamic_on(-0.03, was_on=False)  # a newcomer expected to lose net of costs stays off
     assert not dynamic_on(-0.20, was_on=True)
 
 
@@ -159,3 +160,77 @@ def test_endpoint_switches_auto_tune_and_rejects_bad_values(monkeypatch):
     assert orch._last_auto_tune_at == 0.0
     status, _ = _post({"action": "SET_AUTO_TUNE", "auto_tune": "always"}, orch)
     assert status == 400 and st.SETTINGS.trading.auto_tune == "dynamic"
+
+
+# --- 2026-12-02 audit: gate before caps, prior weighted by its sample, paused incumbents held ---
+
+def test_prior_weighs_as_its_own_sample_capped_at_k():
+    small = dynamic_score(30, -0.2, 0.3, prior_n=10)["edge"]
+    full = dynamic_score(30, -0.2, 0.3, prior_n=30)["edge"]
+    assert small == pytest.approx((30 * -0.2 + 10 * 0.3) / 40) and small < full
+    assert dynamic_score(30, -0.2, 0.3, prior_n=761)["edge"] == pytest.approx(full)  # capped at K
+    assert dynamic_score(0, 0.0, 0.3, prior_n=0)["evidence"] is False  # a 0-trade prior is no prior
+
+
+def test_paused_incumbent_is_held_but_a_paused_newcomer_is_not():
+    cands = [_cand("XAUUSD", is_open=False, live=0.1), _cand("ETHUSD", is_open=False, live=0.1),
+             _cand("SOLUSD", is_spread_spiked=True, live=0.1), _cand("GBPUSD", is_open=False, live=-0.6)]
+    on, det = AutoTuneEngine.dynamic_select(cands, incumbents={"XAUUSD", "SOLUSD", "GBPUSD"})
+    assert on == {"XAUUSD", "SOLUSD"}  # GBPUSD is held only by its edge, and that fails EXIT
+    assert "held through market session closed" in {d["symbol"]: d for d in det}["XAUUSD"]["reason"]
+
+
+def test_short_refusal_names_the_style_closest_to_passing():
+    full = ("STYLE_TRAIN_GATE: XAUUSD DAY_TRADING lost on the train window (-0.098R over 77 trades) before its "
+            "holdout +0.064R; STYLE_HOLDOUT_GATE: XAUUSD H4_SWING engine holdout +0.067R over 46 trades "
+            "(needs >= +0.020R over >= 50); STYLE_HOLDOUT_GATE: XAUUSD SWING engine holdout -0.027R over 165 trades")
+    short = ate._short_refusal(full)
+    assert short.startswith("Deployment gate refuses all 3 styles") and short.endswith("closest: H4_SWING engine holdout +0.067R over 46 trades (needs >= +0.020R over >= 50)")
+    assert ate._short_refusal("HOLDOUT_GATE: one") == "HOLDOUT_GATE: one"
+
+
+def _tune(monkeypatch, mode, gate, weekend=False, incumbents=(), is_open=lambda s: True):
+    from unittest.mock import MagicMock
+    monkeypatch.setattr(ate, "_REGISTRY", {s: ate._REGISTRY[s] for s in ("XAUUSD", "EURUSD", "GBPUSD",
+                                                                         "USDCAD", "BTCUSD", "ETHUSD")})
+    monkeypatch.setattr(ate, "_deployment_refusal", gate)
+    monkeypatch.setattr(ate, "_is_weekend_gap", lambda now: weekend)
+    monkeypatch.setattr(ate.SessionEngine, "get_market_trading_status",
+                        staticmethod(lambda s: {"is_open": is_open(s), "current_session": "LONDON"}))
+    monkeypatch.setattr(ate, "_dynamic_inputs", lambda orch: ({s: (30, 0.2) for s in ate._REGISTRY}, {}))
+    orch = MagicMock()
+    orch.symbols = list(incumbents)
+    return AutoTuneEngine.tune_universe(orchestrator=orch, state_manager=None, mt5_client=None, mode=mode)
+
+
+def test_refused_symbols_never_take_a_usd_slot(monkeypatch):
+    monkeypatch.setattr(ate, "DYN_MAX_USD", 1)
+    res = _tune(monkeypatch, "DYNAMIC", lambda s: "HOLDOUT_GATE: x" if s in ("EURUSD", "GBPUSD") else None)
+    assert "USDCAD" in res["active_symbols"]  # used to lose its USD slot to a refused EURUSD
+    rows = [d["symbol"] for d in res["details"]]
+    assert len(rows) == len(set(rows))
+
+
+def test_weekend_never_activates_a_refused_crypto_and_dynamic_keeps_tradfi_incumbents(monkeypatch):
+    gate = lambda s: "HOLDOUT_GATE: x" if s == "BTCUSD" else None
+    crypto_only = lambda s: s in ("BTCUSD", "ETHUSD")
+    res = _tune(monkeypatch, "BALANCED", gate, weekend=True, is_open=crypto_only)
+    assert res["active_symbols"] == ["ETHUSD"]
+    res = _tune(monkeypatch, "DYNAMIC", gate, weekend=True, incumbents=["XAUUSD"], is_open=crypto_only)
+    assert set(res["active_symbols"]) == {"ETHUSD", "XAUUSD"}
+
+
+def test_short_refusal_ranks_a_train_gate_row_below_any_holdout_row():
+    full = ("STYLE_TRAIN_GATE: X DAY_TRADING lost on the train window (-0.2R over 70 trades) before its holdout +0.900R; "
+            "STYLE_HOLDOUT_GATE: X SWING engine holdout +0.010R over 9 trades (needs >= +0.020R over >= 25)")
+    assert "closest: SWING engine holdout +0.010R" in ate._short_refusal(full)
+
+
+def test_dashboard_routes_read_the_kill_switch_without_latching_it(tmp_path, monkeypatch):
+    from jarvis.forward_tests import modes
+    from jarvis.config.settings import SETTINGS
+    monkeypatch.setattr(SETTINGS.forward_tests, "modes", {m: "real" for m in modes.MODULES})
+    monkeypatch.setattr(modes, "kill_check", lambda m, nets: "drawdown past the replay worst")
+    routes = modes.live_routes(state_dir=str(tmp_path))
+    assert all(not r["real"] and "kill switch" in r["why"] for r in routes)
+    assert not (tmp_path / modes.KILL_FILE).exists()  # a GET never writes the latch

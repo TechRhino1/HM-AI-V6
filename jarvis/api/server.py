@@ -91,6 +91,16 @@ def _bound_route() -> str:
     return str(bound().get(ROUTE) or "unbound")
 
 
+def _strategy_routes():
+    """The strategy modules' live routes for the Auto-tune card; [] if their state is unreadable."""
+    try:
+        from jarvis.forward_tests.modes import live_routes
+        return live_routes()
+    except Exception as exc:  # noqa: BLE001 - the symbols page must still load
+        logger.warning("strategy routes unavailable: %s", exc)
+        return []
+
+
 class JarvisRequestHandler(BaseHTTPRequestHandler):
     state_manager: StateManager = GLOBAL_STATE
     # P5: `auto_init=False`. This line runs at IMPORT time, and an eager
@@ -1415,6 +1425,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 "symbols": symbols_data,
                 "auto_tune": str(getattr(SETTINGS.trading, "auto_tune", "off") or "off"),
                 "last_auto_tune": getattr(orch, "last_auto_tune", None),
+                # The symbol list feeds only the legacy engine; say whether it may send orders, and
+                # which strategy modules trade regardless of the list.
+                "engine_dispatch": bool(getattr(SETTINGS.trading, "engine_dispatch", True)),
+                "strategy_routes": _strategy_routes(),
             })
         except Exception as e:
             logger.error(f"Error fetching symbols intelligence: {e}", exc_info=True)

@@ -35,9 +35,11 @@ export function Strategies() {
   if (!res.data) return <Loading rows={6} />;
   const d = res.data;
 
-  const setMode = (name: string, label: string, mode: Mode, gate: string) => {
+  const setMode = (name: string, label: string, mode: Mode, gate: string, from: Mode) => {
     const unproven = gate !== "PASSED";
     const real = mode === "real";
+    // Auto sends no real order until the allocator is validated: switching a Real module to Auto stops its trading.
+    const autoStops = mode === "auto" && !d?.allocator_validated;
     return run(() => api.post("/api/action/set_strategy_mode", { name, mode, confirm_unproven: real && unproven }), {
       success: `${label}: ${mode}`,
       confirm: real ? (unproven
@@ -45,7 +47,10 @@ export function Strategies() {
             body: "This rule failed the research gate. Real mode sends orders with real money on it. The kill switch and the one-position cap still apply." }
         : { title: `Allow real orders for ${label}?`, confirmLabel: "Allow real orders",
             body: "The module sends orders inside the shared risk gates and the one-position cap. Its shadow journal keeps running." })
-        : undefined,
+        : autoStops
+          ? { title: `${from === "real" ? "Stop real trading on" : "Set"} ${label} to Auto?`, danger: from === "real", confirmLabel: "Set to Auto",
+              body: "Auto sends no real orders while the allocator is unvalidated (it failed its walk-forward test): the module only shadow-trades. Choose Real to keep it trading." }
+          : undefined,
     }).then(res.reload);
   };
 
@@ -77,10 +82,12 @@ export function Strategies() {
                       {m.kill_switch && <div style={{ marginTop: 6 }}><Badge tone="down" dot>Kill switch: {m.kill_switch.reason}</Badge>{" "}
                         <button className="btn sm" onClick={() => resetKill(m.module, label)}>Reset</button></div>}</td>
                     <td><Badge tone={m.gate === "PASSED" ? "up" : "down"}>{m.gate === "PASSED" ? "Passed" : "Failed"}</Badge></td>
-                    <td><Seg value={m.mode} options={MODE_OPTS} onChange={(v) => v !== m.mode && setMode(m.module, label, v, m.gate)} /></td>
+                    <td><Seg value={m.mode} options={MODE_OPTS} onChange={(v) => v !== m.mode && setMode(m.module, label, v, m.gate, m.mode)} /></td>
                     <td>{m.allocator && <>
                       <span className="mono">{Math.round(m.allocator.p_positive * 100)}% edge</span>
-                      {m.allocator.state && <div><Badge tone={m.allocator.state === "real" ? "up" : "flat"}>Auto: {m.allocator.state}</Badge></div>}
+                      {m.allocator.state && <div>{m.allocator.validated
+                        ? <Badge tone={m.allocator.state === "real" ? "up" : "flat"}>Auto: {m.allocator.state}</Badge>
+                        : <Badge tone="flat">Auto: {m.allocator.state === "real" ? "would be real · " : ""}shadow only</Badge>}</div>}
                       {m.allocator.explanation && <div className="faint" style={{ fontSize: 12, maxWidth: 260 }}>{m.allocator.explanation}</div>}
                     </>}</td>
                     <td><Badge tone={ev.tone}>{ev.text}</Badge><div className="faint mono" style={{ fontSize: 12 }}>{m.evidence.trades} trades</div></td>
@@ -114,7 +121,7 @@ export function Strategies() {
                     <td><b>{style.replace("_", " ")}</b>{l.note && <div className="faint" style={{ fontSize: 12 }}>{l.note}</div>}</td>
                     <td>{l.mode === "off" ? <Badge tone="flat">Not scanned</Badge>
                       : <Seg value={l.mode} options={MODE_OPTS.filter((o) => o.value === "shadow" || o.value === "real")}
-                          onChange={(v) => v !== l.mode && setMode(l.module, `Legacy ${style}`, v, "FAILED")} />}</td>
+                          onChange={(v) => v !== l.mode && setMode(l.module, `Legacy ${style}`, v, "FAILED", l.mode)} />}</td>
                     <td className="mono">{fmt(cf?.engine_ready)}</td>
                     <td className="mono">{fmt(cf?.engine_rejected)}</td>
                   </tr>

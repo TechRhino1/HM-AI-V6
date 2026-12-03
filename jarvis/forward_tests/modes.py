@@ -152,7 +152,8 @@ def allocator_view(module: str, state_dir: str = STATE_DIR) -> Dict[str, Any]:
             "validated": allocator.VALIDATED}
 
 
-def real_allowed(module: str, state_dir: str = STATE_DIR) -> Tuple[bool, str]:
+def real_allowed(module: str, state_dir: str = STATE_DIR, latch: bool = True) -> Tuple[bool, str]:
+    """latch=False reads the kill switch without tripping it (a dashboard poll must not write state)."""
     mode = module_mode(module)
     if mode == "auto":
         from jarvis.intelligence import allocator
@@ -162,7 +163,10 @@ def real_allowed(module: str, state_dir: str = STATE_DIR) -> Tuple[bool, str]:
             return False, "auto: allocator holds shadow"
     elif mode != "real":
         return False, f"mode {mode}"
-    reason = tripped(module, state_dir)
+    if latch:
+        reason = tripped(module, state_dir)
+    else:
+        reason = (_kill_state(state_dir).get(module) or {}).get("reason") or kill_check(module, journal(module, state_dir))
     return (False, f"kill switch: {reason}") if reason else (True, "")
 
 
@@ -173,6 +177,21 @@ GATE = {"gold_asia": "PASSED", "index_ibs": "PASSED", "usdjpy_carry": "PASSED", 
 NEEDS_EQUITY = {"gold_asia": 440, "index_ibs": 315, "usdjpy_carry": 137, "index_dipbuy": None}
 STRATEGY = {"gold_asia": "GOLD_ASIA_SESSION", "index_ibs": "INDEX_IBS_D1", "usdjpy_carry": "USDJPY_H1_SUPERTREND_CARRY",
             "index_dipbuy": "INDEX_DIPBUY_D1"}
+MARKETS = {"gold_asia": "gold", "index_ibs": "stock indices", "usdjpy_carry": "USDJPY", "index_dipbuy": "stock indices"}
+
+
+def live_routes(state_dir: str = STATE_DIR) -> List[Dict[str, Any]]:
+    """What each module may do right now, for the Auto-tune card: these trade outside the symbol list."""
+    out = []
+    for m in MODULES:
+        try:
+            real, why = real_allowed(m, state_dir, latch=False)
+        except Exception as e:  # noqa: BLE001 - one module's state never hides the others
+            real, why = False, str(e)[:120]
+        out.append({"module": m, "market": MARKETS[m], "mode": module_mode(m), "real": real, "why": why})
+    return out
+
+
 NOTES = {"usdjpy_carry": "weak since 2015 (t 0.71)", "index_ibs": "UK100/GER40 shadow only; US100 needs ~$1,937",
          "index_dipbuy": "research book t ~1: unproven"}
 

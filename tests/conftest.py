@@ -298,6 +298,14 @@ def managed_gold_exit(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _code_default_strategy_modes(monkeypatch):
+    """config/settings.json carries the operator's per-module modes (forward_tests.modes), which override
+    the legacy on/off switches the module tests set; tests start from the code default (no modes)."""
+    from jarvis.config.settings import SETTINGS
+    monkeypatch.setattr(SETTINGS.forward_tests, "modes", {})
+
+
+@pytest.fixture(autouse=True)
 def _legacy_exit_mode_unless_asked(monkeypatch):
     """config/settings.json runs live on the institutional lock; tests assert the code default (legacy)
     unless they select the lock themselves (exit_policy.institutional_lock)."""

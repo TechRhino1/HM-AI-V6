@@ -3,12 +3,27 @@ import { api } from "../../lib/api";
 import { useStore } from "../../state/store";
 import { useFeedback } from "../../components/feedback";
 import { Badge, Card, Empty, Switch } from "../../components/ui";
+import type { StrategyRoute } from "../../lib/types";
 
 const CLASSES = ["ALL", "FOREX", "COMMODITY", "CRYPTO", "INDEX"];
 const PROFILES: [string, string][] = [
   ["DYNAMIC", "Dynamic (live edge)"], ["BALANCED", "Balanced"], ["CONSERVATIVE", "Conservative"],
   ["AGGRESSIVE", "Aggressive"], ["SESSION_ADAPTIVE", "Session adaptive"],
 ];
+
+/** The symbol list only feeds the legacy engine; say so when that engine sends no orders. */
+export function DispatchNotice({ routes }: { routes: StrategyRoute[] }) {
+  const real = routes.filter((r) => r.real);
+  return (
+    <div className={`alert ${real.length ? "warn" : "down"}`} style={{ fontSize: 12.5, marginBottom: 10 }}>
+      <b>Engine dispatch is off</b>: this list only sets what the radar scans, and the engine sends no orders on any symbol.{" "}
+      {real.length
+        ? <>Real orders come from the strategies: {real.map((r) => `${r.module} (${r.market})`).join(", ")}.</>
+        : <><b>No real orders on any symbol right now.</b> Every strategy is shadow-only
+          {routes.length ? <> ({routes.map((r) => `${r.module}: ${r.why}`).join("; ")})</> : null}. Set a strategy to Real in System › Strategies to trade.</>}
+    </div>
+  );
+}
 
 /** Which symbols the engine scans and trades. Changes are persisted by the server. */
 export function SymbolUniverse() {
@@ -52,6 +67,7 @@ export function SymbolUniverse() {
           <Switch checked={autoTune.mode === "dynamic"} onChange={setAuto} label="Run dynamic auto-tune every 30 min" />
         </div>
       }>
+      {!autoTune.engineDispatch && <DispatchNotice routes={autoTune.routes} />}
       {!last ? <Empty title="No auto-tune run yet" /> : (
         <>
           <div className="muted" style={{ fontSize: 12.5, marginBottom: 8 }}>

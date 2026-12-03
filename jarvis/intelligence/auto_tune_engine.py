@@ -13,6 +13,7 @@ currency correlation caps, setup quality grades, and master confluence scores.
 """
 from __future__ import annotations
 
+import re
 import time
 import logging
 from typing import Dict, List, Set, Any, Optional, Tuple
@@ -23,12 +24,13 @@ from jarvis.market.data_feed import _is_weekend_gap
 
 logger = logging.getLogger("JARVIS_AutoTuneEngine")
 
-# DYNAMIC: edge = (n * live_R + K * prior_R) / (n + K), the AutoStyleSelector shrinkage (K=30).
+# DYNAMIC: edge = (n * live_R + K * prior_R) / (n + K), the AutoStyleSelector shrinkage (K=30), with
+# K = min(prior OOS trades, 30) so a 10-trade prior does not count as 30 live trades.
 # A symbol switches on at >= ENTER and, once on, stays on until it falls below EXIT (the
 # quarantine threshold), so one bad trade does not flip it. Without a calibrated prior or
 # MIN_LIVE closes there is no evidence, and the symbol keeps whatever state it has.
 DYN_K = 30.0
-DYN_ENTER_R = -0.05
+DYN_ENTER_R = 0.0   # net R: a newcomer needs a non-negative edge (walk-forward 2026-12-02: same as -0.05 on history)
 DYN_EXIT_R = -0.15
 DYN_MIN_LIVE = 6
 DYN_MAX_SYMBOLS = 8
@@ -47,16 +49,34 @@ def _deployment_refusal(symbol: str) -> Optional[str]:
         return None
 
 
+def _short_refusal(reason: str) -> str:
+    """One dashboard line: a per-style refusal list becomes its count and the style closest to passing."""
+    parts = [p.strip() for p in str(reason).split("; ") if p.strip()]
+    if len(parts) < 2:
+        return str(reason)
+
+    def holdout(p: str) -> float:
+        # a train-gate row quotes a holdout too, but it failed on train: rank it below every holdout row
+        m = re.search(r"holdout ([+-]\d+(?:\.\d+)?)R", p)
+        return (float(m.group(1)) if m else float("-inf")) - (100.0 if "TRAIN_GATE" in p else 0.0)
+    closest = re.sub(r"^\w+: \S+ ", "", max(parts, key=holdout))  # drop the repeated "GATE: SYMBOL " prefix
+    return f"Deployment gate refuses all {len(parts)} styles; closest: {closest}"
+
+
 def dynamic_edge(n: int, live_r: float, prior_r: float, k: float = DYN_K) -> float:
     """Live mean R shrunk toward the calibrated prior; n=0 returns the prior."""
     return (n * live_r + k * prior_r) / (n + k)
 
 
-def dynamic_score(n: int, live_r: float, prior_r: Optional[float]) -> Dict[str, Any]:
-    """The DYNAMIC fields for one symbol: evidence = enough live closes or a calibrated prior."""
-    return {"n": n, "live_r": live_r, "prior_r": prior_r,
-            "evidence": n >= DYN_MIN_LIVE or prior_r is not None,
-            "edge": dynamic_edge(n, live_r, prior_r or 0.0)}
+def dynamic_score(n: int, live_r: float, prior_r: Optional[float],
+                  prior_n: Optional[int] = None) -> Dict[str, Any]:
+    """The DYNAMIC fields for one symbol: evidence = enough live closes or a calibrated prior.
+    The prior weighs as min(its own OOS trades, DYN_K) live trades; unknown size = DYN_K."""
+    k = DYN_K if prior_n is None else float(max(0, min(int(prior_n), DYN_K)))
+    has_prior = prior_r is not None and k > 0
+    return {"n": n, "live_r": live_r, "prior_r": prior_r if has_prior else None,
+            "evidence": n >= DYN_MIN_LIVE or has_prior,
+            "edge": dynamic_edge(n, live_r, prior_r or 0.0, k) if (n or k) else 0.0}
 
 
 def dynamic_on(edge: float, was_on: bool) -> bool:
@@ -64,10 +84,10 @@ def dynamic_on(edge: float, was_on: bool) -> bool:
     return edge >= (DYN_EXIT_R if was_on else DYN_ENTER_R)
 
 
-def _dynamic_inputs(orchestrator: Any) -> Tuple[Dict[str, Tuple[int, float]], Dict[str, float]]:
-    """({symbol: (n, live mean R)}, {symbol: calibrated out-of-sample R}); empty on failure."""
+def _dynamic_inputs(orchestrator: Any) -> Tuple[Dict[str, Tuple[int, float]], Dict[str, Tuple[float, int]]]:
+    """({symbol: (n, live mean R)}, {symbol: (calibrated out-of-sample R, its trades)}); empty on failure."""
     live: Dict[str, Tuple[int, float]] = {}
-    priors: Dict[str, float] = {}
+    priors: Dict[str, Tuple[float, int]] = {}
     try:
         from jarvis.execution.strategy_quarantine import load_symbol_expectancy
         live = load_symbol_expectancy(execution_mode=str(getattr(orchestrator, "mode", "demo") or "demo"))
@@ -75,7 +95,7 @@ def _dynamic_inputs(orchestrator: Any) -> Tuple[Dict[str, Tuple[int, float]], Di
         logger.warning("Dynamic auto-tune: live ledger unavailable: %s", exc)
     try:
         from jarvis.intelligence.winrate_targeting import load_profiles
-        priors = {k.upper(): float(p.oos_expectancy_r) for k, p in load_profiles().items()}
+        priors = {k.upper(): (float(p.oos_expectancy_r), int(p.oos_trades or 0)) for k, p in load_profiles().items()}
     except Exception as exc:  # noqa: BLE001
         logger.warning("Dynamic auto-tune: calibrated priors unavailable: %s", exc)
     return live, priors
@@ -107,12 +127,15 @@ class AutoTuneEngine:
             sym, was_on = c["symbol"], c["symbol"] in incumbents
             why = (f"edge {c['edge']:+.2f}R (live {c['live_r']:+.2f}R n={c['n']}, prior "
                    + (f"{c['prior_r']:+.2f}R" if c["prior_r"] is not None else "none") + ")")
-            if not c["is_open"]:
-                tuning_details.append({"symbol": sym, "status": "DEACTIVATED", "reason": "Market session closed"})
+            pause = ("market session closed" if not c["is_open"] else
+                     f"spread friction high ({c['spread_pips']}p > {c['max_spread']}p)" if c["is_spread_spiked"] else None)
+            if pause and not was_on:
+                tuning_details.append({"symbol": sym, "status": "DEACTIVATED", "reason": pause.capitalize()})
                 continue
-            if c["is_spread_spiked"]:
-                tuning_details.append({"symbol": sym, "status": "DEACTIVATED", "reason": f"Spread friction high ({c['spread_pips']}p > {c['max_spread']}p)"})
-                continue
+            # A pause is not evidence: an incumbent is still judged on its edge (EXIT bar) and the caps;
+            # the scanner and execution skip closed or spiked markets on their own.
+            if pause:
+                why = f"held through {pause}; {why}"
             if not c["evidence"]:
                 if was_on:
                     selected_symbols.add(sym)
@@ -241,12 +264,27 @@ class AutoTuneEngine:
                 "utility": utility
             })
 
-        # 3. Apply profile-specific selection rules
-        selected_symbols: Set[str] = set()
-        tuning_details: List[Dict[str, Any]] = []
+        # 3. The execution gate first: a symbol it refuses can never trade, so it must not use a
+        # USD or universe slot (it used to be dropped only after selection, starving allowed ones).
+        n_total = len(candidates)
+        gate_details: List[Dict[str, Any]] = []
+        allowed: List[Dict[str, Any]] = []
+        for c in candidates:
+            refusal = _deployment_refusal(c["symbol"])
+            if refusal:
+                gate_details.append({"symbol": c["symbol"], "status": "DEACTIVATED",
+                                     "reason": _short_refusal(refusal), "detail": refusal})
+            else:
+                allowed.append(c)
+        candidates = allowed
 
-        # Rule 0: On weekend gap, non-crypto markets are shut
-        if is_weekend:
+        # 4. Apply profile-specific selection rules
+        selected_symbols: Set[str] = set()
+        tuning_details: List[Dict[str, Any]] = list(gate_details)
+
+        # Rule 0: On weekend gap, non-crypto markets are shut. DYNAMIC handles closure itself
+        # (incumbents keep their seat over the weekend instead of re-qualifying every Monday).
+        if is_weekend and profile != "DYNAMIC":
             for c in candidates:
                 if c["is_crypto"]:
                     selected_symbols.add(c["symbol"])
@@ -261,17 +299,9 @@ class AutoTuneEngine:
                         "status": "DEACTIVATED",
                         "reason": "Weekend Market Closed (TradFi shut)"
                     })
-            summary = f"Weekend Mode: Activated {len(selected_symbols)} 24/7 Crypto symbols; TradFi shut."
-            return {
-                "active_symbols": sorted(list(selected_symbols)),
-                "active_count": len(selected_symbols),
-                "summary": summary,
-                "details": tuning_details,
-                "mode": profile
-            }
 
         # Weekday Selection Logic by Profile:
-        if profile == "CONSERVATIVE":
+        elif profile == "CONSERVATIVE":
             # Only Grade A/A+ with high confluence, strictly open, normal spread
             # Sort by utility descending
             sorted_cands = sorted(candidates, key=lambda x: (x["confluence"], x["utility"], x["win_prob"]), reverse=True)
@@ -315,7 +345,8 @@ class AutoTuneEngine:
             except Exception:  # noqa: BLE001
                 incumbents = set()
             for c in candidates:
-                c.update(dynamic_score(*live.get(c["symbol"], (0, 0.0)), priors.get(c["symbol"])))
+                prior_r, prior_n = priors.get(c["symbol"], (None, None))
+                c.update(dynamic_score(*live.get(c["symbol"], (0, 0.0)), prior_r, prior_n))
             sel, det = cls.dynamic_select(candidates, incumbents)
             selected_symbols |= sel
             tuning_details.extend(det)
@@ -426,26 +457,24 @@ class AutoTuneEngine:
                     "reason": f"High Confluence Setup (Grade {c['grade']} | Conf {c['confluence']:.0f} | {c['regime']})"
                 })
 
-        # Never activate a symbol the execution gate will refuse anyway. The risk
-        # engine rejects every deployment-refused symbol, so selecting them by a
-        # different edge score left the bot scanning 8 symbols it could not trade.
-        refused = {s: r for s in selected_symbols if (r := _deployment_refusal(s))}
-        if refused:
-            selected_symbols -= set(refused)
-            for d in tuning_details:
-                if d.get("symbol") in refused and d.get("status") == "ACTIVATED":
-                    d.update(status="DEACTIVATED", reason=refused[d["symbol"]])
-
         # Ensure active universe is never completely empty
         if not selected_symbols:
             # Fallback to liquid anchors the gate allows; only if none pass, the old anchors.
             anchors = [a for a in ("XAUUSD", "EURUSD", "BTCUSD") if a in _REGISTRY]
-            for anchor in ([a for a in anchors if not _deployment_refusal(a)] or anchors):
+            picked = [a for a in anchors if not _deployment_refusal(a)] or anchors
+            gate_why = {d["symbol"]: d["reason"] for d in gate_details}
+            tuning_details = [d for d in tuning_details if d["symbol"] not in picked]  # one row per symbol
+            for anchor in picked:
                 selected_symbols.add(anchor)
-                tuning_details.append({"symbol": anchor, "status": "ACTIVATED", "reason": "Default liquid anchor guarantee"})
+                tuning_details.append({"symbol": anchor, "status": "ACTIVATED", "reason": "Default liquid anchor guarantee"
+                                       + (f" (orders still refused: {gate_why[anchor]})" if anchor in gate_why else "")})
 
         active_list = sorted(list(selected_symbols))
-        summary = f"Auto-Tuned {len(active_list)} active symbols under {profile} profile ({len(active_list)} activated, {len(candidates) - len(active_list)} filtered)."
+        if is_weekend and profile != "DYNAMIC":
+            summary = f"Weekend Mode: Activated {len(active_list)} 24/7 Crypto symbols; TradFi shut."
+        else:
+            summary = (f"Auto-Tuned {len(active_list)} active symbols under {profile} profile ({len(active_list)} activated, "
+                       f"{n_total - len(active_list)} filtered, {len(gate_details)} refused by the deployment gate).")
         logger.info(summary)
 
         return {

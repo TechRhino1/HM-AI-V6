@@ -7,15 +7,15 @@ from jarvis.api.server import JarvisRequestHandler
 from jarvis.api.remote_auth import RemoteAuthEngine
 
 
-def test_allowed_symbols_includes_gold_and_crypto():
-    """The active symbols are the operator's allowed_symbols (dashboard-owned, may drop any of them)."""
+def test_active_symbols_are_the_allowed_symbols():
+    """The active symbols are the operator's allowed_symbols (dashboard-owned, may drop any of them,
+    and the dynamic auto-tune drops gold while the deployment gate refuses it)."""
     import json, os
     cfg = json.load(open(os.path.join(os.path.dirname(__file__), "..", "config", "settings.json"), encoding="utf-8"))
     allowed = (cfg.get("trading") or {}).get("allowed_symbols")
     symbols = set(SETTINGS.trading.symbols)
     if allowed and not os.environ.get("JARVIS_SYMBOLS"):
         assert symbols == set(allowed)
-    assert "XAUUSD" in symbols or "GOLD" in symbols
 
 
 def test_local_request_precedence_over_invalid_token():

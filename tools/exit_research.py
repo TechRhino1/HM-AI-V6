@@ -447,12 +447,23 @@ def auto_tune_main(out_md):
     legacy = ExitPolicy()
     for t in trades:
         t["lock_r"] = replay_live_trade(t, institutional_lock(legacy, hold=t["sym"] in hold))
-    priors = {k.upper(): float(p.oos_expectancy_r) for k, p in load_profiles().items()}
+    import jarvis.intelligence.auto_tune_engine as ate
+    profs = load_profiles()
+    priors = {k.upper(): float(p.oos_expectancy_r) for k, p in profs.items()}
+    prior_ns = {k.upper(): int(p.oos_trades or 0) for k, p in profs.items()}
     syms = sorted({t["sym"] for t in trades} | set(priors))
     window = int(getattr(SETTINGS.trading, "quarantine_window", 30) or 30)
 
-    def walk(prior_map, learn="actual"):
+    def walk(prior_map, learn="actual", by_sample=False, enter=None):
+        old_enter = ate.DYN_ENTER_R
+        ate.DYN_ENTER_R = old_enter if enter is None else enter
         on, kept = set(syms), []
+        try:
+            return _walk(prior_map, learn, by_sample, on, kept)
+        finally:
+            ate.DYN_ENTER_R = old_enter
+
+    def _walk(prior_map, learn, by_sample, on, kept):
         for t in trades:
             done = [u for u in trades if u["_close"] < t["_open"]]
             cands = []
@@ -460,7 +471,8 @@ def auto_tune_main(out_md):
                 rs = [u[learn] for u in done if u["sym"] == s_][-window:]
                 cands.append(dict(symbol=s_, confluence=50.0, ev=0.0, is_open=True, is_spread_spiked=False,
                                   spread_pips=0.0, max_spread=0.0,
-                                  **dynamic_score(len(rs), sum(rs) / len(rs) if rs else 0.0, prior_map.get(s_))))
+                                  **dynamic_score(len(rs), sum(rs) / len(rs) if rs else 0.0, prior_map.get(s_),
+                                                  prior_ns.get(s_) if by_sample else None)))
             on, _ = AutoTuneEngine.dynamic_select(cands, on)
             kept.append(t["sym"] in on)
         return kept
@@ -477,7 +489,13 @@ def auto_tune_main(out_md):
                        ("DYNAMIC (live only)", walk({})),
                        # the ledger from now on records the shipped exits, so learn from those R
                        ("DYNAMIC (priors + live, learns lock R)", walk(priors, "lock_r")),
-                       ("DYNAMIC (live only, learns lock R)", walk({}, "lock_r"))):
+                       ("DYNAMIC (live only, learns lock R)", walk({}, "lock_r")),
+                       # 2026-12-02: the prior weighs as its own OOS sample (capped at K), and ENTER at 0R
+                       ("DYNAMIC (prior by sample, learns lock R)", walk(priors, "lock_r", by_sample=True)),
+                       ("DYNAMIC (prior by sample, learns lock R, ENTER 0R)",
+                        walk(priors, "lock_r", by_sample=True, enter=0.0)),
+                       ("DYNAMIC (prior by sample, actual R, ENTER 0R)",
+                        walk(priors, "actual", by_sample=True, enter=0.0))):
         row = [name, f"{sum(kept)}/{n}"]
         for key in ("actual", "lock_r"):
             v = [t[key] if k else 0.0 for t, k in zip(trades, kept)]

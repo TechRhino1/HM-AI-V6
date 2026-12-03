@@ -58,8 +58,14 @@ export interface SymbolIntel {
 export interface AutoTuneDetail { symbol: string; status: "ACTIVATED" | "DEACTIVATED"; reason: string; edge_r?: number; n?: number }
 
 /** Symbol-universe auto-tune: the switch and the last run (manual or every-30-min). */
+/** A strategy module's route to real orders; these trade outside the symbol list. */
+export interface StrategyRoute { module: string; market: string; mode: string; real: boolean; why: string }
+
 export interface AutoTuneState {
   mode: "off" | "dynamic";
+  /** false = the legacy engine (the only thing the symbol list feeds) sends no orders. */
+  engineDispatch: boolean;
+  routes: StrategyRoute[];
   last: { mode: string; at: number; trigger: "manual" | "schedule"; changed: boolean; summary: string;
     active_symbols: string[]; details: AutoTuneDetail[] } | null;
 }

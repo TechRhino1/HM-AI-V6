@@ -116,7 +116,9 @@ def test_llm_governor_is_reduce_only(monkeypatch):
         assert d.symbol_directives["BTCUSD"].reason.startswith("AI advisory")
 
 
-def test_llm_governor_cannot_unpause_heuristic_pause():
+def test_llm_governor_cannot_unpause_heuristic_pause(monkeypatch):
+    from jarvis.config.settings import SETTINGS
+    monkeypatch.setattr(SETTINGS.trading, "symbols", ["XAUUSD"])  # the heuristic checks the live universe only
     state_mgr = StateManager()
     mock_ctx = MagicMock()
     mock_ctx.live_spread_pips = 100.0  # far beyond any typical spread -> heuristic PAUSED
