@@ -204,6 +204,10 @@ class GateSettings:
     # Fixed conservative buffer over the cost-adjusted break-even, for estimation error. Policy, not
     # proof: clearing it does not make a setup profitable. Applied once, in the probability gate only.
     prob_policy_margin: float = 0.03
+    # Operator choice 2026-12-03, demo accounts only (see practice_floor): take setups whose win
+    # probability clears break-even instead of the 0.45-0.50 confidence floors. These setups lost in
+    # testing (-0.13R per trade); the switch exists to exercise the order path, not to make money.
+    practice_mode: bool = False
 
 
 @dataclass
@@ -551,6 +555,14 @@ class JarvisConfig:
         return cfg
 
 SETTINGS = JarvisConfig.load()
+
+
+def practice_floor(mode: Any, rr: Any, default: float) -> float:
+    """Win-probability floor for one setup: `default`, or with gates.practice_mode on a demo engine
+    the break-even of its reward:risk plus gates.prob_policy_margin (never above `default`)."""
+    if not SETTINGS.gates.practice_mode or str(mode or "").lower() != "demo":
+        return default
+    return min(default, 1.0 / (1.0 + max(0.5, float(rr or 0.0))) + SETTINGS.gates.prob_policy_margin)
 
 
 def persist_auto_tune(mode: str) -> bool:

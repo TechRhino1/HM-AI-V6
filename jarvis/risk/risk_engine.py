@@ -14,7 +14,7 @@ from typing import Dict, List, Any, Optional
 from jarvis.data.schemas import DecisionObject, AccountSnapshot, PositionSnapshot, MarketContext
 from jarvis.data.symbol_registry import resolve as resolve_symbol, get_dollar_risk_per_price_unit
 from jarvis.config.paths import mode_scoped_db_path
-from jarvis.config.settings import SETTINGS
+from jarvis.config.settings import SETTINGS, practice_floor
 from jarvis.risk.position_sizing import PositionSizer
 from jarvis.risk.drawdown import DrawdownGuard
 from jarvis.risk.exposure import ExposureManager, HARD_MAX_TRADES_PER_SYMBOL, is_forward_test
@@ -578,7 +578,7 @@ class RiskEngine:
                 if isinstance(_is_prime_sess, bool) and not _is_prime_sess:
                     _conf_v = float(getattr(decision, "model_confidence", 0.0) or 0.0)
                     _adv_v = float(getattr(decision, "adversarial_penalty", 0.0) or 0.0)
-                    _min_off_conf = 0.50
+                    _min_off_conf = practice_floor(self.mode, getattr(decision, "risk_reward_ratio", 0.0), 0.50)
                     if (not _is_crypto_sym or _adv_v > 32.0) and _conf_v < _min_off_conf:
                         rejection_reasons.append(
                             f"OFF_HOURS_QUALITY_GATE: Off-session {symbol} confidence "

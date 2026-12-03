@@ -39,7 +39,7 @@ from jarvis.data.symbol_registry import resolve as _resolve_sym
 from jarvis.risk.circuit_breaker import CircuitBreaker
 from jarvis.risk.drawdown import DrawdownGuard
 from jarvis.risk.account_tier import get_max_lot_cap
-from jarvis.config.settings import verify_execution_mode, SETTINGS
+from jarvis.config.settings import verify_execution_mode, practice_floor, SETTINGS
 from jarvis.config.paths import mode_scoped_db_path
 from jarvis.common.phases import PhaseDone
 from jarvis.market.sessions import SessionEngine
@@ -149,7 +149,7 @@ def _news_post_min() -> int:
     return NEWS_BLACKOUT_POST_MIN
 
 
-def _promotion_hole(decision: Any, d_action: str) -> str:
+def _promotion_hole(decision: Any, d_action: str, floor: float = _CONFIDENCE_FLOOR) -> str:
     """Reason a promoted WAIT must not dispatch, or '' when the promotion is clean."""
     if d_action != "WAIT" or decision is None:
         return ""
@@ -157,8 +157,8 @@ def _promotion_hole(decision: Any, d_action: str) -> str:
         if any(m in str(w).lower() for m in _HARD_WAIT_MARKERS):
             return str(w)
     conf = getattr(decision, "model_confidence", None)
-    if isinstance(conf, (int, float)) and conf < _CONFIDENCE_FLOOR:
-        return f"CONFIDENCE_GATE: {conf:.2f} < {_CONFIDENCE_FLOOR}"
+    if isinstance(conf, (int, float)) and conf < floor:
+        return f"CONFIDENCE_GATE: {conf:.2f} < {floor:.2f}"
     return ""
 
 
@@ -3263,7 +3263,8 @@ class JarvisOrchestrator:
                     _dj.record_attempt(_trace)
                     continue
                 _trace.add("EXEC_READY", "PASS")
-                _hole = _promotion_hole(candidate.decision_obj, d_action)
+                _hole = _promotion_hole(candidate.decision_obj, d_action, practice_floor(
+                    self.mode, candidate.risk_reward_ratio, _CONFIDENCE_FLOOR))
                 if _hole:
                     from jarvis.config.settings import SETTINGS as _S
                     if _S.gates.promotion_hole_mode == "enforce":
