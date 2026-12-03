@@ -46,6 +46,11 @@ class RiskSettings:
     max_drawdown_pct: float = 20.0
     max_open_positions: int = 3
     max_symbol_positions: int = 2
+    # Operator decision 2026-12-04: on these symbols a broker-minimum lot may risk more than
+    # min_lot_max_risk_pct, up to min_lot_override_max_risk_pct (0 = half of max_drawdown_pct, so two
+    # stop-outs still fit before the drawdown halt). Such a trade must be the only one at risk.
+    min_lot_override_symbols: List[str] = field(default_factory=list)
+    min_lot_override_max_risk_pct: float = 0.0
     partial_tp_r_multiple: float = 1.5
     # Approved 2026-10-23: a capped recovery channel for perfect A+ setups after
     # the daily halt. Disabled until out-of-sample validation proves the edge;
@@ -393,7 +398,8 @@ _RISK_KEYS = tuple((key, key, _not_none(cast), True) for key, cast in (
     ("correlation_scaling_enabled", _truthy),
     ("correlation_scaling_floor", float),
     ("breakeven_clears_correlation", _truthy),
-))
+    ("min_lot_override_max_risk_pct", float),
+)) + (("min_lot_override_symbols", "min_lot_override_symbols", _upper_list, True),)
 # Read before the first .get(): a non-object "trading" block aborts the load after these.
 _TRADING_KEYS_HEAD = (
     ("default_mode", "default_mode", _one_of(("live", "paper", "demo")), False),

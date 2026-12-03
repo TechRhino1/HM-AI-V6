@@ -15,7 +15,7 @@ class TestMicroAccountRiskScaling(unittest.TestCase):
             max_open_positions=3
         )
 
-    def test_micro_account_allows_higher_portfolio_risk_and_4_positions(self):
+    def test_micro_account_is_held_to_the_operator_limits(self):
         # 3 micro-positions on a $372 account totaling $30 risk (8.07% risk)
         positions = [
             PositionSnapshot(ticket=1, symbol="BTCUSD", type="BUY", volume=0.01, open_price=83400.0, current_price=83700.0, sl=81234.0, tp=89000.0, profit=3.0, swap=0.0, commission=0.0, open_time=datetime.now(), magic=888999),
@@ -36,9 +36,11 @@ class TestMicroAccountRiskScaling(unittest.TestCase):
         # Check exposure for a 4th trade (XAUUSD Gold with incoming risk ~$2.0)
         res = self.exp.check_exposure("XAUUSD", positions, micro_account, incoming_risk_usd=2.0)
         
-        # Must pass because micro account (<$500) has an adaptive cap of 10.0% and 4 open positions
-        self.assertTrue(res["passed"], f"Expected to pass on micro account, but breached: {res.get('breaches')}")
-        self.assertEqual(len(res["breaches"]), 0)
+        # Audit 2026-12-04: the account tiers no longer raise the limits (they allowed 10-12% open
+        # risk and 4 positions under $500). 8% open risk and 3 positions breach 2.5% / 3.
+        self.assertFalse(res["passed"])
+        self.assertTrue(any("Portfolio Risk Budget exceeded" in b for b in res["breaches"]))
+        self.assertTrue(any("Max Concurrent" in b for b in res["breaches"]))
 
     def test_standard_account_strictly_enforces_2_point_5_ceiling(self):
         # Same $30 risk on an institutional account where equity is $1000
@@ -117,7 +119,7 @@ def _main(t, sym, price=1.0970):
 def test_one_slot_is_always_held_for_gold():
     """User directive 2026-11-26: other symbols may never take the last slot while gold has none."""
     exp = ExposureManager(max_open_positions=3, max_portfolio_risk_pct=2.5)
-    book = [_main(1, "EURUSD"), _main(2, "GBPUSD#"), _main(3, "USDCHF")]          # $462: 4 slots
+    book = [_main(1, "EURUSD"), _main(2, "GBPUSD#")]                              # 3 slots, 1 held for gold
     nongold = exp.check_exposure("NZDUSD", book, _acct(462.0))["breaches"]
     assert any("Max Concurrent" in b and "reserved for XAUUSD" in b for b in nongold)
     assert not any("Max Concurrent" in b for b in exp.check_exposure("XAUUSD", book, _acct(462.0))["breaches"])
@@ -125,5 +127,5 @@ def test_one_slot_is_always_held_for_gold():
 
 def test_reserved_slot_is_released_once_gold_holds_it():
     exp = ExposureManager(max_open_positions=3, max_portfolio_risk_pct=2.5)
-    book = [_main(1, "GOLD.i#", 3600.0), _main(2, "EURUSD"), _main(3, "GBPUSD")]
+    book = [_main(1, "GOLD.i#", 3600.0), _main(2, "EURUSD")]
     assert not any("Max Concurrent" in b for b in exp.check_exposure("NZDUSD", book, _acct(462.0))["breaches"])

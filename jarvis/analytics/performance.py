@@ -15,6 +15,13 @@ GROUPS = ("account_login", "symbol", "strategy", "trade_style", "exit_reason", "
 _GROUP_SQL = {"symbol_style": "symbol || '|' || COALESCE(trade_style, '?')"}
 
 
+def entry_stop_sql(conn) -> str:
+    """SQL for a journal row's entry stop: `initial_sl` (write-once, schema v9) when recorded, else `sl`.
+    Broker sync overwrites `sl` with the trailed stop, so R measured from it was wrong on 82% of rows."""
+    has = any(c[1] == "initial_sl" for c in conn.execute("PRAGMA table_info(executed_trades)"))
+    return "COALESCE(initial_sl, sl)" if has else "sl"
+
+
 def net_r_multiple(symbol: Any, entry: Any, sl: Any, volume: Any, pnl: Any) -> Optional[float]:
     """THE live R of a closed trade: net realised P&L over the dollar risk at the entry stop.
 
@@ -34,6 +41,52 @@ def net_r_multiple(symbol: Any, entry: Any, sl: Any, volume: Any, pnl: Any) -> O
         return float(pnl) / risk_usd
     except (TypeError, ValueError):
         return None
+
+
+_PAYOFF_CACHE: Dict[str, Any] = {}
+PAYOFF_MIN_TRADES = 30
+PAYOFF_TTL_SEC = 600.0
+
+
+def realistic_ev_r(win_prob, style) -> Optional[Dict[str, Any]]:
+    """Shadow ranking figure (audit 2026-12-04): p x measured average win R - (1 - p) x measured average
+    loss R, both net of costs, over this journal's closed broker trades in `style` (every recorded style
+    pooled while the style has under PAYOFF_MIN_TRADES). The live EV pays the planned RR (2.2-2.8) on a
+    win; the measured average win is about 0.6R. None when p is missing or the history is too short."""
+    import time
+    try:
+        p = float(win_prob)
+    except (TypeError, ValueError):
+        return None
+    if not 0.0 < p < 1.0:
+        return None
+    if time.time() - _PAYOFF_CACHE.get("at", 0.0) > PAYOFF_TTL_SEC:
+        import sqlite3
+        from jarvis.config.paths import resolve_db_path
+        by: Dict[str, list] = defaultdict(list)
+        con = sqlite3.connect(f"file:{resolve_db_path('jarvis_history.db')}?mode=ro", uri=True)
+        try:
+            for st, sym, entry, sl, vol, pnl in con.execute(
+                    f"SELECT trade_style, symbol, entry_price, {entry_stop_sql(con)}, volume, realized_pnl "
+                    "FROM executed_trades WHERE closed_at IS NOT NULL AND realized_pnl IS NOT NULL "
+                    "AND origin = 'broker' AND trade_style IS NOT NULL AND COALESCE(regime, '') <> 'FORWARD_TEST'"):
+                r = net_r_multiple(sym, entry, sl, vol, pnl)
+                if r is not None:
+                    by[str(st).upper()].append(r)
+        finally:
+            con.close()
+        by["ALL"] = [r for rs in list(by.values()) for r in rs]
+        _PAYOFF_CACHE.update(at=time.time(), by=by)
+    by = _PAYOFF_CACHE["by"]
+    basis = str(style or "").upper()
+    if len(by.get(basis, ())) < PAYOFF_MIN_TRADES:
+        basis = "ALL"
+    rs = by.get(basis, ())
+    wins, losses = [r for r in rs if r > 0], [-r for r in rs if r <= 0]
+    if len(rs) < PAYOFF_MIN_TRADES or not wins or not losses:
+        return None
+    return {"ev_r": round(p * sum(wins) / len(wins) - (1.0 - p) * sum(losses) / len(losses), 3),
+            "n": len(rs), "basis": basis}
 
 
 def excursion_stats(pairs) -> Dict[str, Any]:
@@ -70,7 +123,7 @@ def performance_report(db, group_by: str = "symbol", execution_mode: Optional[st
           if c in cols]
     key_sql = _GROUP_SQL.get(group_by, group_by)
     rows = conn.execute(
-        f"SELECT {key_sql}, symbol, entry_price, sl, volume, realized_pnl, action"
+        f"SELECT {key_sql}, symbol, entry_price, {entry_stop_sql(conn)}, volume, realized_pnl, action"
         + "".join(f", {c}" for c in xq)
         + f" FROM executed_trades WHERE {' AND '.join(where)} ORDER BY closed_at", params,
     ).fetchall()

@@ -231,6 +231,16 @@ def _scalp_cost_cap(trade_style: str) -> float:
     return float(getattr(SETTINGS.trading, "scalp_max_spread_to_stop", 0.0) or 0.0)
 
 
+def _trade_cost_r(context, spec, risk_dist: float) -> float:
+    """Spread + expected slippage of one trade, in R: (spread + 2% of ATR, both in price) / stop distance.
+
+    Lot-free on purpose. The dollar form priced the cost at max(0.01, lots) from the registry contract
+    size and divided by the planned risk, so it used a different lot for cost and risk (index minimum
+    is 0.1), assumed a USD quote, and grew as the account shrank."""
+    spread_price = float(context.volatility.current_spread_pips) * float(spec.pip_size)
+    return (spread_price + float(context.volatility.atr) * 0.02) / max(float(risk_dist), 1e-9)
+
+
 def _probability_layer(calibrated_win_p: float, ml_win_p: float, honest_wr: Optional[float],
                        honest_n: int, ml_steps: int, method: str = "bayes"):
     """Base win probability -> (calibrated_win_p, final_win_p, loss_p). Pure; both methods journalled.
@@ -239,7 +249,8 @@ def _probability_layer(calibrated_win_p: float, ml_win_p: float, honest_wr: Opti
     then a fixed 45/55 blend with the online model. "logodds" (item 16): a probability is not a
     likelihood, so shrink toward the honest base rate in log-odds space, the curve's weight falling
     as the base-rate sample grows; blend the online model 50/50 only after 100 trained trades.
-    loss_p is taken before the base-rate cap, as it always was.
+    loss_p is 1 - the capped win probability (it was taken before the cap, so the two did not sum to 1
+    and EV was overstated whenever the cap bound).
     """
     if method == "logodds":
         if honest_wr is not None and 0 < honest_wr < 1:
@@ -258,10 +269,9 @@ def _probability_layer(calibrated_win_p: float, ml_win_p: float, honest_wr: Opti
             calibrated_win_p = round(max(0.01, min(0.99, posterior)), 2)
         final = round((0.45 * calibrated_win_p) + (0.55 * ml_win_p), 2)
     final = max(0.01, min(0.99, final))
-    loss_p = round(1.0 - final, 2)
     if honest_wr is not None and honest_n >= 20:
         final = min(final, honest_wr + 0.05)  # cap at the honest base rate + 5%
-    return calibrated_win_p, final, loss_p
+    return calibrated_win_p, final, round(1.0 - final, 2)
 
 
 def _bounded_bayesian_probability_update(
@@ -728,7 +738,7 @@ class DecisionEngine:
         _reg_label = getattr(regime, "primary_regime", "UNKNOWN")
         _mtf_align = getattr(context, "mtf_alignment", {}) or {}
         _ts = float(getattr(getattr(context, "momentum", None), "trend_score", 0.0) or 0.0) if getattr(context, "momentum", None) else 0.0
-        logger.info(
+        logger.debug(
             "[%s] Direction resolved: %s (%s) | regime=%s | trend_score=%.1f | mtf=%s",
             context.symbol, tentative_bias, style, _reg_label, _ts,
             {k: v for k, v in _mtf_align.items() if k in ("M5", "M15", "H1", "H4", "D1")},
@@ -850,23 +860,12 @@ class DecisionEngine:
         except Exception as _honest_exc:
             logger.debug(f"[{context.symbol}] honest base rate unavailable: {_honest_exc}")
 
-        planned_risk_dollars = max(0.50, account_balance * (risk_per_trade_pct / 100.0))
-        planned_win_dollars = planned_risk_dollars * rr_ratio
-        
         spec = resolve_symbol(context.symbol)
-        contract_size = spec.contract_size
-        
+
         if tentative_bias not in ["BUY", "SELL"]:
             return final_win_p, loss_p, 0.0, hypotheses, calibrated_win_p, honest_base_rate, raw_prob, prob_layer
 
-        est_lots = max(0.01, planned_risk_dollars / (max(risk_dist, 1e-4) * contract_size))
-        pip_val_per_lot = spec.pip_value_per_lot
-        spread_cost = context.volatility.current_spread_pips * pip_val_per_lot * est_lots
-        expected_slippage = (context.volatility.atr * 0.02) * contract_size * est_lots
-
-        ev_dollars = (final_win_p * planned_win_dollars) - (loss_p * planned_risk_dollars) - spread_cost - expected_slippage
-        ev_dollars = round(float(ev_dollars), 2)
-        ev_r = round(float(ev_dollars / max(planned_risk_dollars, 0.50)), 2)
+        ev_r = round(float(final_win_p * rr_ratio - loss_p - _trade_cost_r(context, spec, risk_dist)), 2)
         return final_win_p, loss_p, ev_r, hypotheses, calibrated_win_p, honest_base_rate, raw_prob, prob_layer
 
     def _apply_quality_gate(
@@ -2162,7 +2161,7 @@ class DecisionEngine:
             calibrated_win_p = _bounded_bayesian_probability_update(calibrated_win_p, bonus, style, is_micro_mode)
             final_win_p = _bounded_bayesian_probability_update(final_win_p, bonus, style, is_micro_mode)
             ai_score = min(100.0, ai_score + (confluence_count * 2.0))
-            logger.info(f"[{context.symbol}] High confluence ({confluence_count}/5) bonus +{bonus:.3f} win prob")
+            logger.debug(f"[{context.symbol}] High confluence ({confluence_count}/5) bonus +{bonus:.3f} win prob")
 
         # Targeted extra boost for all symbols when 4+ confluence
         if confluence_count >= 4:
@@ -2196,7 +2195,7 @@ class DecisionEngine:
             calibrated_win_p = _bounded_bayesian_probability_update(calibrated_win_p, _dissection_boost, style, is_micro_mode)
             final_win_p = _bounded_bayesian_probability_update(final_win_p, _dissection_boost, style, is_micro_mode)
         if _dissection_score >= 70:
-            logger.info(f"[{context.symbol}] AI Dissection HIGH {_dissection_score:.1f} tier={_dissection_tier} boost +{_dissection_boost:.3f}")
+            logger.debug(f"[{context.symbol}] AI Dissection HIGH {_dissection_score:.1f} tier={_dissection_tier} boost +{_dissection_boost:.3f}")
 
         # 4.7 Master Confluence — proven stacks from trading masters (Wyckoff+ICT+VCP+Triple)
         _master = self.master_confluence.score(context, regime, rr_ratio, ai_score, mtf_data)
@@ -2227,7 +2226,7 @@ class DecisionEngine:
         master_confluence_valid = _master_score >= _min_confluence
         
         if _master_tier in ("ELITE", "HIGH"):
-            logger.info(f"[{context.symbol}] Master Confluence {_master_tier} {_master_score}/100 boost +{_master_boost:.3f} {_master['breakdown']}")
+            logger.debug(f"[{context.symbol}] Master Confluence {_master_tier} {_master_score}/100 boost +{_master_boost:.3f} {_master['breakdown']}")
 
         # 4.8 ICT FVG & Order Block Imbalance Analysis
         if mtf_data and "primary" in mtf_data and not mtf_data["primary"].empty:
@@ -2329,9 +2328,9 @@ class DecisionEngine:
         strategy_evaluations: Dict[str, Dict[str, Any]] = {}
         _risk_dollars = max(0.50, account_balance * (risk_per_trade_pct / 100.0))
         _spec = resolve_symbol(context.symbol)
-        _est_lots = max(0.01, _risk_dollars / (max(risk_dist, 1e-4) * _spec.contract_size))
-        _spread_cost = context.volatility.current_spread_pips * _spec.pip_value_per_lot * _est_lots
-        _slippage = (context.volatility.atr * 0.02) * _spec.contract_size * _est_lots
+        # Costs in R (lot-free), then in dollars at the planned risk for the journal.
+        _spread_cost = (context.volatility.current_spread_pips * _spec.pip_size / max(risk_dist, 1e-9)) * _risk_dollars
+        _slippage = (context.volatility.atr * 0.02 / max(risk_dist, 1e-9)) * _risk_dollars
 
         is_gold_asset = any(k in context.symbol.upper() for k in ["XAU", "GOLD"])
         is_oil_asset = any(k in context.symbol.upper() for k in ["WTI", "OIL", "CRUDE"])

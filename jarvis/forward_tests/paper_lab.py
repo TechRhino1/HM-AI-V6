@@ -291,14 +291,20 @@ class NoiseBandPaper:
             logger.warning("Forward test %s %s failed: %s", TAG, NB_RULE, e)
 
 
+ST204 = "usdjpy_st20_4"   # ROUND4 prereg addendum 2: USDJPY H1 SuperTrend(20, 4), otherwise the live rule
+
+
 def build(orchestrator) -> list:
-    return [PaperLab(orchestrator), NoiseBandPaper(orchestrator)]
+    from jarvis.forward_tests.usdjpy_carry import USDJPYCarryForwardTest
+    return [PaperLab(orchestrator), NoiseBandPaper(orchestrator),
+            USDJPYCarryForwardTest(orchestrator, period=20, mult=4.0, name=f"lab_{ST204}", real=False)]
 
 
 def scoreboard(state_dir: str = STATE_DIR) -> List[Dict[str, Any]]:
     """Per rule: closed paper trades, summed and mean net %, t-stat (None below 2 trades)."""
     out = []
-    for rule in [*RULES, Rule(NB_RULE, NB_SYMBOL, "", NY, WEEK, "", NY, None, "")]:
+    for rule in [*RULES, Rule(NB_RULE, NB_SYMBOL, "", NY, WEEK, "", NY, None, ""),
+                 Rule(ST204, "USDJPY#", "BUY", NY, WEEK, "", NY, None, "")]:
         xs: List[float] = []
         try:
             with open(os.path.join(state_dir, f"lab_{rule.name}_shadow.jsonl"), encoding="utf-8") as f:

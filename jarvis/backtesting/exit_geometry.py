@@ -667,10 +667,11 @@ def _live_style_r(symbol: str, style: str, since: str) -> tuple:
     from jarvis.config.paths import resolve_db_path
     from jarvis.data.symbol_registry import resolve
     canon = str(resolve(symbol).canonical).upper()
+    from jarvis.analytics.performance import entry_stop_sql
     con = sqlite3.connect(f"file:{resolve_db_path('jarvis_history.db')}?mode=ro", uri=True)
     try:
         rows = con.execute(
-            "SELECT symbol, entry_price, sl, volume, realized_pnl, trade_style FROM executed_trades "
+            f"SELECT symbol, entry_price, {entry_stop_sql(con)}, volume, realized_pnl, trade_style FROM executed_trades "
             "WHERE closed_at IS NOT NULL AND realized_pnl IS NOT NULL AND closed_at >= ? "
             "AND COALESCE(execution_mode, '') != 'paper'", (str(since),)).fetchall()
     finally:

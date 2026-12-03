@@ -35,7 +35,8 @@ class ExposureManager:
     ):
         self.max_open_positions = max_open_positions
         self.base_max_symbol_positions = BASE_MAX_TRADES_PER_SYMBOL
-        self.hard_max_symbol_positions = HARD_MAX_TRADES_PER_SYMBOL
+        # risk.max_symbol_positions was loaded and never enforced; it may tighten the hard ceiling.
+        self.hard_max_symbol_positions = min(HARD_MAX_TRADES_PER_SYMBOL, max(1, int(max_symbol_positions)))
         self.max_symbol_positions = max_symbol_positions
         self.max_margin_utilization_pct = max_margin_utilization_pct
         self.max_notional_exposure_pct = max_notional_exposure_pct
@@ -73,6 +74,15 @@ class ExposureManager:
             total_risk_usd += pos_risk_usd
 
         return round(total_risk_usd, 2)
+
+    def _reserved_symbol_affordable(self, equity: float) -> bool:
+        """False when AUTO's last look at the reserved symbol found its minimum lot over the min-lot
+        ceiling at this equity (auto_style records that for a day)."""
+        import time
+        from jarvis.intelligence.auto_style import _UNAFFORDABLE, UNAFFORDABLE_TTL_S
+        now = time.time()
+        return not any(self.resolve_canonical(s) == RESERVED_SYMBOL and now - at < UNAFFORDABLE_TTL_S
+                       and equity <= eq + 1e-9 for (s, _st), (eq, at) in list(_UNAFFORDABLE.items()))
 
     def resolve_canonical(self, symbol: str) -> str:
         try:
@@ -227,25 +237,19 @@ class ExposureManager:
             if not is_derisked:
                 active_risk_positions.append(p)
 
-        # Adaptive portfolio risk & position limits for retail micro accounts constrained by 0.01 min lots
+        # The operator's settings are the limits. The account tiers used to raise them (10-12% open
+        # risk and 4 positions under $500); a tier may now only tighten: 2 positions under $250.
         effective_max_open_positions = self.max_open_positions
         effective_portfolio_risk_cap = self.max_portfolio_risk_pct
-        if account and account.equity > 0:
-            if account.equity < 250.0:
-                # Nano account tier ($50-$250): limit concurrent positions to 2 to prevent over-extension
-                effective_portfolio_risk_cap = max(self.max_portfolio_risk_pct, 12.0)
-                effective_max_open_positions = 2
-            elif account.equity < 500.0:
-                effective_portfolio_risk_cap = max(self.max_portfolio_risk_pct, 10.0)
-                effective_max_open_positions = max(self.max_open_positions, 4)
-            elif account.equity < 1000.0:
-                effective_portfolio_risk_cap = max(self.max_portfolio_risk_pct, 6.0)
-                effective_max_open_positions = max(self.max_open_positions, 4)
+        equity = float(account.equity) if account and account.equity > 0 else 0.0
+        if 0 < equity < 250.0:
+            effective_max_open_positions = min(self.max_open_positions, 2)
 
         max_total_ceiling = effective_max_open_positions + 2
         # Hold one slot for gold so a gold entry is never crowded out; once gold holds it, it is used.
+        # Not while the account cannot place gold at all: that slot only blocked the other symbols.
         reserve_note = ""
-        if target_canon != RESERVED_SYMBOL and not any(
+        if target_canon != RESERVED_SYMBOL and self._reserved_symbol_affordable(equity) and not any(
                 self.resolve_canonical(p.symbol) == RESERVED_SYMBOL for p in main_positions):
             effective_max_open_positions = max(1, effective_max_open_positions - 1)
             max_total_ceiling = max(1, max_total_ceiling - 1)
@@ -270,18 +274,14 @@ class ExposureManager:
         total_risk_usd = open_risk_usd + incoming_risk_usd
         if account and account.equity > 0:
             total_risk_pct = (total_risk_usd / account.equity) * 100.0
+            # A broker-minimum lot can exceed the portfolio budget on a small account. It may then
+            # use its symbol's min-lot ceiling, but only as the single position at risk.
+            if open_risk_usd <= 0:
+                from jarvis.risk.account_tier import min_lot_risk_cap
+                effective_portfolio_risk_cap = max(effective_portfolio_risk_cap, min_lot_risk_cap(account.equity, symbol)[1])
             max_acceptable_dollar_risk = (effective_portfolio_risk_cap / 100.0) * account.equity
-            if account.equity < 250.0:
-                effective_portfolio_risk_cap = max(self.max_portfolio_risk_pct, 12.0)
-                max_acceptable_dollar_risk = 12.0
-            elif account.equity < 500.0:
-                effective_portfolio_risk_cap = max(self.max_portfolio_risk_pct, 12.0)
-                max_acceptable_dollar_risk = 45.0
-            elif account.equity < 1000.0:
-                effective_portfolio_risk_cap = max(self.max_portfolio_risk_pct, 8.0)
-                max_acceptable_dollar_risk = 60.0
 
-            if total_risk_pct > effective_portfolio_risk_cap and total_risk_usd > max_acceptable_dollar_risk:
+            if total_risk_pct > effective_portfolio_risk_cap + 1e-9:
                 breaches.append(f"Portfolio Risk Budget exceeded ({total_risk_pct:.2f}% / ${total_risk_usd:.2f} > {effective_portfolio_risk_cap:.1f}% / ${max_acceptable_dollar_risk:.2f} max portfolio risk).")
 
         # 4. Margin Utilization & Notional Exposure

@@ -1635,7 +1635,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._post_action_place_pending_order(data)
             elif path == "/api/action/modify_pending_order":
                 self._post_action_modify_pending_order(data)
-            elif path in ("/api/action/manual_trade", "/api/action/place_order"):
+            elif path == "/api/action/manual_trade":
                 self._post_action_manual_trade(data)
             elif path in ("/api/action/news_refresh", "/api/news/refresh"):
                 self._post_action_news_refresh()

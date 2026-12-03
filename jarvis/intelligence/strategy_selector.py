@@ -45,19 +45,9 @@ class StrategySelector:
         r = regime.primary_regime
         style_key = str(style or getattr(context, "trade_style", "SWING") or "SWING").upper()
 
-        # 1. MICRO-ACCOUNT ADAPTIVE MODE (Active ONLY when Equity < $100.00)
-        if account_equity < 100.0:
-            return {
-                "MICRO_ACCOUNT_ADAPTIVE": 0.85,
-                "CHOCH_STRUCTURAL_REVERSAL": 0.05,
-                "BREAKOUT_EXPANSION": 0.05,
-                "LIQUIDITY_SWEEP_REVERSAL": 0.05,
-                "TREND_FOLLOWING": 0.00,
-                "TREND_PULLBACK": 0.00,
-                "RANGE_MEAN_REVERSION": 0.00
-            }
-
-        # 2. STANDARD INSTITUTIONAL MODE (Equity >= $100.00)
+        # One selection for every account size. Under $100 this used to return weight 0 for every
+        # trend and range strategy and 0.85 for "MICRO_ACCOUNT_ADAPTIVE", a name nothing implements,
+        # so an account that dipped to $99 after one loss lost almost all its candidates.
         # 2.1 Asset-Class Profile Identification
         symbol_name = ""
         asset_class = "UNKNOWN"

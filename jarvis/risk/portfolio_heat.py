@@ -68,16 +68,10 @@ class PortfolioHeatEngine:
         equity = account.equity
         balance = account.balance
 
-        # Adaptive micro-account scaling for heat calculation
+        # Heat is measured against the operator's limits (the account tiers used to raise them to
+        # 10% / 4 positions under $500, the same override ExposureManager had).
         effective_portfolio_risk_cap = self.max_portfolio_risk_pct
         effective_max_open_positions = self.max_open_positions
-        if equity > 0:
-            if equity < 500.0:
-                effective_portfolio_risk_cap = max(self.max_portfolio_risk_pct, 10.0)
-                effective_max_open_positions = max(self.max_open_positions, 4)
-            elif equity < 1000.0:
-                effective_portfolio_risk_cap = max(self.max_portfolio_risk_pct, 6.0)
-                effective_max_open_positions = max(self.max_open_positions, 4)
 
         # 1. Open Risk Component (Weight: 30%)
         # Open risk as % of equity compared to max portfolio risk

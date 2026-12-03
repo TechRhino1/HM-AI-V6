@@ -10,15 +10,15 @@ from tools.probability_layer_brier import compare
 
 
 def _old_bayes(cal, ml, wr, n):
-    """The inline code before 2026-11-30, verbatim in effect."""
+    """The inline code before 2026-11-30, except loss: it is 1 - the capped win probability since the
+    2026-12-04 audit (it was taken before the cap, so win + loss did not sum to 1)."""
     if wr is not None and 0 < wr < 1:
         post = (wr * cal) / (wr * cal + (1 - wr) * (1 - cal))
         cal = round(max(0.01, min(0.99, post)), 2)
     final = max(0.01, min(0.99, round(0.45 * cal + 0.55 * ml, 2)))
-    loss = round(1.0 - final, 2)
     if wr is not None and n >= 20 and final > wr + 0.05:
         final = wr + 0.05
-    return cal, final, loss
+    return cal, final, round(1.0 - final, 2)
 
 
 @pytest.mark.parametrize("cal,ml,wr,n", [(0.62, 0.55, 0.41, 120), (0.48, 0.70, 0.52, 15), (0.55, 0.5, None, 0),

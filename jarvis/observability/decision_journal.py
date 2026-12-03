@@ -153,6 +153,12 @@ def record(result: Dict[str, Any]) -> None:
             if _LAST.get(key) == verdict:
                 return
             _LAST[key] = verdict
+            try:  # shadow only (audit 2026-12-04): nothing ranks or gates on it
+                from jarvis.analytics.performance import realistic_ev_r
+                row["ev_realistic"] = realistic_ev_r(row["win_prob"], row["style"])
+            except Exception as e:
+                row["ev_realistic"] = None
+                logger.debug("realistic EV unavailable: %s", e)
             os.makedirs(_dir(), exist_ok=True)
             row["ts"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             path = os.path.join(_dir(), time.strftime("decisions_%Y%m%d.jsonl", time.gmtime()))

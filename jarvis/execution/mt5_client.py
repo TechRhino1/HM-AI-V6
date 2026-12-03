@@ -313,6 +313,9 @@ class MT5Client:
                         "volume_step": float(getattr(sym_info, "volume_step", 0.01) or 0.01),
                     })
                     self._symbol_spec_cache[resolved] = (now_ts, dict(spec_dict))
+                    # Shared with the callers that have no client (open-risk totals, live R).
+                    from jarvis.data.symbol_registry import LIVE_SPECS, resolve as _resolve_spec
+                    LIVE_SPECS[_resolve_spec(symbol).canonical] = dict(spec_dict)
                     return spec_dict
         except Exception as e:
             logger.warning(f"Failed to fetch MT5 symbol info for {resolved}: {e}")
@@ -1114,6 +1117,10 @@ class MT5Client:
         resolved = self.resolve_symbol_name(symbol) if symbol else None
         with self._lock:
             orders = mt5.orders_get(symbol=resolved) if resolved else mt5.orders_get()
+            # None is an MT5 error; "no orders" is an empty tuple. Reading a failed lookup as "nothing
+            # pending" let the stacking and duplicate-order guards pass (last_error 1 = success).
+            if orders is None and (mt5.last_error() or (1,))[0] != 1:
+                raise RuntimeError(f"MT5 orders_get failed: {mt5.last_error()}")
         if not orders:
             if symbol is None:
                 self._pending_orders_cache = (now_ts, [])

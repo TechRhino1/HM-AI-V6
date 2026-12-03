@@ -363,11 +363,17 @@ def get_pip_size(symbol: str) -> float:
 def get_max_spread(symbol: str) -> float:
     return resolve(symbol).max_spread_pips
 
+# Last spec the broker reported per canonical symbol (MT5Client.get_symbol_trading_spec writes it).
+LIVE_SPECS: Dict[str, Dict[str, Any]] = {}
+
+
 def get_dollar_risk_per_price_unit(symbol: str, symbol_info: Optional[Dict[str, Any]] = None) -> float:
     """
     Returns the dollar risk per price unit move for 1.0 standard lot.
-    Uses MT5 symbol info if available, otherwise falls back to SymbolSpec.
+    Uses MT5 symbol info if available (the caller's, else the last one the broker reported),
+    otherwise falls back to SymbolSpec: the registry is static and was 7-23% off on GER40/UK100.
     """
+    symbol_info = symbol_info or LIVE_SPECS.get(resolve(symbol).canonical)
     if symbol_info:
         tick_val = symbol_info.get("trade_tick_value") or symbol_info.get("tick_value")
         tick_sz = symbol_info.get("trade_tick_size") or symbol_info.get("tick_size") or symbol_info.get("point")

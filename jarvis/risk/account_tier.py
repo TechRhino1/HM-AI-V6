@@ -79,7 +79,23 @@ def min_lot_risk_cap(equity: float, symbol: str = "", trade_style: str = "") -> 
         if pct < gold_pct:
             pct = gold_pct
             usd = float(equity) * pct / 100.0
+    ov_pct = min_lot_override_pct(symbol)
+    if ov_pct > pct:
+        pct, usd = ov_pct, float(equity) * ov_pct / 100.0
     return usd, pct
+
+
+def min_lot_override_pct(symbol: str) -> float:
+    """The operator's wider min-lot ceiling for `symbol` (risk.min_lot_override_symbols), else 0.
+    Default ceiling: half the drawdown limit, so two stop-outs fit before the drawdown halt."""
+    risk = _risk_policy()
+    names = [str(s).upper() for s in (getattr(risk, "min_lot_override_symbols", None) or [])]
+    if not names or not symbol:
+        return 0.0
+    from jarvis.data.symbol_registry import resolve
+    if str(resolve(symbol).canonical).upper() not in names and str(symbol).upper() not in names:
+        return 0.0
+    return float(getattr(risk, "min_lot_override_max_risk_pct", 0.0) or 0.0) or float(risk.max_drawdown_pct) / 2.0
 
 
 def get_milestone_risk_budget(equity: float, symbol: str = "") -> tuple[float, float]:

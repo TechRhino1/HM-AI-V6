@@ -81,10 +81,13 @@ def supertrend_signal(df: pd.DataFrame, period: int = ST_PERIOD, mult: float = S
 
 
 class USDJPYCarryForwardTest:
-    def __init__(self, orchestrator, state_dir: str = STATE_DIR):
+    def __init__(self, orchestrator, state_dir: str = STATE_DIR, period: int = ST_PERIOD, mult: float = ST_MULT,
+                 name: str = "usdjpy_carry", real: bool = True):
         self.orch = orchestrator
-        self.state_path = os.path.join(state_dir, "usdjpy_carry_state.json")
-        self.journal_path = os.path.join(state_dir, "usdjpy_carry_shadow.jsonl")
+        # real=False is a paper-only variant (paper_lab): it journals and never reaches the order code.
+        self.period, self.mult, self.real = int(period), float(mult), bool(real)
+        self.state_path = os.path.join(state_dir, f"{name}_state.json")
+        self.journal_path = os.path.join(state_dir, f"{name}_shadow.jsonl")
         self._last_check = 0.0
         self.state = self._load()
 
@@ -142,13 +145,13 @@ class USDJPYCarryForwardTest:
 
     def _scan(self) -> None:
         df = self.orch.data_feed.fetch_rates(SYMBOL, timeframe="H1", num_bars=250, include_current_bar=False)
-        if df is None or len(df) < ST_PERIOD + 20 or "SYNTHETIC" in str(getattr(df, "attrs", {}).get("data_source", "")).upper():
+        if df is None or len(df) < self.period + 20 or "SYNTHETIC" in str(getattr(df, "attrs", {}).get("data_source", "")).upper():
             return
         bar = str(df["time"].iloc[-1] if "time" in df.columns else df.index[-1])
         if self.state.get("last_bar") == bar:
             return
         self.state["last_bar"] = bar
-        sig = supertrend_signal(df)
+        sig = supertrend_signal(df, self.period, self.mult)
         tick = self.orch.mt5_client.get_tick(SYMBOL)
         if not isinstance(tick, dict) or float(tick.get("age_s", 1e9)) > FRESH_TICK_S:
             return
@@ -198,6 +201,8 @@ class USDJPYCarryForwardTest:
             return None
 
     def _real_position(self):
+        if not self.real:  # a paper variant must not see, hold off for, or close the live rule's position
+            return None
         client = self.orch.mt5_client
         want = client.resolve_symbol_name(SYMBOL) if hasattr(client, "resolve_symbol_name") else SYMBOL
         for pos in client.get_open_positions() or []:
@@ -223,7 +228,7 @@ class USDJPYCarryForwardTest:
 
     def _real_entry(self, ask: float, stop: float) -> None:
         from jarvis.forward_tests.modes import real_allowed
-        if not real_allowed("usdjpy_carry")[0] or self._real_position() is not None or self._halted():
+        if not self.real or not real_allowed("usdjpy_carry")[0] or self._real_position() is not None or self._halted():
             return
         client = self.orch.mt5_client
         spec = client.get_symbol_trading_spec(SYMBOL) or {}

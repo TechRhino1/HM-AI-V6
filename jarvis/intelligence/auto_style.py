@@ -119,9 +119,12 @@ def live_allowed(c: Any, equity: float = 0.0) -> Optional[str]:
     bal = float(equity or 0.0)
     entry, sl = float(getattr(d, "entry_price", 0.0) or 0.0), float(getattr(d, "stop_loss", 0.0) or 0.0)
     if bal > 0 and entry > 0 and sl > 0:
-        from jarvis.data.symbol_registry import get_dollar_risk_per_price_unit
+        from jarvis.data.symbol_registry import LIVE_SPECS, get_dollar_risk_per_price_unit, resolve
         from jarvis.risk.account_tier import min_lot_risk_cap
-        risk = abs(entry - sl) * float(get_dollar_risk_per_price_unit(c.symbol) or 0.0) * 0.01
+        # The broker's own minimum lot: it is 0.1 on the cash indices, so a hard-coded 0.01 called
+        # index styles affordable that the sizer then refused.
+        vol_min = float((LIVE_SPECS.get(resolve(c.symbol).canonical) or {}).get("volume_min") or 0.01)
+        risk = abs(entry - sl) * float(get_dollar_risk_per_price_unit(c.symbol) or 0.0) * vol_min
         if risk > min_lot_risk_cap(bal, c.symbol, style)[0] + 1e-9:
             _UNAFFORDABLE[(sym, norm)] = (bal, time.time())
             return "unaffordable"
@@ -207,8 +210,9 @@ class AutoStyleSelector:
         from jarvis.config.paths import resolve_db_path
         con = sqlite3.connect(f"file:{resolve_db_path('jarvis_history.db')}?mode=ro", uri=True)
         try:
-            by_ticket = {int(t): (str(m or "").lower(), p, v) for t, m, p, v in con.execute(
-                "SELECT ticket, execution_mode, realized_pnl, volume FROM executed_trades "
+            from jarvis.analytics.performance import entry_stop_sql
+            by_ticket = {int(t): (str(m or "").lower(), p, v, s) for t, m, p, v, s in con.execute(
+                f"SELECT ticket, execution_mode, realized_pnl, volume, {entry_stop_sql(con)} FROM executed_trades "
                 "WHERE ticket IS NOT NULL AND COALESCE(regime, '') <> 'FORWARD_TEST'").fetchall()}
         finally:
             con.close()
@@ -218,7 +222,7 @@ class AutoStyleSelector:
             if j is None or j[0] != self._mode:
                 continue
             out.append(dict(r, realized_pnl=j[1] if j[1] is not None else r.get("pnl"),
-                            volume=j[2] if j[2] else r.get("lots")))
+                            volume=j[2] if j[2] else r.get("lots"), sl=j[3] or r.get("sl")))
         return out
 
     def choose(self, symbol: str, candidates: List[Any],

@@ -56,7 +56,7 @@ class PositionSizer:
             (symbol_info.get("name") or symbol_info.get("symbol") or symbol_info.get("canonical") or "")
             if symbol_info else ""
         ).upper()
-        is_high_vol = any(x in sym_name for x in ["XAU", "GOLD", "BTC", "OIL", "US30", "NAS100"])
+        is_high_vol = any(x in sym_name for x in ["XAU", "GOLD", "BTC", "OIL", "US30", "NAS100", "US100"])  # US100Cash# is the broker's NAS100
         if is_high_vol:
             risk_pct *= 0.92  # Was 0.85 — high-vol assets penalized too harshly
 

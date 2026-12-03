@@ -43,6 +43,14 @@ def trframe(ranges, price=100.0, vol=1000.0):
                          "close": c, "volume": vol})
 
 
+def wilder(trs, period=14):
+    """Reference for the reported `atr` (Wilder-smoothed since the 2026-12-04 audit). TR[0] is NaN: skipped."""
+    a = None
+    for x in trs[1:]:
+        a = x if a is None else a + (x - a) / period
+    return a
+
+
 def seg(n=60, k=45, a=0.2, b=2.0):
     """`a` for the first k bars, then `b` — a clean volatility step."""
     return trframe([a] * k + [b] * (n - k))
@@ -121,8 +129,8 @@ class TestTrueRange:
         df.loc[45:, "high"] = df.loc[45:, "close"] + 0.1
         df.loc[45:, "low"] = df.loc[45:, "close"] - 0.1
         r = run(df)
-        # last 14 bars all gap 10 points -> TR = 10.1, not 0.2
-        assert r.atr == pytest.approx(10.1, abs=1e-6)
+        # the last 15 bars all gap 10 points -> TR = 10.1, not 0.2
+        assert r.atr == pytest.approx(wilder([0.2] * 45 + [10.1] * 15), abs=1e-4) and r.atr > 5.0
 
     def test_the_first_bar_contributes_no_true_range(self):
         """TR[0] is NaN (close.shift(1) is NaN and np.maximum propagates it),
@@ -132,16 +140,12 @@ class TestTrueRange:
         assert r.atr == pytest.approx(1.0, abs=1e-6)
 
     def test_min_periods_one_means_a_partial_window_is_averaged(self):
-        """With atr_period=14 on a 20-bar frame the last value is a full window;
-        with atr_period=40 it is a 20-bar average. Distinct when TR varies."""
+        """A frame shorter than the period still reports an ATR, and the period changes it."""
         ranges = [1.0] * 10 + [4.0] * 10
-        # atr_period=14 -> window [6..19] = 4x1.0 + 10x4.0 = 44/14
         a = VolatilityEngine(atr_period=14).analyze_volatility(trframe(ranges))
-        # atr_period=40 -> window [0..19], but TR[0] is NaN, so 19 values:
-        #                  9x1.0 + 10x4.0 = 49/19 (NOT 50/20)
         b = VolatilityEngine(atr_period=40).analyze_volatility(trframe(ranges))
-        assert a.atr == pytest.approx(44.0 / 14.0, abs=1e-4)
-        assert b.atr == pytest.approx(49.0 / 19.0, abs=1e-4)
+        assert a.atr == pytest.approx(wilder(ranges, 14), abs=1e-4)
+        assert b.atr == pytest.approx(wilder(ranges, 40), abs=1e-4) and b.atr < a.atr
 
     def test_atr_period_is_configurable(self):
         assert VolatilityEngine(atr_period=7).atr_period == 7
@@ -150,8 +154,9 @@ class TestTrueRange:
 class TestAtr:
     def test_atr_matches_the_last_fourteen_true_ranges(self):
         ranges = [0.2] * 46 + [0.2 * (i + 1) for i in range(14)]
-        manual = float(np.mean(ranges[-14:]))
-        assert run(trframe(ranges)).atr == pytest.approx(manual, abs=1e-4)
+        # Wilder, the series signal_scan.compute_atr builds, not the mean of the last 14 true ranges
+        assert run(trframe(ranges)).atr == pytest.approx(wilder(ranges), abs=1e-4)
+        assert run(trframe(ranges)).atr < float(np.mean(ranges[-14:]))
 
     def test_atr_percent_is_atr_over_price_in_percent(self):
         r = run(RISING60)
@@ -247,11 +252,11 @@ class TestStates:
         current ATR is one of its own samples. Once a new regime makes up the
         majority of the last 100 bars it becomes the baseline and the engine
         goes quiet again — a market that has been violent for 45 of the last 60
-        bars reads NORMAL, with the same ATR as one that reads EXTREME."""
+        bars reads NORMAL, with a higher ATR than one that reads EXTREME."""
         assert run(seg(k=45, a=0.2, b=1.0)).state == "EXTREME"
         quiet_again = run(seg(k=15, a=0.2, b=1.0))
         assert quiet_again.state == "NORMAL"
-        assert quiet_again.atr == run(seg(k=45, a=0.2, b=1.0)).atr
+        assert quiet_again.atr > run(seg(k=45, a=0.2, b=1.0)).atr
         # the state tracks how much of the window is still "old"
         assert run(seg(k=25, a=0.2, b=1.0)).state == "EXPANSION"
         assert run(seg(k=35, a=0.2, b=1.0)).state == "EXTREME"

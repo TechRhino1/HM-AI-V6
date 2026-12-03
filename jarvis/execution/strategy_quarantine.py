@@ -157,9 +157,10 @@ def _load_full(
         try:
             # Older ledgers have no volume column: select NULL there (price R fallback).
             has_volume = any(c[1] == "volume" for c in conn.execute("PRAGMA table_info(executed_trades)"))
+            from jarvis.analytics.performance import entry_stop_sql
             rows = conn.execute(
                 f"""
-                SELECT symbol, action, entry_price, exit_price, sl, tp,
+                SELECT symbol, action, entry_price, exit_price, {entry_stop_sql(conn)}, tp,
                        realized_pnl, features_json, {'volume' if has_volume else 'NULL'}
                 FROM executed_trades
                 WHERE lower(execution_mode) = ?

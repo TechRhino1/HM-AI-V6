@@ -78,6 +78,8 @@ logger = logging.getLogger("JARVIS_PositionMonitor")
 # ─── Constants ─────────────────────────────────────────────────────────────────
 MONITOR_INTERVAL_SEC      = 2.0    # Monitor loop tick rate
 CONTEXT_CACHE_TTL_SEC     = 10.0   # Re-fetch market context every 10s per symbol
+# shortcut: a fixed 5 min (30 missed refreshes) for every style; make it per-timeframe if scalps return.
+STALE_CONTEXT_MAX_SEC     = 300.0
 EMERGENCY_SL_ATR_MULT     = 1.8    # Auto-SL for manual trades: 1.8× ATR from entry
 DANGEROUS_SL_ATR_MULT     = 3.5    # SL wider than 3.5× ATR → tighten to 2.0× ATR
 
@@ -3174,14 +3176,21 @@ class PositionMonitorEngine:
             with self._ctx_lock:
                 self._ctx_cache[canon] = (ctx, now)
                 self._ctx_cache[symbol] = (ctx, now)
+            self.__dict__.setdefault("_ctx_fail_warned", set()).discard(canon)
             return ctx
         except Exception as e:
-            logger.debug(f"Context fetch failed for {symbol} ({canon}): {e}")
             with self._ctx_lock:
                 cached = self._ctx_cache.get(canon) or self._ctx_cache.get(symbol)
-                if cached:
-                    return cached[0]
-            return None
+            # The last context is served only while it is recent. It was returned however old it was,
+            # at DEBUG, so trailing and time exits ran on a market picture that had stopped updating.
+            # Without one the caller skips discretionary management; the broker-side stop still holds.
+            usable = bool(cached) and (now - cached[1]) < STALE_CONTEXT_MAX_SEC
+            warned = self.__dict__.setdefault("_ctx_fail_warned", set())
+            if canon not in warned:  # once per outage, not every 10 s
+                warned.add(canon)
+                logger.warning("Context refresh failed for %s (%s): %s. Managing on the last context for up "
+                               "to %ds, then on the broker stop only.", symbol, canon, e, int(STALE_CONTEXT_MAX_SEC))
+            return cached[0] if usable else None
 
     def _get_cached_regime(self, symbol: str) -> Optional[Any]:
         """Get the last known regime from state manager decisions."""

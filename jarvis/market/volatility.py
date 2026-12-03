@@ -94,8 +94,11 @@ class VolatilityEngine:
 
         # True Range & ATR
         tr = np.maximum(high - low, np.maximum(np.abs(high - close_prev), np.abs(low - close_prev)))
+        # The reported ATR is Wilder-smoothed, the series signal_scan.compute_atr builds: the stop and
+        # trail multipliers were calibrated on it. The regime ratio, spike check and momentum below stay
+        # on the simple mean their thresholds were set on (Wilder reacts slower and would flag less).
         atr_series = tr.rolling(window=self.atr_period, min_periods=1).mean()
-        current_atr = float(atr_series.iloc[-1])
+        current_atr = float(tr.ewm(alpha=1.0 / self.atr_period, adjust=False, min_periods=1).mean().iloc[-1])
         current_price = float(close.iloc[-1])
         atr_pct = (current_atr / (current_price + 1e-9)) * 100.0
 
@@ -113,8 +116,9 @@ class VolatilityEngine:
         current_gk = float(gk_series.iloc[-1])
 
         # Historical baseline comparisons
-        atr_historical_median = float(atr_series.tail(100).median()) if len(atr_series) >= 20 else current_atr
-        atr_vol_ratio = current_atr / (atr_historical_median + 1e-9)
+        simple_atr = float(atr_series.iloc[-1])
+        atr_historical_median = float(atr_series.tail(100).median()) if len(atr_series) >= 20 else simple_atr
+        atr_vol_ratio = simple_atr / (atr_historical_median + 1e-9)
 
         gk_historical_median = float(gk_series.tail(100).median()) if len(gk_series) >= 20 else current_gk
         gk_vol_ratio = current_gk / (gk_historical_median + 1e-9) if gk_historical_median > 0 else 1.0

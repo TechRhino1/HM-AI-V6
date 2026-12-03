@@ -116,7 +116,9 @@ def test_shipped_config_is_auto_without_the_gold_scalp_override():
     from jarvis.config.settings import JarvisConfig
     cfg = JarvisConfig.load()
     assert cfg.trading.trade_style == "AUTO"
-    assert not [x for x in cfg.gates.deployment_overrides if x["symbol"] == "XAUUSD"]
+    # Gold cells of other styles are the operator's demo overrides (2026-12-03); SCALP stays out.
+    assert not [x for x in cfg.gates.deployment_overrides
+                if x["symbol"] == "XAUUSD" and "SCALP" in str(x.get("style", "")).upper()]
     assert "live" not in cfg.trading.forward_test_modes
 
 

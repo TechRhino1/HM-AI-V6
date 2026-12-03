@@ -38,6 +38,9 @@ MAX_REAL_OPEN = 3
 CHECK_SEC = 300.0
 FRESH_TICK_S = 120.0
 PENDING_MAX_H = 36.0
+# Paper only, journalled beside the market fill (reports/LOWTF_RESEARCH_2026-12-02.md, next step 2):
+# a buy limit ALT_K x ATR14(M5) under the ask for ALT_BARS M5 bars, then a market entry.
+ALT_K, ALT_BARS = 0.5, 6
 
 # Symbol-customized protective stops validated with intrabar lows on 15y XM history.
 SYMBOL_STOPS: Dict[str, float] = {
@@ -115,6 +118,7 @@ class IndexIBSForwardTest:
                     self._check_stop(sym)
                     self._scan(sym)
                     self._act(sym)
+                    self._alt_fill(sym)
                 except Exception as e:  # noqa: BLE001
                     logger.warning("%s %s: %s", TAG, sym, e)
             self._save()
@@ -171,6 +175,7 @@ class IndexIBSForwardTest:
                 "entry_ask": ask, "entry_utc": now.isoformat(), "entry_bar": p["bar"],
                 "stop_pct": stop_pct, "stop_px": stop_px,
             }
+            self._alt_arm(sym, ask, float(tick["bid"]))
             self._real_entry(sym, ask, stop_px)
         else:
             o = self.state["open"].get(sym)
@@ -178,6 +183,43 @@ class IndexIBSForwardTest:
                 self._close_shadow(sym, o, float(tick["bid"]), now, exit_bar=p["bar"], stopped=False)
             self._real_exit(sym, reason=f"{TAG}_IBS_EXIT")
         self.state["pending"].pop(sym, None)
+
+    def _m5(self, sym: str, n: int) -> Optional[pd.DataFrame]:
+        df = self.orch.data_feed.fetch_rates(sym, timeframe="M5", num_bars=n, include_current_bar=False)
+        if df is None or not len(df) or "SYNTHETIC" in str(getattr(df, "attrs", {}).get("data_source", "")).upper():
+            return None
+        return df.assign(_t=[str(x) for x in (df["time"] if "time" in df.columns else df.index)])
+
+    def _alt_arm(self, sym: str, ask: float, bid: float) -> None:
+        """Paper only: note the limit-then-chase price beside the market fill. Nothing is ordered."""
+        try:
+            from jarvis.backtesting.signal_scan import compute_atr
+            df = self._m5(sym, 60)
+            if df is None or len(df) < 20:
+                return
+            self.state["open"][sym].update(alt_limit=ask - ALT_K * float(compute_atr(df).iloc[-1]),
+                                           alt_spread=ask - bid, alt_bar0=df["_t"].iloc[-1])
+        except Exception as e:  # noqa: BLE001  the paper note must never block the entry
+            logger.warning("%s %s limit-then-chase note failed: %s", TAG, sym, e)
+
+    def _alt_fill(self, sym: str) -> None:
+        """Resolve the paper limit once ALT_BARS M5 bars after the entry bar are complete."""
+        o = self.state["open"].get(sym)
+        if not o or "alt_limit" not in o or "alt_entry" in o:
+            return
+        df = self._m5(sym, ALT_BARS + 14)
+        if df is None:
+            return
+        if df["_t"].iloc[0] > o["alt_bar0"]:        # the window is older than the bars on hand: unmeasured
+            o["alt_entry"] = None
+            return
+        # The bar forming at entry is skipped (part of it is before the order), so fills are not flattered.
+        w = df[df["_t"] > o["alt_bar0"]].iloc[1:ALT_BARS + 1]
+        if len(w) < ALT_BARS:
+            return
+        spread, limit = float(o["alt_spread"]), float(o["alt_limit"])
+        o["alt_filled"] = bool(float(w["low"].astype(float).min()) + spread <= limit)   # bars are bid prices
+        o["alt_entry"] = limit if o["alt_filled"] else float(w["close"].astype(float).iloc[-1]) + spread
 
     def _close_shadow(self, sym: str, o: Dict[str, Any], bid: float, now: datetime,
                       exit_bar: str, stopped: bool) -> None:
@@ -190,6 +232,7 @@ class IndexIBSForwardTest:
             "symbol": sym, "entry_utc": o["entry_utc"], "exit_utc": now.isoformat(),
             "entry_ask": o["entry_ask"], "exit_bid": bid, "entry_bar": o["entry_bar"],
             "exit_bar": exit_bar, "stopped": stopped, "stop_px": o.get("stop_px"),
+            "alt_entry": o.get("alt_entry"), "alt_filled": o.get("alt_filled"),
             **shadow_result(o["entry_ask"], bid, nights, sl),
         })
 

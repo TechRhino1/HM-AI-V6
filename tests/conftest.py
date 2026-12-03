@@ -306,6 +306,13 @@ def _code_default_strategy_modes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_leaked_broker_specs():
+    """A spec one test read through a mocked MT5 must not price the next test's money maths."""
+    from jarvis.data.symbol_registry import LIVE_SPECS
+    LIVE_SPECS.clear()
+
+
+@pytest.fixture(autouse=True)
 def _legacy_exit_mode_unless_asked(monkeypatch):
     """config/settings.json runs live on the institutional lock; tests assert the code default (legacy)
     unless they select the lock themselves (exit_policy.institutional_lock)."""

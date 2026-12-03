@@ -49,3 +49,47 @@ acted on within 3 minutes is skipped.
 
 This symbol was picked after seeing Round 5 (the 5-index book failed; NAS100 alone was +46%), so its history
 counts for nothing. Same verdict rule and dates as above, on the forward journal only.
+
+## Addendum 2 (2026-12-04, before any live row): usdjpy_st20_4
+
+Named as "the one variant worth a shadow run" in reports/STYLE_REDESIGN_RESULTS_2026-12-02.md. It did not pass
+there (holdout −0.30), and it was picked after seeing that history, so the history counts for nothing.
+
+Rule: the live USDJPY rule (`jarvis/forward_tests/usdjpy_carry.py`: H1 SuperTrend, long only, band ratchet
+stop, stop to entry at +1R) with period 20 and multiplier 4 instead of 10 and 3. Nothing else differs. Paper
+only: built with `real=False`, which returns before any order code. Journal
+`data/forward_tests/lab_usdjpy_st20_4_shadow.jsonl`. Same verdict rule and dates as above.
+
+## Addendum 3 (2026-12-04, before any live row): IBS limit-then-chase fill
+
+From reports/LOWTF_RESEARCH_2026-12-02.md, next step 2. It failed the holdout there at every setting, and its
+backtest fills were on touch, so this is a measurement of the fill, not a rule that passed.
+
+At every IBS shadow entry (US500, US100, UK100, GER40) the journal row also records `alt_entry`:
+- limit = entry ask − 0.5 × Wilder ATR14 of completed M5 bars;
+- window = the 6 completed M5 bars after the bar that was forming at entry (that bar is skipped);
+- filled at the limit if any window bar's bid low + the entry spread ≤ the limit (`alt_filled` true);
+- otherwise the window's last bid close + the entry spread (the "chase").
+The exit is the live rule's exit. `alt_entry` is empty when the trade closed or the engine was down before
+the window completed.
+
+Read once after 60 resolved signals: mean of (entry_ask − alt_entry) / entry_ask, with a t-stat. It changes
+the live fill only with t ≥ 2.0 and an operator decision. Nothing switches itself.
+
+## Scalping screen (2026-12-04): nothing new is registered
+
+Screen fixed before the search: the published gross edge per trade must be at least 3 × the measured XM
+spread (US100 0.71 bp, gold 0.71 bp, US30 0.78 bp, USDJPY 0.87 bp, US500 and GER40 0.88 bp, EURUSD 1.02 bp,
+BTC 2.64 bp, ETH 12 bp; snapshot 2026-12-03).
+
+| Rule | Source | Published gross edge | Needed | Result |
+|---|---|---|---|---|
+| Overnight drift, S&P 500 futures | NY Fed Staff Report 917 | 1.48 bp a day | 2.6 bp | fails the screen |
+| VWAP trend, QQQ | Zarattini & Aziz 2023 (SSRN 4631351) | per trade not published; turnover about 2,100% in an independent replication, which did not reproduce the result | — | dropped: XM index CFDs have no real volume, so VWAP cannot be computed from real data |
+| Long-only gold trend with ATR stops | arXiv 2511.08571 | 6.0 bp gain per active day; its own cost table turns negative at 1.5 × 0.7 bp | — | dropped: multi-day long gold pays XM's swap; about 40 gold trend variants already failed here |
+| BTC / ETH session reversal | J. Risk Financial Manag. 19(9) 692 | not read (the page refused the fetch) | 7.9 bp / 36 bp | not built: no rule is registered from a paper that was not read |
+| Intraday momentum, FTSE / EuroStoxx futures | Gao, Han, Li, Zhou | same family as the half-hour rule that tested negative here (t −2.15) | — | already rejected |
+
+Already tested and rejected on this account's data, so not eligible: opening-range breakout, first-hour
+continuation, London 4pm fix reversal, crypto 08:00 reversal, noise-band momentum (5-index book), turn of the
+month, pre-FOMC, month-end FX, gold PM fix, M5 Bollinger/trend scalps.

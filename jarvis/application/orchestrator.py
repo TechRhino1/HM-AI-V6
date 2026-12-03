@@ -1011,7 +1011,7 @@ class JarvisOrchestrator:
         stamped calibration profile. Pooled per symbol, a SCALP cell drifting was hidden by DAY."""
         try:
             import sqlite3
-            from jarvis.analytics.performance import net_r_multiple
+            from jarvis.analytics.performance import entry_stop_sql, net_r_multiple
             from jarvis.backtesting import exit_geometry as _eg
             from jarvis.config.paths import resolve_db_path
             from jarvis.data.symbol_registry import resolve as _resolve
@@ -1020,7 +1020,8 @@ class JarvisOrchestrator:
             con = sqlite3.connect(f"file:{resolve_db_path('jarvis_history.db')}?mode=ro", uri=True, timeout=5.0)
             try:
                 rows = con.execute(
-                    "SELECT symbol, trade_style, entry_price, sl, volume, realized_pnl FROM executed_trades "
+                    f"SELECT symbol, trade_style, entry_price, {entry_stop_sql(con)}, volume, realized_pnl "
+                    "FROM executed_trades "
                     "WHERE closed_at IS NOT NULL AND realized_pnl IS NOT NULL AND lower(execution_mode) = ? "
                     "AND COALESCE(regime, '') <> 'FORWARD_TEST' ORDER BY closed_at, id", (str(self.mode).lower(),)
                 ).fetchall()
@@ -2467,7 +2468,7 @@ class JarvisOrchestrator:
         # they are. No new MT5 call here (a terminal that is down would hold
         # the GIL); `context.live_spread_pips` comes from the frames we already
         # fetched.
-        logger.info(
+        logger.debug(
             "Spread measurement %s [%s]: live=%s pips, registry_typical=%s pips "
             "(live value drives the spread gate when present).",
             symbol, active_trade_style,
@@ -2624,7 +2625,8 @@ class JarvisOrchestrator:
             MIN_CONFIDENCE = 0.50
         else:
             MIN_CONFIDENCE = 0.52
-        
+        decision.min_confidence = MIN_CONFIDENCE  # dispatch re-checks it when the arbiter promotes a WAIT
+
         # The calibrated policy, when it is the authority, replaces the legacy
         # stack outright -- including the blunt MIN_CONFIDENCE floor, whose job
         # the profile's out-of-sample-calibrated min_score now does with
@@ -2930,6 +2932,10 @@ class JarvisOrchestrator:
             _premium_offwindow_elite, gov_sym_dir, _conflict, is_exec_style_match,
             strategy=getattr(decision, "strategy", None),
         )
+        # No measured ATR: the level builders fall back to 0.5% of price, a made-up value. That may
+        # draw the radar, but it must not price a real stop (no synthetic market values).
+        if not float(getattr(getattr(context, "volatility", None), "atr", 0.0) or 0.0) > 0:
+            decision.dispatch_vetoes.append("ATR_UNAVAILABLE")
         return sym_info, auth_res, canonical_sym, style_cd
 
     def _cycle_execute(
@@ -3263,8 +3269,11 @@ class JarvisOrchestrator:
                     _dj.record_attempt(_trace)
                     continue
                 _trace.add("EXEC_READY", "PASS")
+                # The per-asset floor the cycle applied (0.45-0.52), not the flat 0.45: a promoted WAIT
+                # used to come back under a lower bar than the one that had just refused it.
                 _hole = _promotion_hole(candidate.decision_obj, d_action, practice_floor(
-                    self.mode, candidate.risk_reward_ratio, _CONFIDENCE_FLOOR))
+                    self.mode, candidate.risk_reward_ratio,
+                    max(_CONFIDENCE_FLOOR, float(getattr(candidate.decision_obj, "min_confidence", 0.0) or 0.0))))
                 if _hole:
                     from jarvis.config.settings import SETTINGS as _S
                     if _S.gates.promotion_hole_mode == "enforce":
@@ -3377,6 +3386,11 @@ class JarvisOrchestrator:
                 _trace.add("UNSPLIT_RR_GATE", "PASS")
 
                 cur_spread = ctx.volatility.current_spread_pips if ctx and hasattr(ctx, "volatility") else _spec.typical_spread_pips
+                # The context spread comes from the last closed bar; a spread that widened since then
+                # only shows in the live quote. Take the wider of the two (can only tighten the gate).
+                _tick = self.mt5_client.get_tick(sym) if hasattr(self.mt5_client, "get_tick") else None
+                if isinstance(_tick, dict) and _tick.get("ask", 0) > _tick.get("bid", 0) > 0 and _spec.pip_size > 0:
+                    cur_spread = max(cur_spread, (_tick["ask"] - _tick["bid"]) / _spec.pip_size)
 
                 decision.decision = "EXECUTE"
 
@@ -3466,22 +3480,26 @@ class JarvisOrchestrator:
                     logger.info(f"Arbiter skipping {canonical_sym}: execution already in progress.")
                     _trace.reject("IN_PROCESS_LOCK", "execution already in progress")
                     _dj.record_attempt(_trace)
+                    decision.decision = d_action  # not sent: do not leave EXECUTE on the radar
                     continue
                 if (len(active_sym_positions) + len(active_sym_pending)) >= 2:
                     logger.info(f"Arbiter skipping {canonical_sym}: max symbol limit reached ({len(active_sym_positions)} pos, {len(active_sym_pending)} pending).")
                     _trace.reject("HARD_SYMBOL_LIMIT", f"{len(active_sym_positions)} pos + {len(active_sym_pending)} pending",
                                   value=len(active_sym_positions) + len(active_sym_pending), threshold=2)
                     _dj.record_attempt(_trace)
+                    decision.decision = d_action
                     continue
                 if len(active_sym_pending) >= 1:
                     logger.info(f"Arbiter skipping {canonical_sym}: pending order already resting.")
                     _trace.reject("PENDING_ORDER_EXISTS", "pending order already resting")
                     _dj.record_attempt(_trace)
+                    decision.decision = d_action
                     continue
                 if cooldown_active:  # applies with a position open too; a flip clears it above
                     logger.info(f"Arbiter skipping {canonical_sym}: cooldown active.")
                     _trace.reject("COOLDOWN_GUARD", "same-symbol cooldown active")
                     _dj.record_attempt(_trace)
+                    decision.decision = d_action
                     continue
                 _trace.add("SLOT_LIMITS", "PASS")
 
@@ -3501,13 +3519,13 @@ class JarvisOrchestrator:
                         logger.info(f"📰 Arbiter selection {candidate.symbol} blocked by NEWS_BLACKOUT pre-trade gate.")
                         _trace.reject("NEWS_BLACKOUT", "high-impact news window")
                         _dj.record_attempt(_trace)
+                        decision.decision = d_action
                         continue
                     _trace.add("NEWS_BLACKOUT", "PASS")
                     decision.execution_authorized = True
+                    # The sizer's lots stand: it already applies the tier lot cap, and only to large
+                    # contracts. Re-applying it here cut crypto/index lots the sizer had sized on purpose.
                     lots = auth_res.get("lots", 0.01)
-                    if account:
-                        _min_vol = float((sym_info or {}).get("volume_min", 0.01) or 0.01)
-                        lots = min(lots, max(_min_vol, get_max_lot_cap(account.equity, canonical_sym)))
 
                     risk_dist = abs(decision.entry_price - decision.stop_loss)
                     tick_v = float(sym_info.get("trade_tick_value", 1.0) or 1.0)

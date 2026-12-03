@@ -502,7 +502,11 @@ class ExecutionEngine:
 
             # Adjust lot size down if widening the SL would breach the risk budget
 
-            account_equity = self.state_manager.account.equity if self.state_manager.account else 10000.0
+            # Unknown equity fails closed: the old $10,000 stand-in judged the min-lot ceiling as if
+            # the account were 20-100x its size.
+            account_equity = float(getattr(self.state_manager.account, "equity", 0.0) or 0.0)
+            if account_equity <= 0:
+                return {"status": "BLOCKED", "reason": "Account equity unknown; cannot size the order"}
 
             from jarvis.config.settings import SETTINGS
 
@@ -601,7 +605,10 @@ class ExecutionEngine:
         _acct = getattr(self.state_manager, "account", None)
         _equity = float(getattr(_acct, "equity", 0.0) or 0.0) if _acct else 0.0
         _max_pct = float(getattr(_RISK_SETTINGS.risk, "max_risk_per_trade_pct", 0.0) or 0.0)
-        if _equity > 0 and _max_pct > 0:
+        if _equity <= 0:
+            # No account snapshot: the ceiling below cannot be checked, so nothing is sent.
+            return {"status": "BLOCKED", "reason": "Account equity unknown; risk ceiling cannot be checked"}
+        if _max_pct > 0:
             _vol_min = float(sym_spec.get("volume_min", 0.01) or 0.01)
             _vol_step = float(sym_spec.get("volume_step", 0.01) or 0.01)
             _risk_usd = executable_sl_dist * dollar_risk_per_price_unit * float(lots)
