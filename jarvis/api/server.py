@@ -1301,6 +1301,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
             latest_decisions = getattr(self.state_manager, "latest_decisions", {}) or {}
 
+            from jarvis.forward_tests.modes import order_status
+            _orders = order_status()
             symbols_data = []
             for sym_name, spec in _REGISTRY.items():
                 is_enabled = sym_name in active_symbols
@@ -1388,6 +1390,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     "canonical": spec.canonical,
                     "asset_class": spec.asset_class,
                     "is_enabled": is_enabled,
+                    "orders": _orders(spec.canonical, is_enabled),
                     "is_open": is_open,
                     "session_name": session_name,
                     "bid": bid,

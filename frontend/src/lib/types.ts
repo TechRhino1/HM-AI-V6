@@ -53,6 +53,8 @@ export interface SymbolIntel {
   tick_value?: number; tick_size?: number; volume_min?: number; volume_step?: number; volume_max?: number;
   bias: string; decision: string; regime: string; strategy: string; win_prob: number; confluence_score: number;
   confluence_tier: string; grade: string; risk_reward_ratio: number; ev: number; suggestion: string; suggestion_type: string;
+  /** Can real orders be sent on this symbol now: through which routes, and why not for the rest. */
+  orders?: { real: boolean; via: string[]; why: string[] };
 }
 
 export interface AutoTuneDetail { symbol: string; status: "ACTIVATED" | "DEACTIVATED"; reason: string; edge_r?: number; n?: number }

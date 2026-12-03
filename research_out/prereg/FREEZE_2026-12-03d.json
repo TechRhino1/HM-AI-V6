@@ -1,0 +1,23 @@
+{
+ "frozen_utc": "2026-12-03T11:05:36.827274+00:00",
+ "prereg": "reports/ROUND5_PREREG_2026-12-03.md",
+ "data_root": "D:\\HM_V5.0\\market_traded",
+ "code_sha256": {
+  "tools/research/round5.py": "30ef7c07048cf21284f996a787ce11999c882fffa6ab910fe5516514357d7cc2",
+  "tools/research/round3.py": "75ca09483a2a1ae831b210715334e36a5162227a41052b19c3064bf854ebde10",
+  "tools/research/replay.py": "30aff9cb9738a51b79e133e6a3250a29742d4e8f768408b3f0bfe8cfbd8293dc",
+  "tools/research/data.py": "988c69edaad125444fc1ad38e5e252c1961854b4b21dd83a6b82ca9a55c886e3",
+  "tools/research/stats.py": "4f2ba5aa7efa82e1c8ff1f6744db819df5a3c1b68b8e4cbbc4d5eef422577eba",
+  "reports/ROUND5_PREREG_2026-12-03.md": "e5024f09e05d68cb06f60895dce4c030ca7a7ae9ac3f23a6e39def2092b4390f",
+  "reports/DATA_VALIDATION_2026-12-02.md": "4358bc7d1302d9a8f3c8fe3e24e351c3fc9cf1949e520a7a0f5f3f6d82de2e26"
+ },
+ "data_sha256": {
+  "US500": "ddf3e8726c1ae5a621e7de553146aeef3df03d62ea3bc9411e387b9b5a76d7a3",
+  "NAS100": "8c3ce86bd80bc85f8a0c24d94d6ae5f3ea8bbd7d242c17b80d3ef4c0eabca40e",
+  "US30": "212d0c8aa2785c33d47d138e40f3cda2c202193f03eda7b607b101f0c7746230",
+  "GER40": "4891f2631121d255e55b1778c17f8262ceb971edb6c1ce9df398aac2c67b23ea",
+  "UK100": "191bd1c7997612b0f34f24e3a814e19c2d37e666a813f4dec72596082d16c5bc",
+  "XAUUSD": "b038633deff13bc4ebe17e20e761f2a82d2cb459787446ab86d27d0888515398"
+ },
+ "acceptance": "the gate in the prereg; 3 configs; nothing selected"
+}

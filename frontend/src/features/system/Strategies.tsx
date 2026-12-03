@@ -6,7 +6,7 @@ import { Badge, Card, Loading, Seg } from "../../components/ui";
 type Mode = "off" | "shadow" | "real" | "auto";
 interface Evidence { verdict: "edge" | "no_edge" | "undecided"; trades: number; llr: number }
 interface ModuleRow {
-  module: string; strategy: string; mode: Mode; gate: "PASSED" | "FAILED"; needs_equity: number | null; note: string;
+  module: string; real_now?: boolean; why?: string; strategy: string; mode: Mode; gate: "PASSED" | "FAILED"; needs_equity: number | null; note: string;
   kill_switch: { reason: string; tripped_utc: string } | null; evidence: Evidence;
   shadow: { trades: number; sum_pct: number }; real: { closed?: number; pnl?: number; open?: number; error?: string };
   allocator: { state: "real" | "shadow" | null; p_positive: number; trades: number; validated: boolean; explanation?: string } | null;
@@ -82,7 +82,9 @@ export function Strategies() {
                       {m.kill_switch && <div style={{ marginTop: 6 }}><Badge tone="down" dot>Kill switch: {m.kill_switch.reason}</Badge>{" "}
                         <button className="btn sm" onClick={() => resetKill(m.module, label)}>Reset</button></div>}</td>
                     <td><Badge tone={m.gate === "PASSED" ? "up" : "down"}>{m.gate === "PASSED" ? "Passed" : "Failed"}</Badge></td>
-                    <td><Seg value={m.mode} options={MODE_OPTS} onChange={(v) => v !== m.mode && setMode(m.module, label, v, m.gate, m.mode)} /></td>
+                    <td><Seg value={m.mode} options={MODE_OPTS} onChange={(v) => v !== m.mode && setMode(m.module, label, v, m.gate, m.mode)} />
+                      {m.real_now != null && <div style={{ marginTop: 6 }}><Badge tone={m.real_now ? "up" : "flat"} dot>{m.real_now ? "Sending real orders" : "Shadow only"}</Badge></div>}
+                      {!m.real_now && m.why && <div className="faint" style={{ fontSize: 12, maxWidth: 240 }}>{m.why}</div>}</td>
                     <td>{m.allocator && <>
                       <span className="mono">{Math.round(m.allocator.p_positive * 100)}% edge</span>
                       {m.allocator.state && <div>{m.allocator.validated
@@ -107,7 +109,7 @@ export function Strategies() {
         </div>
       </Card>
 
-      <Card title="Legacy engine styles" sub="Every style failed the research gate. Shadow = scanned and tracked as if traded; real = may send orders." flush>
+      <Card title="Main engine styles" sub={`${d.legacy.some((l) => l.mode === "real") ? "The main engine is ON for the styles set to Real." : "The main engine is OFF: no style is set to Real, so it sends no orders."} Every style failed the research test (it loses money after broker costs). Shadow = scanned and tracked as if traded; Real = may send orders.`} flush>
         <div className="table-wrap">
           <table className="table">
             <thead><tr><th>Style</th><th>Mode</th><th>If traded (engine-ready setups)</th><th>All tracked setups</th></tr></thead>

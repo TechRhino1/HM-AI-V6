@@ -1,0 +1,35 @@
+{
+ "frozen_utc": "2026-12-03T09:48:42.739612+00:00",
+ "prereg": "reports/ROUND3_PREREG_2026-12-03.md",
+ "data_root": "D:\\HM_V5.0\\market_traded",
+ "code_sha256": {
+  "tools/research/round3.py": "75ca09483a2a1ae831b210715334e36a5162227a41052b19c3064bf854ebde10",
+  "tools/research/replay.py": "30aff9cb9738a51b79e133e6a3250a29742d4e8f768408b3f0bfe8cfbd8293dc",
+  "tools/research/baselines.py": "734f517839c0dc45f2c69c4d4693ac425c92d00bbefcabd687981a2cbd80b69a",
+  "tools/research/data.py": "988c69edaad125444fc1ad38e5e252c1961854b4b21dd83a6b82ca9a55c886e3",
+  "tools/research/stats.py": "4f2ba5aa7efa82e1c8ff1f6744db819df5a3c1b68b8e4cbbc4d5eef422577eba",
+  "tools/research/account.py": "3d68f793c21cd2f3ad759e08367fc87d4941e0383da9990d87a87c08dc520f3d",
+  "reports/ROUND3_PREREG_2026-12-03.md": "6cf1e0ac0580ae71383563b3a848a9ab599c032fcef3afc388b1337e24640ea9",
+  "data/news_history_usd.json": "8f81569082676a26eac1c0ddb9a9afb72f15b3067281c0a98cdf11c2351cbbfb",
+  "reports/DATA_VALIDATION_2026-12-02.md": "4358bc7d1302d9a8f3c8fe3e24e351c3fc9cf1949e520a7a0f5f3f6d82de2e26"
+ },
+ "data_sha256": {
+  "US500": "ddf3e8726c1ae5a621e7de553146aeef3df03d62ea3bc9411e387b9b5a76d7a3",
+  "EURUSD": "af96696f8285fd9093ecdaf8184d5367ff4afb349e00776517baaa879a643094",
+  "GBPUSD": "a300b6e1428de98af63cb424fca0dd05ea97cce7ce727890154ddb0a36df459a",
+  "AUS200CASH": "4ee9c8a049b13d46be863da2a5bbac3d0918d6393c00f83e70401bf5571256e1",
+  "CHN50CASH": "d85c59946109e63a16d839ea856117044b760ec690c496d824fd0e2969f842c2",
+  "EU50CASH": "3c65d62970343656f8cf8c3141abefffc45443c4ff2bbbafd36529626a37e300",
+  "FRA40CASH": "aa01ffd18cf393ae571c1fd6008f9693fb9fa8102db6670e77e63fa475bebfdd",
+  "HK50CASH": "e7a96e1084049ee696dc6e38cec3ed25a84119578e51d54ea15bd4fa586eec3d",
+  "IT40CASH": "43932158a5996feb43a33b28bb6a0119aa8feabe8701d956f5a21157c4aaf258",
+  "JP225CASH": "27e5b797c66ca48eb15cf584f35de44709db78a36e7a42a189c2357e41de3c6b",
+  "NETH25CASH": "f21bc4683418820a8ef38864a14f29c640db51a4d1db124a68f838931570441f",
+  "SPAINCASH": "a1d98c4555fc0838653e792b82edde4a7e2475ad9bbba5c635f7ce9ce93d80d0",
+  "SWI20CASH": "c0d0088fe1c6e9d7645c5ff050d4ef22560ae04ded7b6f9373c79a25d195269d",
+  "US2000CASH": "8b251a362af70d32b57682af505acf457b34abca2a3ad18a4ff34fb1917639af",
+  "CHINAHCASH": "12296ee28259c801ebcf17a3eb95c62d22cd3bf3ac143c0d62d194ecc66a19a1",
+  "SING30CASH": "3604470762d6ddfaab163a0d3bab84a954c0ef200ebb4d90ea1a176a2b127df0"
+ },
+ "acceptance": "the gate in the prereg; 3 configs; nothing selected"
+}

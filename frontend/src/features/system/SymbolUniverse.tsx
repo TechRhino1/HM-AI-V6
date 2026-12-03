@@ -16,7 +16,8 @@ export function DispatchNotice({ routes }: { routes: StrategyRoute[] }) {
   const real = routes.filter((r) => r.real);
   return (
     <div className={`alert ${real.length ? "warn" : "down"}`} style={{ fontSize: 12.5, marginBottom: 10 }}>
-      <b>Engine dispatch is off</b>: this list only sets what the radar scans, and the engine sends no orders on any symbol.{" "}
+      <b>The main engine is off (shadow only).</b> It still scans the symbols in this list, but sends no orders: it failed
+      the research test (it loses money after broker costs). To turn it on, set a style to Real under System › Strategies › Main engine styles.{" "}
       {real.length
         ? <>Real orders come from the strategies: {real.map((r) => `${r.module} (${r.market})`).join(", ")}.</>
         : <><b>No real orders on any symbol right now.</b> Every strategy is shadow-only
@@ -92,7 +93,7 @@ export function SymbolUniverse() {
       )}
     </Card>
 
-    <Card title="Symbol universe" sub={`${symbols.filter((s) => s.is_enabled).length} of ${symbols.length} enabled for the engine`} flush
+    <Card title="Symbol universe" sub={`${symbols.filter((s) => s.is_enabled).length} of ${symbols.length} in the main engine's list · ${symbols.filter((s) => s.orders?.real).length} can send real orders now`} flush
       actions={
         <div className="row wrap" style={{ gap: 6 }}>
           {CLASSES.map((c) => <button key={c} className={`chip ${cls === c ? "on" : ""}`} onClick={() => setCls(c)}>{c === "ALL" ? "All" : c.toLowerCase()}</button>)}
@@ -103,7 +104,7 @@ export function SymbolUniverse() {
       {!list.length ? <Empty title="No symbols" /> : (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Symbol</th><th>Class</th><th>Session</th><th className="r">Spread / max</th><th>Engine view</th><th>Allowed</th><th className="r">Trade</th></tr></thead>
+            <thead><tr><th>Symbol</th><th>Class</th><th>Session</th><th className="r">Spread / max</th><th>Orders</th><th>Engine view</th><th>Allowed</th><th className="r">In list</th></tr></thead>
             <tbody>
               {list.map((s) => (
                 <tr key={s.symbol}>
@@ -111,9 +112,13 @@ export function SymbolUniverse() {
                   <td className="muted">{s.asset_class.toLowerCase()}</td>
                   <td><Badge tone={s.is_open ? "up" : "flat"} dot>{s.is_open ? s.session_name.toLowerCase() : "closed"}</Badge></td>
                   <td className={`num ${s.spread_pips > s.max_spread_pips ? "down" : ""}`}>{s.spread_pips} / {s.max_spread_pips}</td>
+                  <td style={{ whiteSpace: "normal", maxWidth: 300 }}>{s.orders && <>
+                    <Badge tone={s.orders.real ? "up" : "flat"} dot>{s.orders.real ? `Real: ${s.orders.via.join(", ")}` : "Shadow only"}</Badge>
+                    {s.orders.why.map((w) => <div key={w} className="faint" style={{ fontSize: 12 }}>{w}</div>)}
+                  </>}</td>
                   <td className="muted" style={{ whiteSpace: "normal", maxWidth: 320, fontSize: 12.5 }}>{s.suggestion}</td>
                   <td>{s.spread_pips > s.max_spread_pips ? <Badge tone="warn">spread too wide</Badge> : <Badge tone="flat">ok</Badge>}</td>
-                  <td style={{ textAlign: "right" }}><Switch checked={s.is_enabled} onChange={(v) => toggle(s.symbol, v)} label={`Trade ${s.symbol}`} /></td>
+                  <td style={{ textAlign: "right" }}><Switch checked={s.is_enabled} onChange={(v) => toggle(s.symbol, v)} label={`Scan ${s.symbol}`} /></td>
                 </tr>
               ))}
             </tbody>

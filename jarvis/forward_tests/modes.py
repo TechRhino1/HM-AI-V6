@@ -158,11 +158,11 @@ def real_allowed(module: str, state_dir: str = STATE_DIR, latch: bool = True) ->
     if mode == "auto":
         from jarvis.intelligence import allocator
         if not allocator.VALIDATED:
-            return False, "auto: the allocator failed its walk-forward validation (shadow only)"
+            return False, "Auto mode sends no real orders (its allocator failed validation); set it to Real to trade"
         if allocator_view(module, state_dir)["state"] != "real":
-            return False, "auto: allocator holds shadow"
+            return False, "Auto mode: the allocator is holding it in shadow"
     elif mode != "real":
-        return False, f"mode {mode}"
+        return False, {"shadow": "set to Shadow (paper journal only)", "off": "switched off"}.get(mode, f"mode {mode}")
     if latch:
         reason = tripped(module, state_dir)
     else:
@@ -190,6 +190,49 @@ def live_routes(state_dir: str = STATE_DIR) -> List[Dict[str, Any]]:
             real, why = False, str(e)[:120]
         out.append({"module": m, "market": MARKETS[m], "mode": module_mode(m), "real": real, "why": why})
     return out
+
+
+LABELS = {"gold_asia": "Gold Asia session", "index_ibs": "Index IBS", "usdjpy_carry": "USDJPY carry",
+          "index_dipbuy": "Index dip-buy"}
+ENGINE_OFF_WHY = "Main engine: order switch is off (it failed the research test: it loses money after broker costs)"
+
+
+def _module_symbols() -> Dict[str, Tuple[tuple, frozenset]]:
+    """module -> (broker symbols it trades, the ones it never trades for real)."""
+    from jarvis.forward_tests import gold_asia, index_dipbuy, index_ibs, usdjpy_carry
+    return {"gold_asia": ((gold_asia.SYMBOL,), frozenset()), "usdjpy_carry": ((usdjpy_carry.SYMBOL,), frozenset()),
+            "index_ibs": (index_ibs.SYMBOLS, index_ibs.SHADOW_ONLY), "index_dipbuy": (index_dipbuy.SYMBOLS, frozenset())}
+
+
+def order_status(state_dir: str = STATE_DIR):
+    """Returns f(canonical, enabled) -> {"real", "via", "why"}: can real orders be sent on this symbol right
+    now, through which routes, and for every route that cannot, the reason. For the Symbol universe table."""
+    from jarvis.config.settings import SETTINGS
+    from jarvis.data.symbol_registry import is_registered, resolve
+    dispatch = bool(getattr(SETTINGS.trading, "engine_dispatch", True))
+    by_sym: Dict[str, List[Tuple[str, bool, str]]] = {}
+    try:
+        for m, (syms, never) in _module_symbols().items():
+            ok, why = real_allowed(m, state_dir, latch=False)
+            for s in syms:
+                if not is_registered(s):     # not in the symbol table; resolve() would log an error per poll
+                    continue
+                real = ok and s not in never
+                by_sym.setdefault(resolve(s).canonical, []).append(
+                    (LABELS[m], real, "" if real else (why or "shadow only on this symbol (too weak in research)")))
+    except Exception as e:  # noqa: BLE001 - the symbols page must still load
+        logger.warning("strategy routes unavailable for the symbol table: %s", e)
+
+    def status(canonical: str, enabled: bool) -> Dict[str, Any]:
+        via, why = [], []
+        if enabled:
+            via.append("Main engine") if dispatch else why.append(ENGINE_OFF_WHY)
+        for label, real, reason in by_sym.get(canonical, []):
+            via.append(label) if real else why.append(f"{label}: {reason}")
+        if not enabled and not by_sym.get(canonical):
+            why.append("Not in the symbol list, and no strategy trades it")
+        return {"real": bool(via), "via": via, "why": why}
+    return status
 
 
 NOTES = {"usdjpy_carry": "weak since 2015 (t 0.71)", "index_ibs": "UK100/GER40 shadow only; US100 needs ~$1,937",
@@ -221,7 +264,8 @@ def status(state_dir: str = STATE_DIR) -> List[Dict[str, Any]]:
     rows = []
     for m in MODULES:
         nets = journal(m, state_dir)
-        rows.append({"module": m, "strategy": STRATEGY[m], "mode": module_mode(m), "gate": GATE[m],
+        real_now, why = real_allowed(m, state_dir, latch=False)
+        rows.append({"module": m, "real_now": real_now, "why": why, "strategy": STRATEGY[m], "mode": module_mode(m), "gate": GATE[m],
                      "needs_equity": NEEDS_EQUITY[m], "note": NOTES.get(m, ""), "kill_switch": kill.get(m),
                      "evidence": sprt(m, nets), "shadow": {"trades": len(nets),
                                                            "sum_pct": round(sum(nets), 3) if nets else 0.0},
@@ -258,7 +302,9 @@ def build_all(orchestrator) -> list:
     from jarvis.forward_tests.index_dipbuy import build as dipbuy
     from jarvis.forward_tests.index_ibs import build as ibs
     from jarvis.forward_tests.usdjpy_carry import build as ujc
+    from jarvis.forward_tests.prefomc import build as prefomc   # shadow journal only: no order code, no mode
+    from jarvis.forward_tests.paper_lab import build as lab     # paper journals only: no order code, no mode
     out = []
-    for b in (dipbuy, gold, ibs, ujc):
+    for b in (dipbuy, gold, ibs, ujc, prefomc, lab):
         out += b(orchestrator)
     return out

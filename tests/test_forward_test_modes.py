@@ -65,3 +65,20 @@ def test_sprt_moves_toward_the_evidence_and_skips_known_bad_rows(tmp_path):
     with open(tmp_path / "gold_asia_shadow.jsonl", "w", encoding="utf-8") as fh:
         fh.write(json.dumps({"entry_utc": "2026-12-01T23:00:21.649785+00:00", "net_pct": -0.0488}) + "\n")
     assert M.journal("gold_asia", str(tmp_path)) == []
+
+
+def test_order_status_says_per_symbol_whether_real_orders_can_go_and_why_not(ft, monkeypatch, tmp_path):
+    monkeypatch.setattr(ft, "modes", {"gold_asia": "real", "index_ibs": "real", "usdjpy_carry": "auto", "index_dipbuy": "off"})
+    monkeypatch.setattr(SETTINGS.trading, "engine_dispatch", False)
+    st = M.order_status(str(tmp_path))
+    gold = st("XAUUSD", True)
+    assert gold["real"] and gold["via"] == ["Gold Asia session"] and gold["why"] == [M.ENGINE_OFF_WHY]
+    jpy = st("USDJPY", False)
+    assert not jpy["real"] and "Auto mode sends no real orders" in jpy["why"][0]
+    assert st("US500", False)["real"]                                  # index IBS trades it
+    assert not st("UK100", False)["real"]                              # IBS never trades UK100 for real
+    eth = st("ETHUSD", True)
+    assert not eth["real"] and eth["why"] == [M.ENGINE_OFF_WHY]
+    assert st("EURUSD", False)["why"] == ["Not in the symbol list, and no strategy trades it"]
+    monkeypatch.setattr(SETTINGS.trading, "engine_dispatch", True)
+    assert M.order_status(str(tmp_path))("ETHUSD", True) == {"real": True, "via": ["Main engine"], "why": []}
