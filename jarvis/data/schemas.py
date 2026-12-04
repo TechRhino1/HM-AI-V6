@@ -300,6 +300,8 @@ class TradeQualityGateResult:
     # live checks (old and new logic side by side) whether or not gates.consistent_probability_gates is on.
     consistent: Optional[Dict[str, Any]] = None
     effective_passed: Optional[bool] = None
+    # The win-probability hurdle this decision was held to (it varies with R:R and symbol).
+    required_win_p: Optional[float] = None
 
 @dataclass
 class DecisionObject:

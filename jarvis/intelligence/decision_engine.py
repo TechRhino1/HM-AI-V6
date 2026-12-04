@@ -1027,7 +1027,7 @@ class DecisionEngine:
         gate_passed = len(failing_reasons) == 0
 
         return TradeQualityGateResult(passed=gate_passed, checks=gate_checks, failing_reasons=failing_reasons,
-                                      consistent=consistent)
+                                      consistent=consistent, required_win_p=required_win_p)
 
     def _gate_thresholds(
         self, context, spec, spread, rr_ratio, is_fx, is_gold, is_crypto, is_jpy, is_micro_mode,
@@ -2004,6 +2004,10 @@ class DecisionEngine:
             threat_lvl, _ev_rr, strategy_triggered, _spread_cost, _slippage, _risk_dollars, ev, final_win_p,
             ev_dollars
         )
+        # The order-type step can still refuse (too late for the limit, a level in the way, final
+        # R:R). Publish those reasons too, or the journal shows a refusal with no cause.
+        quality_gate.failing_reasons = list(dict.fromkeys(failing_reasons))
+        quality_gate.passed = quality_gate.effective_passed = bool(gate_passed)
 
         return DecisionObject(
             symbol=context.symbol,
@@ -2730,7 +2734,10 @@ class DecisionEngine:
         elif decision_action == "WAIT":
             for reason in failing_reasons:
                 if "Calibrated Win Prob" in reason:
-                    waiting_reasons.append(f"Calibrated probability ({calibrated_win_p*100:.1f}%) below required threshold (>= 55%).")
+                    _req = getattr(quality_gate, "required_win_p", None)
+                    waiting_reasons.append(
+                        f"Calibrated probability ({calibrated_win_p*100:.1f}%) below required threshold"
+                        + (f" (>= {_req*100:.0f}%)." if _req else "."))
                 elif "Order Flow" in reason:
                     waiting_reasons.append("Awaiting institutional volume / order flow momentum confirmation.")
                 elif "Premium/Discount" in reason:
@@ -3072,6 +3079,7 @@ class DecisionEngine:
             decision_action = "NO_TRADE"
             gate_passed = False
             rejection_reasons.append(f"Geometric R:R ratio {rr_ratio:.2f}:1 fails minimum required {min_allowed_rr:.2f}:1")
+            failing_reasons.append("FINAL_RR_BELOW_MIN")
         return (
             tp_dist, runner_trail_distance_atr, order_type_decision, entry_price, sl_price, tp_price,
             tp1_price, tp2_price, tp3_price, first_target_price, gate_passed, gate_policy_decision,

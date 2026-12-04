@@ -415,6 +415,20 @@ class TestBarTimestamp:
         build({"primary": df}, style="SWING")
         assert session_spy[0].year == datetime.now(timezone.utc).year
 
+    def test_a_live_frame_reads_the_session_at_the_current_time(self, session_spy):
+        """Live frames hold closed bars only: a D1 frame's last close is 22:00 UTC, inside the
+        metals rollover break, so every gold D1 setup failed "Market Session Open"."""
+        days = pd.date_range("2026-11-01 22:00", periods=30, freq="D", tz="UTC")
+        live = frame("primary", index=days)
+        live.attrs["last_price"] = 100.0     # set only by the live feed
+        build({"primary": live}, style="SWING")
+        assert abs((datetime.now(UTC) - session_spy[0]).total_seconds()) < 30
+
+    def test_a_backtest_frame_keeps_the_bar_close_time(self, session_spy):
+        days = pd.date_range("2026-11-01 22:00", periods=30, freq="D", tz="UTC")
+        build({"primary": frame("primary", index=days)}, style="SWING")
+        assert session_spy[0] == datetime(2026, 12, 1, 22, 0, tzinfo=UTC)
+
     def test_a_python_int_in_an_object_column_is_accepted(self, session_spy):
         df = frame("primary", ts_col=None)
         df["timestamp"] = pd.Series([0] * len(df), dtype=object, index=df.index)

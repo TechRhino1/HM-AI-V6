@@ -314,7 +314,10 @@ class MarketContextEngine:
             if not bar_timestamp.tzinfo:
                 bar_timestamp = bar_timestamp.replace(tzinfo=timezone.utc)
 
-        bar_timestamp = _decision_time(df_primary, ts_col, bar_timestamp)
+        # A live frame holds closed bars only (the feed sets attrs["last_price"]), so its last
+        # bar's close is in the past: a D1 frame read 22:00 UTC, inside the metals rollover break.
+        bar_timestamp = (datetime.now(timezone.utc) if _live_px
+                         else _decision_time(df_primary, ts_col, bar_timestamp))
         session = SessionEngine.get_current_session(bar_timestamp)
 
         # 6. Multi-Timeframe Alignment Matrix & Dynamic Top-Down Weighted Score
