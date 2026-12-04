@@ -364,6 +364,7 @@ class TestRegressionFixes(unittest.TestCase):
             
             # Setup StateManager with rich MarketContext
             state_mgr = StateManager()
+            state_mgr.account = MagicMock(equity=10_000.0, balance=10_000.0)  # unknown equity refuses every order
             ctx = MarketContext(
                 symbol="XAUUSD",
                 timestamp=datetime.now(timezone.utc),

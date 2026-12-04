@@ -312,7 +312,8 @@ def test_account_quarantine_auto_databases_unmanaged():
            SimpleNamespace(ticket=3, symbol="GBPUSD", comment="manual")]
     assert sm.check_unmanaged(pos, True)["status"] == sm.OK
     out = sm.check_unmanaged(pos, False)
-    assert out["status"] == sm.CRITICAL and "#1 XAUUSD" in out["detail"] and "#2" not in out["detail"]
+    assert out["status"] == sm.CRITICAL and "#1 XAUUSD" in out["detail"] and "#2 EURUSD" in out["detail"]
+    assert "#3" not in out["detail"]  # forward tests count since 2026-12-04; manual trades do not
 
     assert sm.check_resources(10, 10, 100, 1, CFG, threads=900, handles=100)["status"] == sm.WARN
 

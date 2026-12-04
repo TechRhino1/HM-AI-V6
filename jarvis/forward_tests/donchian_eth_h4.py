@@ -110,7 +110,7 @@ class DonchianForwardTest:
                 trail = close - STOP_ATR * atr if is_buy else close + STOP_ATR * atr
                 new_sl = max(pos.sl, trail) if is_buy else (min(pos.sl, trail) if pos.sl > 0 else trail)
                 if abs(new_sl - pos.sl) > 1e-9:
-                    client.modify_position(pos.ticket, sl=new_sl, tp=0.0)
+                    client.modify_position(pos.ticket, sl=new_sl, tp=float(getattr(pos, "tp", 0.0) or 0.0))
                 continue
             if s["entry"] == 0 or self._halted():
                 continue

@@ -267,6 +267,9 @@ class JarvisOrchestrator:
         # Latest resolved bias per symbol per style: {sym: {style: (bias, epoch)}}, for the
         # timeframe-conflict backstop.
         self._style_bias: Dict[str, Dict[str, tuple]] = {}
+        # One M1-to-D1 read per symbol, shared by every style for a minute (market/mtf_ladder.py).
+        from jarvis.common.bounded_cache import BoundedTTLCache
+        self._ladder_cache = BoundedTTLCache(max_entries=64, ttl_sec=60.0)
         # Symbols the broker does not offer are refused every cycle; log the
         # reason once per symbol/style rather than on every scan.
         self._unusable_warned: set = set()
@@ -1732,6 +1735,26 @@ class JarvisOrchestrator:
             return f"STRATEGY_QUARANTINE: check failed ({type(exc).__name__})"
         return ""
 
+    def _ladder_verdict(self, symbol: str, side: Any) -> Optional[Dict[str, Any]]:
+        """The M1-to-D1 read applied to this side, plus the mode it runs in (shadow | enforce).
+        None when the ladder is off or there is no side. No read (a frame missing) is a veto in
+        enforce mode: nothing is filled in."""
+        from jarvis.market import mtf_ladder as _ml
+        mode = _ml.ladder_mode(self.mode)
+        if mode == "off" or str(side or "").upper() not in ("BUY", "SELL"):
+            return None
+        lad = self._ladder_cache.get(symbol)
+        if lad is None:
+            try:
+                lad = _ml.read_ladder(
+                    lambda s, tf: self.data_feed.fetch_rates(s, timeframe=tf, num_bars=_ml.BARS), symbol) or {}
+            except Exception as e:  # noqa: BLE001
+                logger.warning("MTF ladder read failed for %s: %s", symbol, e)
+                lad = {}
+            self._ladder_cache[symbol] = lad
+        v = _ml.verdict(lad, side) or {"side_score": None, "tier": "unavailable", "mult": 0.0, "veto": True}
+        return {**v, "mode": mode, "score": lad.get("score"), "frames": lad.get("frames")}
+
     def _dispatch_vetoes(self, symbol, prof, profile_lookup_failed, is_session_blackout,
                          premium_offwindow_elite, gov_sym_dir, tf_conflict, is_exec_style_match,
                          strategy=None) -> List[str]:
@@ -2589,6 +2612,18 @@ class JarvisOrchestrator:
         orch_style = (self.trade_style or "ALL").upper()
         is_exec_style_match = (orch_style in ("ALL", "AUTO")) or (_normalize_style(active_trade_style) == _normalize_style(orch_style))
 
+        # M1-to-D1 read for this side: journalled always; in enforce mode it scales risk down here
+        # (RiskEngine reads ladder_risk_mult) and vetoes below. Never raises risk.
+        _lad = self._ladder_verdict(symbol, getattr(decision, "bias", None))
+        _lad_on = bool(_lad and _lad["mode"] == "enforce")
+        decision.mtf_ladder = _lad
+        decision.ladder_risk_mult = _lad["mult"] if (_lad_on and not _lad["veto"]) else 1.0
+        _ladder_veto = ""
+        if _lad_on and _lad["veto"]:
+            _ladder_veto = ("MTF_LADDER_UNAVAILABLE: a timeframe from M1 to D1 has no bars"
+                            if _lad["tier"] == "unavailable"
+                            else f"MTF_LADDER_AGAINST: M1-D1 score {_lad['side_score']:+.0f} for {decision.bias}")
+
         positions = self.state_manager.positions
         _spec = _resolve_sym(symbol)
         if hasattr(self.mt5_client, "get_symbol_trading_spec"):
@@ -2911,6 +2946,10 @@ class JarvisOrchestrator:
             decision.decision = 'WAIT'
             decision.execution_authorized = False
             auth_res = {'authorized': False, 'reason': _quarantine}
+        if _ladder_veto and decision.decision == 'EXECUTE':
+            decision.decision = 'WAIT'
+            decision.execution_authorized = False
+            auth_res = {'authorized': False, 'reason': _ladder_veto}
         # Only a read that passed the quality bar votes; a NO_TRADE read clears this style's vote.
         _votes = self._style_bias.setdefault(canonical_sym, {})
         if getattr(decision, "bias", None) in ("BUY", "SELL") and decision.decision in ("EXECUTE", "WAIT"):
@@ -2936,6 +2975,8 @@ class JarvisOrchestrator:
         # draw the radar, but it must not price a real stop (no synthetic market values).
         if not float(getattr(getattr(context, "volatility", None), "atr", 0.0) or 0.0) > 0:
             decision.dispatch_vetoes.append("ATR_UNAVAILABLE")
+        if _ladder_veto:
+            decision.dispatch_vetoes.append(_ladder_veto)
         return sym_info, auth_res, canonical_sym, style_cd
 
     def _cycle_execute(
@@ -3062,6 +3103,16 @@ class JarvisOrchestrator:
             _off = set(SETTINGS.trading.disabled_styles or [])
             active_styles = [s for s in active_styles if s.upper() not in _off]
         active_symbols = list(symbols) if symbols else list(self.symbols)
+
+        # Stamp expired / cancelled orders every 5 minutes. This used to run only when the dashboard
+        # History page was read, so unfilled limit orders kept counting toward the daily entry cap.
+        if not dry_run and time.time() - getattr(self, "_last_order_sync", 0.0) >= 300.0:
+            self._last_order_sync = time.time()
+            try:
+                from jarvis.data import database
+                database.TRADE_DB.sync_mt5_history()
+            except Exception as e:  # noqa: BLE001
+                logger.warning("order reconciliation failed: %s", e)
 
         # 2026-10-20 gold priority: premium-profile symbols (XAUUSD) are
         # submitted FIRST on every sweep so their futures start evaluating

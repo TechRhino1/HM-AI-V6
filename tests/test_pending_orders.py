@@ -26,6 +26,8 @@ class TestPendingOrders(unittest.TestCase):
     def setUp(self):
         self.mt5_client = MT5Client(mode="paper")
         self.state_manager = StateManager()
+        # unknown equity refuses every order; this used to pass only when another test left an account behind
+        self.state_manager.account = MagicMock(equity=10_000.0, balance=10_000.0)
         self.execution_engine = ExecutionEngine(self.mt5_client, self.state_manager)
         self.order_manager = OrderManager(self.mt5_client)
 

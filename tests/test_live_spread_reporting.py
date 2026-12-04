@@ -291,6 +291,11 @@ def _capture_log_trade(monkeypatch, journal):
 
 class TestExecutionRecording:
 
+    @pytest.fixture(autouse=True)
+    def _known_equity(self):
+        # unknown equity refuses every order; these used to pass only when another test left an account behind
+        StateManager().account = SimpleNamespace(equity=10_000.0, balance=10_000.0)
+
     def test_log_trade_prefers_the_live_spread(self, monkeypatch,
                                                _hermetic_trade_journal):
         ctx, _ = build("EURUSD", spread=19, spread_arg=0.7)

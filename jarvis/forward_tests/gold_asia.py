@@ -142,7 +142,7 @@ class GoldAsiaForwardTest:
                 # Protective stop: the broker stop should have closed the real order; close the
                 # shadow at the stop (or the gapped bid) so both layers stay comparable.
                 self._close_shadow(o, min(float(o["stop_px"]), float(tick["bid"])), now, stopped=True)
-                self._real_exit()
+                self._real_exit(stopped=True)
                 self._save()
                 return
             if variant_due and act != "EXIT":                            # an EXIT books both rows below
@@ -221,15 +221,16 @@ class GoldAsiaForwardTest:
                 return pos
         return None
 
-    def _real_exit(self) -> None:
+    def _real_exit(self, stopped: bool = False) -> None:
         pos = self._real_position()
-        if pos is None:
+        if pos is None:  # already closed by the broker stop, the target or the monitor's lock
             return
+        reason = f"{TAG}_STOP" if stopped else f"{TAG}_SESSION_EXIT"
         res = self.orch.mt5_client.close_position(pos.ticket)
         if res and res.get("status") in ("CLOSED", "PARTIALLY_CLOSED"):
             from jarvis.data import database
-            database.TRADE_DB.set_exit_reason(pos.ticket, f"{TAG}_SESSION_EXIT")
-        logger.info("%s session exit #%s: %s", TAG, pos.ticket, res)
+            database.TRADE_DB.set_exit_reason(pos.ticket, reason)
+        logger.info("%s #%s: %s", reason, pos.ticket, res)
 
     def _real_entry(self, ask: float, stop_pct: float) -> Optional[Dict[str, Any]]:
         """Send the real min-lot order; returns the broker result (None when skipped before sending)."""
@@ -265,7 +266,7 @@ class GoldAsiaForwardTest:
             from jarvis.data import database
             database.TRADE_DB.log_trade(
                 ticket=res.get("ticket"), position_id=res.get("position_id"), symbol=SYMBOL, action="BUY",
-                entry=float(res.get("price") or ask), sl=float(res.get("sl") or stop), tp=0.0, volume=lots, score=0.0,
+                entry=float(res.get("price") or ask), sl=float(res.get("sl") or stop), tp=float(res.get("tp") or 0.0), volume=lots, score=0.0,
                 regime="FORWARD_TEST", ev=None, origin="broker",
                 execution_mode=str(getattr(self.orch, "mode", "demo")).lower(),
                 account_login=getattr(acct, "login", None), server=getattr(acct, "server", None),

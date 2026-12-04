@@ -83,8 +83,11 @@ def test_trails_never_loosens_and_exits_on_the_channel():
     o.mt5_client.close_position.assert_called_once_with(7)
 
 
-def test_the_position_monitor_leaves_forward_test_positions_alone():
+def test_the_position_monitor_manages_forward_test_positions():
+    """2026-12-04: FT_ positions are no longer skipped (they had no lock, trail or excursion record)."""
+    import pytest
     from jarvis.execution.position_monitor import PositionMonitorEngine
     mon = object.__new__(PositionMonitorEngine)
-    mon._is_manual_trade = MagicMock(side_effect=AssertionError("must return before any management"))
-    mon._manage_single_position(SimpleNamespace(comment=f"{TAG}_55", symbol="ETHUSD", ticket=9))
+    mon._is_manual_trade = MagicMock(side_effect=RuntimeError("reached management"))
+    with pytest.raises(RuntimeError, match="reached management"):
+        mon._manage_single_position(SimpleNamespace(comment=f"{TAG}_55", symbol="ETHUSD", ticket=9))

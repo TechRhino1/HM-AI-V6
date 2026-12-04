@@ -573,16 +573,15 @@ def check_databases(sizes: Dict[str, Dict[str, float]], wal_warn_mb: float = 64.
 
 def check_unmanaged(positions: Iterable[Any], monitor_running: bool) -> Dict[str, Any]:
     """Open bot positions while the position monitor is not running: nothing trails, locks or
-    closes them. Forward-test positions are managed by their own routers (comment FT_), manual
-    trades by the operator, so neither counts. (The monitor fills its symbol cache lazily, so a
+    closes them. Forward-test positions (comment FT_) count too: the monitor manages them since
+    2026-12-04. Manual trades are the operator's. (The monitor fills its symbol cache lazily, so a
     per-symbol test would false-alarm after every start.)"""
-    from jarvis.risk.exposure import is_forward_test
     bot = [f"#{p.ticket} {p.symbol}" for p in positions
-           if not is_forward_test(p) and str(getattr(p, "comment", "") or "").upper().startswith(("HMA", "JARVIS"))]
+           if str(getattr(p, "comment", "") or "").upper().startswith(("HMA", "JARVIS", "FT_"))]
     out = bot if not monitor_running else []
     return {"status": CRITICAL if out else OK, "value": len(out), "threshold": None,
             "detail": ("bot positions with NO position monitor running: " + ", ".join(out)) if out
-            else f"{len(bot)} bot position(s), managed by the position monitor; forward tests by their routers"}
+            else f"{len(bot)} bot position(s), managed by the position monitor"}
 
 
 _ALERT_STATE: Dict[str, Dict[str, Any]] = {}

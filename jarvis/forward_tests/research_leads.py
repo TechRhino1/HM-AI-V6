@@ -210,7 +210,7 @@ class SMCLeadForwardTest(_LeadBase):
         best = float(since["high"].max()) if side == 1 else float(since["low"].min())
         new_sl = chandelier_stop(side, float(pos.open_price), float(pos.sl), best, float(atr14(df)[-1]))
         if abs(new_sl - pos.sl) > 1e-9:
-            self.orch.mt5_client.modify_position(pos.ticket, sl=new_sl, tp=0.0)
+            self.orch.mt5_client.modify_position(pos.ticket, sl=new_sl, tp=float(getattr(pos, "tp", 0.0) or 0.0))
 
 
 # ── lead 3: EURUSD SWING engine signals, gates removed ──────────────────────

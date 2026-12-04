@@ -97,6 +97,9 @@ class TradingSettings:
     # Empty = exit_mode / exit_hold_symbols decide (exit_policy.live_exit_mode). Set only by an
     # approved evidence promotion (tools/promote_model.py approve mode_evidence).
     exit_cells: Dict[str, str] = field(default_factory=dict)
+    # M1-to-D1 read (market/mtf_ladder.py): "off", "shadow" (journal only), "enforce" (refuses setups
+    # against it and scales risk down), or "auto" = enforce on demo, shadow on a live account.
+    mtf_ladder: str = "auto"
     # Startup trade style (the API can change it for the session): ALL = every style competes;
     # AUTO = one style per symbol, from those the gate allows and the balance can afford.
     trade_style: str = "ALL"
@@ -425,6 +428,7 @@ _TRADING_KEYS = (
     ("backtest_per_bar_spread", "backtest_per_bar_spread", _only(bool), False),
     ("scalp_disabled_strategies", "scalp_disabled_strategies", _upper_list, False),
     ("exit_hold_symbols", "exit_hold_symbols", _upper_list, False),
+    ("mtf_ladder", "mtf_ladder", _one_of(("auto", "off", "shadow", "enforce")), False),
     # lambda: _valid_exit_cells is defined further down the module
     ("exit_cells", "exit_cells", _only(dict, lambda v: _valid_exit_cells(v)), False),
     ("calibrated_policy_trader", "calibrated_policy_trader", _flag, False),

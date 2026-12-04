@@ -318,3 +318,11 @@ def _legacy_exit_mode_unless_asked(monkeypatch):
     unless they select the lock themselves (exit_policy.institutional_lock)."""
     from jarvis.config.settings import SETTINGS
     monkeypatch.setattr(SETTINGS.trading, "exit_mode", "legacy")
+
+
+@pytest.fixture(autouse=True)
+def _mtf_ladder_off_unless_asked(monkeypatch):
+    """The M1-to-D1 ladder enforces on demo by default; tests assert the engine without it unless
+    they switch it on themselves (market/mtf_ladder.py)."""
+    from jarvis.config.settings import SETTINGS
+    monkeypatch.setattr(SETTINGS.trading, "mtf_ladder", "off")

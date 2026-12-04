@@ -747,6 +747,8 @@ class RiskEngine:
             # LLM governor may only reduce risk (orchestrator sets this; it used to be written
             # to calculated_risk_percent, which nothing reads).
             _gov_mult = min(1.0, max(0.0, float(getattr(decision, "governor_risk_mult", 1.0) or 1.0)))
+            # M1-to-D1 ladder tier (0.5 / 0.75 / 1.0), reduce-only like the governor
+            _gov_mult *= min(1.0, max(0.0, float(getattr(decision, "ladder_risk_mult", 1.0) or 1.0)))
             base_risk *= _gov_mult
 
             sym_info_enriched = dict(symbol_info) if symbol_info else {}

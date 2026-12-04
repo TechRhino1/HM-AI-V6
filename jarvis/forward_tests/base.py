@@ -69,6 +69,13 @@ def gated_forward_entry(orch, sym: str, order: str, lots: float, stop: float, tp
 
     client = orch.mt5_client
     stop, tp, ref, stale = _reprice(client, sym, order, stop, tp, ref)
+    if not tp and ref and stop:
+        # No target from the module: use the engine's per-symbol target (execution_engine does the
+        # same), so a forward-test order is not left without a take-profit where one is measured.
+        from jarvis.backtesting.exit_geometry import live_target_r
+        _r = live_target_r(sym)
+        if _r:
+            tp = float(ref) + (1 if order == "BUY" else -1) * float(_r) * abs(float(ref) - float(stop))
     if stale:
         if SETTINGS.forward_tests.gated:
             trace = _dj.GateTrace(sym, style, order, origin=f"forward_test:{comment}")

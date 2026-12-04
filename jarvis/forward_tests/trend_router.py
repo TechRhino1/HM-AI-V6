@@ -180,7 +180,7 @@ class TrendRouter(_LeadBase):
                 trail = close - STOP_ATR * atr if is_buy else close + STOP_ATR * atr
                 new_sl = max(pos.sl, trail) if is_buy else (min(pos.sl, trail) if pos.sl > 0 else trail)
                 if abs(new_sl - pos.sl) > 1e-9:
-                    self.orch.mt5_client.modify_position(pos.ticket, sl=new_sl, tp=0.0)
+                    self.orch.mt5_client.modify_position(pos.ticket, sl=new_sl, tp=float(getattr(pos, "tp", 0.0) or 0.0))
                     return "TRAIL", f"stop -> {new_sl:.5f}"
             return "HOLD", "in position"
         side = int(sig["entry"])

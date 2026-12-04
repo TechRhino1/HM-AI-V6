@@ -143,6 +143,8 @@ def record(result: Dict[str, Any]) -> None:
             "vetoes": list(getattr(d, "dispatch_vetoes", None) or []),
             # cost audit 2026-12-03: the consistent probability/EV/base-rate gate beside the live checks
             "consistent_gate": getattr(qg, "consistent", None),
+            # 2026-12-04: the M1-to-D1 read for this side (score, tier, per-frame reads, mode)
+            "mtf_ladder": getattr(d, "mtf_ladder", None),
         }
         verdict = json.dumps({k: row[k] for k in ("decision", "bias", "strategy", "failing",
                                                     "waiting", "authorized", "auth_reason", "executed",

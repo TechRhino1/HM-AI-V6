@@ -322,33 +322,7 @@ class MarketContextEngine:
         def _score_bias(b: str) -> float:
             return 1.0 if b == "BULLISH" else (-1.0 if b == "BEARISH" else 0.0)
 
-        def _refine_bias_with_ema(df: pd.DataFrame, bias: str) -> str:
-            if df is not None and not df.empty and len(df) >= 20 and "close" in df.columns:
-                c = df["close"]
-                c_last = float(c.iloc[-1])
-                ema20 = float(c.ewm(span=20, adjust=False).mean().iloc[-1])
-                ema50 = float(c.ewm(span=min(50, len(df)), adjust=False).mean().iloc[-1])
-                # Direct moving average trend direction (prevents neutral blindness in clear trends)
-                if c_last < min(ema20, ema50) and ema20 <= ema50:
-                    return "BEARISH"
-                elif c_last > max(ema20, ema50) and ema20 >= ema50:
-                    return "BULLISH"
-                elif bias == "BEARISH":
-                    if c_last > max(ema20, ema50) and ema20 > ema50:
-                        return "BULLISH"
-                    elif c_last > ema20:
-                        return "NEUTRAL"
-                elif bias == "BULLISH":
-                    if c_last < min(ema20, ema50) and ema20 < ema50:
-                        return "BEARISH"
-                    elif c_last < ema20:
-                        return "NEUTRAL"
-                elif bias == "NEUTRAL":
-                    if c_last < ema20 and ema20 <= ema50:
-                        return "BEARISH"
-                    elif c_last > ema20 and ema20 >= ema50:
-                        return "BULLISH"
-            return bias
+        from jarvis.market.mtf_ladder import refine_bias_with_ema as _refine_bias_with_ema  # shared with the ladder
 
         # D1 Anchor Evaluation across ALL styles
         df_d1_anchor = mtf_data.get("anchor", mtf_data.get("D1", pd.DataFrame()))

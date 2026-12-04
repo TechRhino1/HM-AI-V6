@@ -126,6 +126,9 @@ class ExitPolicy:
     # ((peak_r, trail_r), ...) - the tightest rung reached applies. None = the measured lock.
     early_protect_r: Optional[float] = None
     trail_ladder: Optional[tuple] = None
+    # Current spread as a price distance; the live monitor sets it each tick so a "break-even"
+    # stop still breaks even after the spread. 0 (offline, backtests) leaves the buffer as it was.
+    spread_dist: float = 0.0
 
     # ── Construction ────────────────────────────────────────────────────────
     @classmethod
@@ -275,7 +278,7 @@ class ExitPolicy:
 
     def buffer_distance(self, risk_dist: float) -> float:
         """Breakeven buffer as a price distance, floored to cover spread noise."""
-        return max(self.pip_size * 2.5, abs(risk_dist) * self.be_buffer_pct)
+        return max(self.pip_size * 2.5, abs(risk_dist) * self.be_buffer_pct, self.spread_dist)
 
 
 @dataclass

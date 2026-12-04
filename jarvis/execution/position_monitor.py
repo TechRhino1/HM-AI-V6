@@ -230,6 +230,7 @@ class PositionMonitorEngine:
         self._initial_risk_usd: Dict[int, float] = {}
         self._entry_ml_prob: Dict[int, float] = {}
         self._exit_policy: Dict[int, ExitPolicy] = {}
+        self._no_ctx_warned: set = set()
         self._be_locked: Set[int] = set()
         self._position_milestones: Dict[int, Dict[str, Any]] = {}
         self._last_modify_time: Dict[int, float] = {}
@@ -1315,9 +1316,9 @@ class PositionMonitorEngine:
         )
 
     def _pos_refresh_state(self, pos):
-        """Forward-test hand-off, cached context, live price, ATR / spread, starting SL / TP."""
-        if str(getattr(pos, "comment", "") or "").startswith("FT_"):
-            return
+        """Cached context, live price, ATR / spread, starting SL / TP. Forward-test positions are
+        managed like any other bot position (2026-12-04: they used to be skipped, so they had no
+        lock, no trail and no excursion record; their paper copies keep the unmanaged rule)."""
         symbol  = pos.symbol
         from jarvis.data.symbol_registry import resolve as _res
         try:
@@ -1332,8 +1333,12 @@ class PositionMonitorEngine:
         ctx_style = _style_from_comment(getattr(pos, "comment", ""))
         ctx = self._get_context(canon_sym, ctx_style) or self._get_context(symbol, ctx_style)
         if ctx is None:
-            logger.debug(f"No market context for {symbol} ({canon_sym}) — skipping #{pos.ticket}")
+            if pos.ticket not in self._no_ctx_warned:  # once per position: an unmanaged trade must be visible
+                self._no_ctx_warned.add(pos.ticket)
+                logger.warning(f"No market context for {symbol} ({canon_sym}): #{pos.ticket} is NOT managed "
+                               f"(broker stop only) until its symbol is analysed")
             return
+        self._no_ctx_warned.discard(pos.ticket)
 
         c_price = ctx.current_price
         # A SELL closes (and its stop triggers) on the ASK: measuring it from the bid made every
@@ -1614,6 +1619,9 @@ class PositionMonitorEngine:
         if pos.ticket not in self._exit_policy:
             self._exit_policy[pos.ticket] = ExitPolicy.for_symbol(symbol, spec, trade_style=pos_style, regime=reg_name)
         policy = self._exit_policy[pos.ticket]
+        _sp = getattr(getattr(ctx, "volatility", None), "current_spread_pips", 0.0)
+        if isinstance(_sp, (int, float)) and _sp > 0:
+            policy.spread_dist = float(_sp) * pip_size  # break-even buffers cover this symbol's current spread
 
         if pos.ticket not in self._position_milestones:
             # 3-Tier AI Milestone initialization (TP1: Scale-Out / Fast Cash, TP2: Structure / Take Profit, TP3: Macro Runner)
