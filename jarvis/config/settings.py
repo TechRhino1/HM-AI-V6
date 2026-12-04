@@ -100,6 +100,9 @@ class TradingSettings:
     # M1-to-D1 read (market/mtf_ladder.py): "off", "shadow" (journal only), "enforce" (refuses setups
     # against it and scales risk down), or "auto" = enforce on demo, shadow on a live account.
     mtf_ladder: str = "auto"
+    # Demo engines only: enter at market where the engine would rest a pullback limit order (the stop
+    # and target keep their distances). Operator choice 2026-12-04; a live account always keeps limits.
+    market_entry_on_demo: bool = True
     # Startup trade style (the API can change it for the session): ALL = every style competes;
     # AUTO = one style per symbol, from those the gate allows and the balance can afford.
     trade_style: str = "ALL"
@@ -429,6 +432,7 @@ _TRADING_KEYS = (
     ("scalp_disabled_strategies", "scalp_disabled_strategies", _upper_list, False),
     ("exit_hold_symbols", "exit_hold_symbols", _upper_list, False),
     ("mtf_ladder", "mtf_ladder", _one_of(("auto", "off", "shadow", "enforce")), False),
+    ("market_entry_on_demo", "market_entry_on_demo", _only(bool), False),
     # lambda: _valid_exit_cells is defined further down the module
     ("exit_cells", "exit_cells", _only(dict, lambda v: _valid_exit_cells(v)), False),
     ("calibrated_policy_trader", "calibrated_policy_trader", _flag, False),

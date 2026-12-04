@@ -97,6 +97,41 @@ class TestPendingOrders(unittest.TestCase):
         res = self.execution_engine.execute_decision(decision, lots=0.01)
         self.assertEqual(res.get("status"), "PLACED")
 
+    def _resting_buy_limit(self):
+        ctx = MarketContext(
+            symbol="EURUSD", timestamp=datetime.now(timezone.utc), current_price=1.0850, bid=1.0849, ask=1.0851,
+            structure=StructureContext(bias="BULLISH"), liquidity=LiquidityContext(),
+            volatility=VolatilityContext(atr=0.0015, current_spread_pips=1.0),
+            momentum=MomentumContext(), session=SessionContext())
+        return DecisionObject(
+            symbol="EURUSD", timestamp=datetime.now(timezone.utc),
+            regime=RegimeOutput(primary_regime=MarketRegime.TREND_BULL, probabilities={}, confidence=0.85),
+            bias="BUY", probabilities={"buy": 0.7, "sell": 0.1, "no_trade": 0.2}, strategy="TREND_PULLBACK",
+            order_type="LIMIT", entry_price=1.0800, stop_loss=1.0750, take_profit=1.0950,
+            risk_reward_ratio=3.0, calculated_risk_percent=0.5, expected_value=15.0, model_confidence=0.75,
+            adversarial_penalty=0.0, invalidation_levels=[], bull_case=[], bear_case=[], risk_factors=[],
+            quality_gate=TradeQualityGateResult(passed=True, checks={}), decision="EXECUTE",
+            execution_authorized=True, context=ctx)
+
+    def test_market_entry_on_demo_replaces_the_resting_limit(self):
+        """2026-12-04: on a demo engine with trading.market_entry_on_demo, a pullback limit is sent at
+        market with the same stop and target distances; any other mode keeps the resting limit."""
+        from jarvis.config.settings import SETTINGS
+        from jarvis.data.schemas import ExecutionMode
+        was_flag, was_mode = SETTINGS.trading.market_entry_on_demo, self.state_manager.execution_mode
+        SETTINGS.trading.market_entry_on_demo = True
+        try:
+            self.state_manager.execution_mode = ExecutionMode.DEMO
+            d = self._resting_buy_limit()
+            self.assertEqual(self.execution_engine.execute_decision(d, lots=0.01).get("status"), "FILLED")
+            self.assertAlmostEqual(d.entry_price, 1.0851, places=5)              # the ask, not the limit
+            self.assertAlmostEqual(d.entry_price - d.stop_loss, 0.0050, places=5)
+            self.assertAlmostEqual(d.take_profit - d.entry_price, 0.0150, places=5)
+            self.state_manager.execution_mode = ExecutionMode.PAPER
+            self.assertEqual(self.execution_engine.execute_decision(self._resting_buy_limit(), lots=0.01).get("status"), "PLACED")
+        finally:
+            SETTINGS.trading.market_entry_on_demo, self.state_manager.execution_mode = was_flag, was_mode
+
     def test_execution_engine_limit_direction_sanity_fallback(self):
         """Validates that a BUY_LIMIT price >= current bid falls back safely to MARKET order dispatch."""
         ctx = MarketContext(

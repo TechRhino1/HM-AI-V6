@@ -714,6 +714,14 @@ class ExecutionEngine:
                     f"instead of {order_kind} due to explosive momentum regime ({regime_val} / {strat_val})."
                 )
                 use_limit = False
+            elif str(mode_val).lower() == "demo" and _RISK_SETTINGS_RR().trading.market_entry_on_demo:
+                # Operator choice 2026-12-04: pullback limits expired unfilled (18 of 18 overnight, 28%
+                # filled over 30 days). The market path below keeps the stop and target distances.
+                logger.info(
+                    f"MARKET ENTRY ON DEMO [{decision.symbol}]: {decision.bias} at market instead of a resting "
+                    f"{order_kind} at {decision.entry_price} (trading.market_entry_on_demo)."
+                )
+                use_limit = False
 
 
 

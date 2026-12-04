@@ -326,3 +326,5 @@ def _mtf_ladder_off_unless_asked(monkeypatch):
     they switch it on themselves (market/mtf_ladder.py)."""
     from jarvis.config.settings import SETTINGS
     monkeypatch.setattr(SETTINGS.trading, "mtf_ladder", "off")
+    # same for the demo market-entry switch (execution_engine): tests of limit routing keep limits
+    monkeypatch.setattr(SETTINGS.trading, "market_entry_on_demo", False)
