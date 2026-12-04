@@ -1,5 +1,5 @@
 {
-  "active": "v22",
+  "active": "v24",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -218,6 +218,26 @@
       "created": "2026-12-03T17:46:02Z",
       "reason": "persist gates.deployment_overrides",
       "author": "claude: user said 'Yes, demo override'",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v23": {
+      "file": "v23.json",
+      "sha256": "6974edb760a10152",
+      "parent": "v22",
+      "created": "2026-12-04T18:31:14Z",
+      "reason": "persist trading.auto_tune",
+      "author": "dashboard",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v24": {
+      "file": "v24.json",
+      "sha256": "8daa6e731bd35d7a",
+      "parent": "v23",
+      "created": "2026-12-04T18:31:20Z",
+      "reason": "persist trading.allowed_symbols",
+      "author": "dashboard",
       "validation": {},
       "status": "ACTIVE"
     }
