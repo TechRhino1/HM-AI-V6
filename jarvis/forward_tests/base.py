@@ -100,6 +100,11 @@ def gated_forward_entry(orch, sym: str, order: str, lots: float, stop: float, tp
     trace = _dj.GateTrace(sym, style, order, origin=f"forward_test:{comment}")
     acct = client.get_account_snapshot()
     positions = list(client.get_open_positions() or [])
+    if getattr(client, "last_positions_ok", True) is False:
+        # [] after a failed read is not "flat": the duplicate and cap guards would pass on it.
+        trace.reject("POSITIONS_UNREAD", "broker positions could not be read")
+        _dj.record_attempt(trace, status="BLOCKED", lots=lots)
+        return {"status": "BLOCKED", "reason": "POSITIONS_UNREAD: broker positions could not be read"}
     spec = client.get_symbol_trading_spec(sym) or {}
     auth = orch.risk_engine.authorize_forward_test(sym, order, ref, stop, lots, acct, positions,
                                                    symbol_info=spec, strategy=strategy, trace=trace)

@@ -118,9 +118,8 @@ class SyntheticDollarIndexEngine:
                 sub = frames[sym][["time", "close"]].rename(columns={"close": sym})
                 base_df = pd.merge(base_df, sub, on="time", how="inner")
             else:
-                # Use typical fallback price if missing
-                fallbacks = {"USDJPY": 152.0, "GBPUSD": 1.29, "USDCAD": 1.38, "USDCHF": 0.88}
-                base_df[sym] = fallbacks.get(sym, 1.0)
+                # No stand-in price: a fixed number here was published as a live index (is_live=True).
+                return pd.DataFrame()
 
         if len(base_df) < 5:
             return pd.DataFrame()

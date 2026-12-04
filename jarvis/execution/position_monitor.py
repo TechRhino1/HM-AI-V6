@@ -1089,6 +1089,8 @@ class PositionMonitorEngine:
             df = self.data_feed.fetch_rates(symbol, timeframe="M1", num_bars=minutes, include_current_bar=True)
             if df is None or len(df) == 0 or "high" not in df or "low" not in df:
                 return
+            if "SYNTHETIC" in str((getattr(df, "attrs", None) or {}).get("data_source", "")):
+                return  # generated bars must not set the peak that arms the lock and trail
             t = pd.to_datetime(df["time"], utc=True)
             after = df[t > opened]
             if len(after) == 0:
@@ -1156,9 +1158,12 @@ class PositionMonitorEngine:
         getter = getattr(self.mt5_client, "get_opening_order", None)
         try:
             order = getter(pos.ticket) if callable(getter) else None
-        except Exception:
-            return
+        except Exception as e:  # noqa: BLE001
+            order = e
         if not isinstance(order, dict):
+            if getattr(self.mt5_client, "is_paper_or_offline", None) is False:
+                logger.warning(f"Opening order of #{pos.ticket} not recovered ({order!r}): "
+                               f"1R is taken from the current stop, which may already have been moved.")
             return
         if order["sl"] > 0:
             self._ensure_valid_initial_sl_dist(pos, order["sl"], atr, pip_size)
@@ -1397,7 +1402,9 @@ class PositionMonitorEngine:
                 dangerously_wide_sl = False
 
                 if not missing_sl:
-                    sl_dist = abs(pos.open_price - pos.sl)
+                    # Loss side only: abs() read a stop trailed deep into profit as "wide" and replaced it
+                    # with a stop back on the losing side of entry.
+                    sl_dist = (pos.open_price - pos.sl) if pos.type == "BUY" else (pos.sl - pos.open_price)
                     dangerously_wide_sl = (sl_dist > (atr * DANGEROUS_SL_ATR_MULT)) and (effective_manual_mode != "PROTECT_ONLY")
 
                 if missing_sl or missing_tp or dangerously_wide_sl:
@@ -1838,7 +1845,8 @@ class PositionMonitorEngine:
                         _, last_bar_open, last_bar_close = cached_entry
                     elif self.data_feed:
                         df_m5 = self.data_feed.fetch_rates(canon_sym, timeframe="M5", num_bars=2, include_current_bar=False)
-                        if df_m5 is not None and not df_m5.empty:
+                        if (df_m5 is not None and not df_m5.empty
+                                and "SYNTHETIC" not in str(df_m5.attrs.get("data_source", ""))):
                             last_bar_open = float(df_m5["open"].iloc[-1])
                             last_bar_close = float(df_m5["close"].iloc[-1])
                             self._m5_bar_cache[canon_sym] = (now_mono, last_bar_open, last_bar_close)

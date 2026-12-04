@@ -951,7 +951,8 @@ class DecisionEngine:
                 min_wr = max(be_hurdle, hbr.win_rate - 0.05)
                 honest_base_rate_ok = final_win_p >= min_wr
                 if not honest_base_rate_ok:
-                    logger.warning(f"[{context.symbol}] Honest base rate gate FAILED: final_win_p={final_win_p:.2f} < min_honest_wr={min_wr:.2f} (honest wr={hbr.win_rate:.1%}, n={hbr.n}, be_hurdle={be_hurdle:.2f})")
+                    # DEBUG: fired on every sweep (27% of all log lines); the journal row carries the failed gate.
+                    logger.debug(f"[{context.symbol}] Honest base rate gate FAILED: final_win_p={final_win_p:.2f} < min_honest_wr={min_wr:.2f} (honest wr={hbr.win_rate:.1%}, n={hbr.n}, be_hurdle={be_hurdle:.2f})")
             else:
                 logger.debug(f"[{context.symbol}] Honest base rate n={hbr.n} < 10, gate skipped")
         else:
@@ -2530,14 +2531,6 @@ class DecisionEngine:
 
 
 
-        # Hard Master Confluence Gate — reject low-confluence setups
-        if not master_confluence_valid:
-            gate_passed = False
-            failing_reasons.append("Master Confluence Minimum")
-            logger.info(
-                "Master Confluence gate: %s/100 < %s", _master_score, _min_confluence
-            )
-
         # ---- ML Meta-Label confirmation gate ----
         META_CHECK = "ML Meta-Label Confirmation"
         meta_label_prob: Optional[float] = None
@@ -2558,6 +2551,15 @@ class DecisionEngine:
                 quality_gate.passed = len(quality_gate.failing_reasons) == 0
                 failing_reasons = quality_gate.failing_reasons
                 gate_passed = quality_gate.passed
+
+        # After the meta-label block: that block rebinds failing_reasons and would drop this failure.
+        # Hard Master Confluence Gate — reject low-confluence setups
+        if not master_confluence_valid:
+            gate_passed = False
+            failing_reasons.append("Master Confluence Minimum")
+            logger.info(
+                "Master Confluence gate: %s/100 < %s", _master_score, _min_confluence
+            )
 
         # ---- Adaptive Quality-Gate Policy: Allow soft-gate bypass when no hard gates fail ----
         softened_gates: List[str] = []
@@ -2772,7 +2774,7 @@ class DecisionEngine:
                 elif "Spread Protection" in reason:
                     rejection_reasons.append(f"Spread {context.volatility.current_spread_pips:.1f} pips exceeds maximum tolerable risk limit.")
                 elif "Drawdown Safety" in reason:
-                    rejection_reasons.append("Account drawdown exceeds safety threshold (5.0%).")
+                    rejection_reasons.append("Account drawdown exceeds safety threshold (10.0%).")
                 elif "Calibrated Win Prob" in reason:
                     rejection_reasons.append(f"Model win probability ({calibrated_win_p*100:.0f}%) fails minimum hurdle.")
                 else:
@@ -3080,6 +3082,12 @@ class DecisionEngine:
             gate_passed = False
             rejection_reasons.append(f"Geometric R:R ratio {rr_ratio:.2f}:1 fails minimum required {min_allowed_rr:.2f}:1")
             failing_reasons.append("FINAL_RR_BELOW_MIN")
+        # The EV gate ran before the target was cut (barrier tuck, limit geometry): apply its floor to the final levels.
+        if gate_passed and strategy_triggered and ev <= 0.02:
+            decision_action = "NO_TRADE"
+            gate_passed = False
+            rejection_reasons.append(f"Expected value {ev:.2f}R on the final levels fails the minimum (> 0.02R)")
+            failing_reasons.append("FINAL_EV_BELOW_MIN")
         return (
             tp_dist, runner_trail_distance_atr, order_type_decision, entry_price, sl_price, tp_price,
             tp1_price, tp2_price, tp3_price, first_target_price, gate_passed, gate_policy_decision,

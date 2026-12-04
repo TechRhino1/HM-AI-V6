@@ -210,7 +210,8 @@ class ExposureManager:
         positions: List[PositionSnapshot],
         account: AccountSnapshot,
         is_second_trade_approved: bool = False,
-        incoming_risk_usd: float = 0.0
+        incoming_risk_usd: float = 0.0,
+        pending_risk_usd: float = 0.0
     ) -> Dict[str, Any]:
         breaches = []
         target_canon = resolve_symbol(symbol).canonical
@@ -270,7 +271,8 @@ class ExposureManager:
             breaches.append(f"Base Exposure limit for symbol {symbol} reached ({at_risk_sym_count} active risk positions >= {self.base_max_symbol_positions}). Requires Adaptive Second-Trade Approval.")
 
         # 3. Portfolio Monetary Risk Budget
-        open_risk_usd = self.calculate_portfolio_monetary_risk(positions, account)
+        # Resting orders are open risk: they can fill without another check.
+        open_risk_usd = self.calculate_portfolio_monetary_risk(positions, account) + pending_risk_usd
         total_risk_usd = open_risk_usd + incoming_risk_usd
         if account and account.equity > 0:
             total_risk_pct = (total_risk_usd / account.equity) * 100.0

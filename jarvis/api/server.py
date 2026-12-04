@@ -102,6 +102,7 @@ def _strategy_routes():
 
 
 class JarvisRequestHandler(BaseHTTPRequestHandler):
+    timeout = 30  # socket timeout: a client that stalls mid-request no longer holds a handler thread forever
     state_manager: StateManager = GLOBAL_STATE
     # P5: `auto_init=False`. This line runs at IMPORT time, and an eager
     # `mt5.initialize()` here blocks in a native call holding the GIL when no
@@ -418,10 +419,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 symbols = []
             if not symbols:
                 symbols = ["XAUUSD", "EURUSD", "GBPUSD", "BTCUSD", "USDJPY"]
-            ce = MarketContextEngine()
-            rc = MarketRegimeClassifier()
-            ac = ParallelAnalystCluster(parallel=False)
-            de = DecisionEngine()
+            ce = rc = ac = de = None  # built on the first standalone pass; unused while the orchestrator runs
 
             while not stop.is_set():
                 try:
@@ -429,6 +427,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     if cls.state_manager.is_orchestrator_active():
                         stop.wait(2.0)
                         continue
+                    if ce is None:
+                        ce, rc, ac, de = (MarketContextEngine(), MarketRegimeClassifier(),
+                                          ParallelAnalystCluster(parallel=False), DecisionEngine())
 
                     # 1. Standalone Sync Account & Positions when Orchestrator is not running
                     acc = cls.mt5_client.get_account_snapshot()
@@ -721,7 +722,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             # Unbind even on the SSE path, which holds this thread for ~60s and
             # would otherwise hand its request id to whatever runs next here.
             unbind(_bind_token)
-            _request_timer.stop()
+            # The telemetry stream is held open ~60s by design; timing it as a request made the pooled
+            # p95 read "> 30s" and raised a latency alert whenever a dashboard tab was open.
+            if path != "/api/stream/telemetry":
+                _request_timer.stop()
 
     def _get_health(self):
         """GET /health, /ready"""
@@ -1066,7 +1070,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     and (origin_filter is None or "broker" in origin_filter)):
                 import MetaTrader5 as _mt5
                 now_ts = time.time()
-                cached_time, cached_deals = getattr(self.mt5_client, "_history_deals_cache", (0.0, None))
+                # keyed by `days`: a 1-day answer was served to a 90-day request inside the 4 s window
+                _hc = getattr(self.mt5_client, "_history_deals_cache", None)
+                cached_time, cached_deals = (_hc[0], _hc[1]) if _hc and len(_hc) == 3 and _hc[2] == days else (0.0, None)
                 mt5_deals = None
                 if cached_deals is not None and (now_ts - cached_time) < 4.0:
                     mt5_deals = cached_deals
@@ -1076,7 +1082,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                         try:
                             raw = _mt5.history_deals_get(datetime.now() - timedelta(days=days), datetime.now())
                             mt5_deals = list(raw) if raw else []
-                            setattr(self.mt5_client, "_history_deals_cache", (now_ts, mt5_deals))
+                            setattr(self.mt5_client, "_history_deals_cache", (now_ts, mt5_deals, days))
                         finally:
                             self.mt5_client._shared_lock.release()
                     except Exception as lock_err:

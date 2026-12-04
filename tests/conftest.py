@@ -328,3 +328,5 @@ def _mtf_ladder_off_unless_asked(monkeypatch):
     monkeypatch.setattr(SETTINGS.trading, "mtf_ladder", "off")
     # same for the demo market-entry switch (execution_engine): tests of limit routing keep limits
     monkeypatch.setattr(SETTINGS.trading, "market_entry_on_demo", False)
+    # the operator's min-lot override in config/settings.json is not part of the code under test
+    monkeypatch.setattr(SETTINGS.risk, "min_lot_override_symbols", [])

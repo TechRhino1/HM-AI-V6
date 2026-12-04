@@ -1104,7 +1104,8 @@ class ExecutionEngine:
             # modify_position needs the POSITION ticket, not the order ticket.
             position_ticket = res.get("position_id") or ticket
 
-            fill_price = float(res.get("price", decision.entry_price))
+            # `or`: a 0.0 price would re-anchor a BUY stop below zero, which MT5 reads as "no stop".
+            fill_price = float(res.get("price") or decision.entry_price)
 
             sl_dist = getattr(decision, "sl_distance", 0.0)
 
@@ -1338,7 +1339,7 @@ class ExecutionEngine:
 
                     tp=res.get("tp", decision.take_profit),
 
-                    volume=lots,
+                    volume=float(res.get("volume") or lots),  # a partial fill journals what was filled
 
                     score=round(real_ai_score, 1),
 

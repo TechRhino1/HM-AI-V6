@@ -821,9 +821,19 @@ class RiskEngine:
             # only saw open risk: a book at 2.4% took a 1% trade to 3.4% vs a 2.5% cap.
             _incoming_usd = (abs(float(decision.entry_price) - float(decision.stop_loss)) * lots
                              * get_dollar_risk_per_price_unit(decision.symbol, sym_info_enriched))
+            # Resting orders are risk too: three pullback limits each passed against an empty book.
+            _pending_usd = 0.0
+            for _o in kwargs.get("pending_orders") or []:
+                try:
+                    _sl, _px = float(_o.get("sl") or 0.0), float(_o.get("price_open") or 0.0)
+                    if _sl > 0 and _px > 0:
+                        _pending_usd += (abs(_px - _sl) * float(_o.get("volume") or 0.0)
+                                         * get_dollar_risk_per_price_unit(str(_o.get("symbol") or "")))
+                except (AttributeError, TypeError, ValueError):
+                    continue
             _budget = self.exposure_manager.check_exposure(
                 symbol=symbol, positions=positions, account=account,
-                is_second_trade_approved=True, incoming_risk_usd=_incoming_usd,
+                is_second_trade_approved=True, incoming_risk_usd=_incoming_usd, pending_risk_usd=_pending_usd,
             )
             _budget_breaches = [b for b in _budget.get("breaches", []) if b.startswith("Portfolio Risk Budget")]
             if _budget_breaches:

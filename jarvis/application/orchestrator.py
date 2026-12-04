@@ -1746,8 +1746,14 @@ class JarvisOrchestrator:
         lad = self._ladder_cache.get(symbol)
         if lad is None:
             try:
-                lad = _ml.read_ladder(
-                    lambda s, tf: self.data_feed.fetch_rates(s, timeframe=tf, num_bars=_ml.BARS), symbol) or {}
+                from jarvis.market.data_feed import first_untrusted_frame, first_unusable_frame
+
+                def _trusted(s, tf):
+                    # Fabricated, stale or unverifiable bars are no read (a veto in enforce mode).
+                    df = self.data_feed.fetch_rates(s, timeframe=tf, num_bars=_ml.BARS)
+                    bad = first_unusable_frame({tf: df})[0] or first_untrusted_frame({tf: df})[0]
+                    return None if bad else df
+                lad = _ml.read_ladder(_trusted, symbol) or {}
             except Exception as e:  # noqa: BLE001
                 logger.warning("MTF ladder read failed for %s: %s", symbol, e)
                 lad = {}
@@ -2438,14 +2444,16 @@ class JarvisOrchestrator:
         # silently. Measured: 6 opportunities became 0.
         if terminal_live():
             bad_role, bad_source = self._first_unusable_frame(mtf_data)
+            if not bad_role:
+                self._unusable_warned.discard((symbol, active_trade_style))  # warn again on the next episode
             if bad_role:
                 _key = (symbol, active_trade_style)
                 if _key not in self._unusable_warned:
                     self._unusable_warned.add(_key)
                     logger.warning(
                         "Refusing to decide on %s (%s): the %s frame is %s, not real "
-                        "market data. This broker does not appear to offer this symbol. "
-                        "(Further refusals for this symbol/style are not logged.)",
+                        "market data: a data read timed out, or the broker does not offer this symbol. "
+                        "(Further refusals in this episode are not logged.)",
                         symbol, active_trade_style, bad_role, bad_source,
                     )
                 DECISION_EVALUATIONS.inc(style=active_trade_style, outcome="refused")

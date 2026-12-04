@@ -65,7 +65,7 @@ IST_TZ = timezone(timedelta(hours=5, minutes=30))
 # Every allowed/registry symbol that moves on US data (was missing USDCAD, ETHUSD, SOLUSD;
 # the US indices were missing too, so no US release ever blacked out US30/NAS100).
 USD_AFFECTED = ("XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "USDJPY", "USDCAD", "USDCHF",
-                "AUDUSD", "NZDUSD", "BTCUSD", "ETHUSD", "SOLUSD", "US30", "NAS100")
+                "AUDUSD", "NZDUSD", "BTCUSD", "ETHUSD", "SOLUSD", "US30", "NAS100", "GER40", "UK100")
 
 
 # Entry blackout around HIGH-impact releases. Widened from -10/+15 after
@@ -86,6 +86,15 @@ def _usd_release_times() -> List[datetime]:
         with open(_USD_HISTORY_PATH, encoding="utf-8") as f:
             _usd_history_cache = sorted(datetime.fromisoformat(e["utc_iso"]) for e in json.load(f)["events"])
     return _usd_history_cache
+
+
+def _event_utc(raw) -> datetime:
+    """A calendar row's time as an aware datetime; the distant past when it cannot be read."""
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def us_release_slot_active(now: datetime) -> bool:
@@ -3633,8 +3642,12 @@ def is_entry_blackout(symbol: str, now: datetime) -> bool:
 
         # Fail CLOSED when the feed gives no exact-time live rows (cold start, outage, or
         # only estimated rows): an empty/fallback calendar used to authorise entries into NFP.
+        # ... and when every exact row is already past: a failed refresh keeps the old list with no
+        # maximum age, so a week-old cache read as healthy and the fallback below never ran.
+        _current = now - timedelta(minutes=NEWS_BLACKOUT_POST_MIN)
         healthy = any(e.get("source") == "live_feed" and not e.get("is_fallback", False)
-                      and str(e.get("time_quality") or "") == "exact" for e in calendar)
+                      and str(e.get("time_quality") or "") == "exact"
+                      and _event_utc(e.get("timestamp_iso")) >= _current for e in calendar)
         if not healthy:
             if canon in USD_AFFECTED and us_release_slot_active(now):
                 logger.warning("NEWS_FEED_DOWN: no exact-time calendar; blocking %s around a "
