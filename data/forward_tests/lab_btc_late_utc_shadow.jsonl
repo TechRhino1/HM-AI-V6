@@ -1,0 +1,1 @@
+{"rule": "btc_late_utc", "symbol": "BTCUSD#", "side": "BUY", "entry_utc": "2026-12-03T21:00:32.355665+00:00", "exit_utc": "2026-12-03T23:00:44.169306+00:00", "entry_px": 52977.15, "exit_px": 53547.35, "gross_pct": 1.0763, "nights": 1, "net_pct": 1.0297}
