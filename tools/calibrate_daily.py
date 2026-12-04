@@ -57,7 +57,8 @@ def main(argv=None) -> int:
     done = res[(res["status"] == "done") & ~res["open_at_data_end"].fillna(False).astype(bool)]
     ready = CF.is_ready(done)
     rows = [{"symbol": str(resolve(r.symbol).canonical).upper(), "style": _norm_style(r.style), "R": float(r.R),
-             "ts": str(r.ts), "ready": bool(rdy), "paper": bool(r.paper),
+             "ts": str(r.ts), "exit_ts": str(r.ts + pd.Timedelta(minutes=int(r.held_min))),
+             "ready": bool(rdy), "paper": bool(r.paper),
              "win_prob": None if pd.isna(r.win_prob) else float(r.win_prob),
              "cal_refuse": None if pd.isna(r.cal_refuse) else bool(r.cal_refuse)}
             for r, rdy in zip(done.itertuples(), ready)]

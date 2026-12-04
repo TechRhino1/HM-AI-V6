@@ -101,6 +101,7 @@ def evaluate(df: pd.DataFrame) -> pd.DataFrame:
             cost = B.costu[e] * B.o[e] + B.costu[xb] * xp
             out.append(dict(r, status="done", R=float((r["side"] * (xp - B.o[e]) - cost) / abs(B.o[e] - stop)),
                             exit=("tp" if abs(xp - tp) < 1e-9 else "sl" if abs(xp - stop) < 1e-9 else "time"),
+                            held_min=float((ns[xb] - t0) / 6e10),   # journal time to exit, for one-at-a-time counts
                             open_at_data_end=bool(x == len(ns) - 1 and xb == x)))
     return pd.DataFrame(out)
 

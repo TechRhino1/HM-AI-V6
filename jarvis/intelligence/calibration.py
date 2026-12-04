@@ -73,19 +73,32 @@ def reliability(pairs: Iterable[Tuple[float, float]]) -> Dict[str, Any]:
             "brier_base": round(sum((base - w) ** 2 for _, w in pw) / len(pw), 4)}
 
 
+def separate(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """One trade at a time per symbol x style: a setup journaled while the previous counted one was
+    still open (`exit_ts`) is the same position seen again, not a new trade. The journal repeats a
+    standing setup every hour; counted each time, one lucky swing would read as a dozen wins."""
+    out, busy = [], {}
+    for r in sorted(rows, key=lambda r: str(r["ts"])):
+        k = (r["symbol"], r["style"])
+        if str(r["ts"]) >= busy.get(k, ""):
+            out.append(r)
+            busy[k] = str(r.get("exit_ts") or "")
+    return out
+
+
 def build(rows: List[Dict[str, Any]], prev: Optional[Dict[str, Any]], today: str,
           live_r: Optional[Callable[[str, str, str], Tuple[int, float]]] = None
           ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """The calibration file and the audit events of this run. Pure.
 
-    `rows`: scored setups, each {symbol, style, R, ts (ISO), ready, paper, win_prob, cal_refuse}.
+    `rows`: scored setups, each {symbol, style, R, ts (ISO), exit_ts, ready, paper, win_prob, cal_refuse}.
     ready = the engine would have sent it; paper = journaled as a paper trade (so `cal_refuse` is the
     verdict that was in force BEFORE its outcome was known). `prev` is the last file (or None);
     `live_r(symbol, style, since)` returns (n, mean R) of real trades in a cell."""
     prev = prev or {}
     start = str(prev.get("start") or today)
     events: List[Dict[str, Any]] = []
-    ready = [r for r in rows if r.get("ready")]
+    ready = separate([r for r in rows if r.get("ready")])
 
     styles = {st: stats(r["R"] for r in ready if r["style"] == st) for st in sorted({r["style"] for r in ready})}
     earned: Dict[str, Any] = dict(prev.get("earned") or {})
@@ -119,7 +132,7 @@ def build(rows: List[Dict[str, Any]], prev: Optional[Dict[str, Any]], today: str
                      "paper_since": since, "state": "earned" if ck in earned else "paper"}
 
     # The switch test is forward only: paper rows carry the verdict that was in force when they were written.
-    refused = [float(r["R"]) for r in sorted(rows, key=lambda r: str(r["ts"]))
+    refused = [float(r["R"]) for r in ready
                if r.get("paper") and r.get("cal_refuse") is True and str(r["ts"])[:10] >= start]
     all_s, last_s = stats(refused), stats(refused[-ON_N:])
     enforce = bool((prev.get("switch") or {}).get("enforce"))
@@ -133,7 +146,7 @@ def build(rows: List[Dict[str, Any]], prev: Optional[Dict[str, Any]], today: str
                        "mean_r": last_s["mean_r"], "t": last_s["t"]})
 
     payload = {"generated": today, "start": start, "styles": styles, "cells": cells,
-               "reliability": reliability((r.get("win_prob"), r["R"]) for r in rows),
+               "reliability": reliability((r.get("win_prob"), r["R"]) for r in separate(rows)),
                "switch": {"enforce": enforce, "refused_n": all_s["n"], "refused_mean_r": all_s["mean_r"],
                           "refused_t": all_s["t"], "need_n": ON_N, "need_t": ON_T},
                "earned": earned, "earn_from": earn_from,

@@ -256,3 +256,14 @@ def test_the_calibration_endpoint_returns_measured_values_only(cal_file):
         assert out["run_at"] == "2026-12-20T03:30:00Z" and out["setting"] == "auto"
     finally:
         mod._json = old
+
+
+def test_a_standing_setup_seen_every_hour_is_one_trade():
+    """Eleven journal rows of one open position count once; the next trade after its exit counts again."""
+    rows = [{"symbol": "NZDUSD", "style": "D1_SWING", "R": 0.5, "ts": f"2026-11-24 {h:02d}:00:00+00:00",
+             "exit_ts": "2026-11-27 00:00:00+00:00", "ready": True, "paper": False} for h in range(11)]
+    rows.append({"symbol": "NZDUSD", "style": "D1_SWING", "R": -1.0, "ts": "2026-11-27 01:00:00+00:00",
+                 "exit_ts": "2026-11-28 00:00:00+00:00", "ready": True, "paper": False})
+    payload, _ = C.build(rows, None, "2026-12-04")
+    assert payload["cells"]["NZDUSD|D1_SWING"]["n"] == 2
+    assert payload["styles"]["D1_SWING"]["n"] == 2
