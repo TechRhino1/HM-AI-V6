@@ -4,9 +4,7 @@
       "CHOCH_STRUCTURAL_REVERSAL",
       "BEAR_MARKET_SHORT"
     ],
-    "disabled_styles": [
-      "SCALP"
-    ],
+    "disabled_styles": [],
     "engine_dispatch": true,
     "magic_number": 888999,
     "default_mode": "demo",
@@ -43,7 +41,8 @@
       "DAY_TRADING",
       "H4_SWING",
       "SWING"
-    ]
+    ],
+    "scalp_max_spread_to_stop": 0.08
   },
   "risk": {
     "max_risk_per_trade_pct": 1.0,
