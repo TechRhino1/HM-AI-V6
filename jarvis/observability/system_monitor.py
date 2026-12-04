@@ -462,6 +462,7 @@ def check_resources(cpu_pct: Optional[float], mem_pct: Optional[float], disk_fre
         bad.append(f"data/ {data_gb:.1f} GB")
     crit = disk_free_gb is not None and disk_free_gb < 1.0
     return {"status": CRITICAL if crit else (WARN if bad else OK), "value": None, "threshold": None,
+            "cpu_pct": cpu_pct, "mem_pct": mem_pct, "disk_free_gb": disk_free_gb,
             "detail": ", ".join(bad) if bad else
             f"CPU {cpu_pct or 0:.0f}%, memory {mem_pct or 0:.0f}%, disk free {disk_free_gb or 0:.1f} GB, "
             f"data/ {data_gb or 0:.2f} GB, threads {threads if threads is not None else '?'}, "

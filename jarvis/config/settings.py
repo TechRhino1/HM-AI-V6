@@ -109,6 +109,9 @@ class TradingSettings:
     # Symbol-universe auto-tune: "off" (manual button only) or "dynamic" (AutoTuneEngine DYNAMIC
     # every 30 min from the watchdog; see reports/AUTO_TUNE_RESEARCH_2026-11-24.md).
     auto_tune: str = "off"
+    # Risk multiplier for a symbol the governor marks THROTTLED (1.0 = the flag is display only).
+    # Reduce-only and clamped to 0.25..1.0 where it is applied (orchestrator._governor_risk_mult).
+    governor_throttle_mult: float = 1.0
     # Calibrated policy as its own entry route (2026-11-23): a SWING candidate the calibrated
     # policy allows is dispatched at market even when the legacy gates said WAIT/NO_TRADE, through
     # the full dispatch path (vetoes, slots, cooldowns, RiskEngine sizing/heat/correlation/circuit
@@ -442,6 +445,7 @@ _TRADING_KEYS = (
     ("max_daily_entries_per_symbol", "max_daily_entries_per_symbol", int, True),
     ("quarantine_expectancy_r", "quarantine_expectancy_r", float, True),
     ("quarantine_window", "quarantine_window", int, True),
+    ("governor_throttle_mult", "governor_throttle_mult", float, True),
 )
 _ML_KEYS = tuple((key, key, _not_none(float), True) for key in (
     "sgd_learning_rate", "sgd_l2_regularization", "brier_score_drift_threshold",
@@ -586,6 +590,15 @@ def persist_auto_tune(mode: str) -> bool:
         return False
     SETTINGS.trading.auto_tune = mode
     return _persist_trading("auto_tune", mode)
+
+
+def persist_governor_throttle(on: bool, author: str = "dashboard") -> bool:
+    """Switch the governor's throttle cut on (0.5x risk on a THROTTLED symbol) or off (1.0)."""
+    mult = 0.5 if on else 1.0
+    if not _persist("trading", {"governor_throttle_mult": mult}, author):
+        return False
+    SETTINGS.trading.governor_throttle_mult = mult
+    return True
 
 
 def persist_allowed_symbols(symbols: List[str]) -> bool:

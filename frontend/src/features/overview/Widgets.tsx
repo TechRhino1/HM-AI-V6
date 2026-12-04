@@ -1,3 +1,5 @@
+import { Sparkline } from "../../components/viz";
+export { Sparkline };
 import { useMemo, useState } from "react";
 import { api, qs } from "../../lib/api";
 import { usePoll, useLocalStorage } from "../../lib/hooks";
@@ -22,20 +24,6 @@ interface Sparks { series?: Record<string, Series>; unavailable?: string[]; prov
 export function useSparks(symbols: string[], market: Market) {
   const list = [...new Set(symbols.filter(Boolean))].sort().join(",");
   return usePoll<Sparks>(list ? `/api/markets/overview/sparklines${qs({ market, symbols: list })}` : null, 60000);
-}
-
-/** Tiny line of closes; colour follows first → last. Renders "no data" text when the series is empty. */
-export function Sparkline({ values, height = 28, label }: { values?: number[]; height?: number; label?: string }) {
-  if (!values || values.length < 2) return <span className="faint spark-none">no data</span>;
-  const lo = Math.min(...values), hi = Math.max(...values), span = hi - lo || 1;
-  const pts = values.map((v, i) => `${((i / (values.length - 1)) * 100).toFixed(2)},${(height - 2 - ((v - lo) / span) * (height - 4)).toFixed(2)}`).join(" ");
-  const up = values[values.length - 1] >= values[0];
-  return (
-    <svg className="spark" viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" height={height} role="img"
-      aria-label={label || `${values.length} points, ${up ? "up" : "down"} from ${values[0]} to ${values[values.length - 1]}`}>
-      <polyline points={pts} fill="none" stroke={`var(--${up ? "up" : "down"})`} strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
 }
 
 const sideOf = (p: Position) => (String(p.type).toUpperCase().includes("BUY") ? "BUY" : "SELL");

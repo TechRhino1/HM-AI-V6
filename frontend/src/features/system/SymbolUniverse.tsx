@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { api } from "../../lib/api";
+import { usePoll } from "../../lib/hooks";
 import { useStore } from "../../state/store";
 import { useFeedback } from "../../components/feedback";
-import { Badge, Card, Empty, Switch } from "../../components/ui";
-import type { StrategyRoute } from "../../lib/types";
+import { Badge, Card, Empty, Meter, Stat, Switch } from "../../components/ui";
+import { DivergingBars } from "../../components/viz";
+import { autoRow } from "../signals/AutoPicks";
+import type { AutoResp, AutoRow } from "../signals/AutoPicks";
+import type { StrategyRoute, SymbolIntel } from "../../lib/types";
 
 const CLASSES = ["ALL", "FOREX", "COMMODITY", "CRYPTO", "INDEX"];
-const PROFILES: [string, string][] = [
-  ["DYNAMIC", "Dynamic (live edge)"], ["BALANCED", "Balanced"], ["CONSERVATIVE", "Conservative"],
-  ["AGGRESSIVE", "Aggressive"], ["SESSION_ADAPTIVE", "Session adaptive"],
-];
 
 /** The symbol list only feeds the legacy engine; say so when that engine sends no orders. */
 export function DispatchNotice({ routes }: { routes: StrategyRoute[] }) {
@@ -26,74 +26,122 @@ export function DispatchNotice({ routes }: { routes: StrategyRoute[] }) {
   );
 }
 
+/** One symbol: is it scanned, is its market open, can it trade for real and why not, and what the
+ *  automatic style picker decided for it on the last sweep. */
+export function SymbolCard({ s, auto, overrides, onToggle }: {
+  s: SymbolIntel; auto?: AutoRow; overrides: number; onToggle: (on: boolean) => void;
+}) {
+  const wide = s.spread_pips > s.max_spread_pips;
+  const a = auto ? autoRow(auto) : null;
+  return (
+    <div className={`tile ${s.is_enabled ? "" : "off"}`}>
+      <div className="row between">
+        <span><b>{s.symbol}</b> <span className="faint small">{s.asset_class.toLowerCase()}</span></span>
+        <Switch checked={s.is_enabled} onChange={onToggle} label={`Scan ${s.symbol}`} />
+      </div>
+      <div className="row wrap">
+        <Badge tone={s.is_open ? "up" : "flat"} dot>{s.is_open ? s.session_name.toLowerCase() : "market closed"}</Badge>
+        {s.orders && <Badge tone={s.orders.real ? "up" : "flat"} dot>{s.orders.real ? `Real: ${s.orders.via.join(", ")}` : "Shadow only"}</Badge>}
+      </div>
+      <div className="meter-row">
+        <span className="muted">Spread</span>
+        <Meter value={s.spread_pips} max={s.max_spread_pips || 1} tone={wide ? "danger" : "good"} />
+        <span className={`mono ${wide ? "down" : ""}`}>{s.spread_pips} / {s.max_spread_pips}{wide ? " too wide" : ""}</span>
+      </div>
+      {a && (
+        <div className="small">
+          <span className="muted">Auto pick: </span><Badge tone={a.actionTone}>{a.actionLabel}</Badge>{" "}
+          {[a.style, auto?.pick.bias?.toLowerCase(), a.size].filter(Boolean).join(" · ")}
+          <div className="faint">{a.record}{a.reason && auto?.action !== "TRADE" ? ` · ${a.reason}` : ""}</div>
+        </div>
+      )}
+      {overrides > 0 && <div className="faint small">Evidence says off for {overrides} style{overrides === 1 ? "" : "s"}; trading on your demo override.</div>}
+      {s.orders && s.orders.why.length > 0 && (
+        <details className="fold inline">
+          <summary>Why not more ({s.orders.why.length})</summary>
+          {s.orders.why.map((w) => <div key={w} className="faint small">{w}</div>)}
+        </details>
+      )}
+    </div>
+  );
+}
+
 /** Which symbols the engine scans and trades. Changes are persisted by the server. */
 export function SymbolUniverse() {
   const { symbols, autoTune, reloadSymbols } = useStore();
   const { run } = useFeedback();
   const [cls, setCls] = useState("ALL");
-  const [profile, setProfile] = useState("DYNAMIC");
+  const auto = usePoll<AutoResp>("/api/intelligence/auto-style", 30000);
+  // Only the demo overrides are read here; they change with the settings file, not with the market.
+  const mon = usePoll<{ config?: { gates?: { deployment_overrides?: { symbol: string }[] } } }>("/api/monitor", 300000);
   const list = symbols.filter((s) => cls === "ALL" || s.asset_class === cls);
+  const byAuto = new Map((auto.data?.symbols || []).map((r) => [r.symbol, r]));
+  const overrides = (mon.data?.config?.gates?.deployment_overrides || []).reduce<Record<string, number>>(
+    (m, o) => ({ ...m, [o.symbol]: (m[o.symbol] || 0) + 1 }), {});
 
   const toggle = (symbol: string, enabled: boolean) =>
     run(() => api.post("/api/action/toggle_symbol", { symbol, enabled }), { success: `${symbol} ${enabled ? "enabled" : "disabled"}` }).then(reloadSymbols);
 
   const batch = (action: "ENABLE_ALL" | "DISABLE_ALL" | "AUTO_TUNE") =>
-    run(() => api.post("/api/action/batch_symbols", { action, asset_class: cls, mode: profile }), {
-      success: action === "AUTO_TUNE" ? "Auto-tune applied" : `${action === "ENABLE_ALL" ? "Enabled" : "Disabled"} ${cls === "ALL" ? "all symbols" : cls.toLowerCase()}`,
-      confirm: { title: action === "AUTO_TUNE" ? "Auto-tune the universe?" : `${action === "ENABLE_ALL" ? "Enable" : "Disable"} ${cls === "ALL" ? "every symbol" : `all ${cls.toLowerCase()}`}?`,
+    run(() => api.post("/api/action/batch_symbols", { action, asset_class: cls, mode: "DYNAMIC" }), {
+      success: action === "AUTO_TUNE" ? "Tuning applied" : `${action === "ENABLE_ALL" ? "Enabled" : "Disabled"} ${cls === "ALL" ? "all symbols" : cls.toLowerCase()}`,
+      confirm: { title: action === "AUTO_TUNE" ? "Tune the symbol list now?" : `${action === "ENABLE_ALL" ? "Enable" : "Disable"} ${cls === "ALL" ? "every symbol" : `all ${cls.toLowerCase()}`}?`,
         body: action === "AUTO_TUNE"
-          ? (profile === "DYNAMIC" ? "Picks symbols by each one's live edge (its recent closed trades, shrunk toward its calibrated backtest) and saves the selection."
-            : "The server picks symbols from current conditions and saves the selection.")
+          ? "Keeps the symbols whose recent closed trades, weighed against their backtest, are not losing (at most 8 symbols and 3 US-dollar pairs), and saves the list."
           : "The engine's symbol list is saved and takes effect on the next scan." },
     }).then(reloadSymbols);
 
   const setAuto = (on: boolean) =>
     run(() => api.post("/api/action/batch_symbols", { action: "SET_AUTO_TUNE", auto_tune: on ? "dynamic" : "off" }), {
-      success: on ? "Dynamic auto-tune on: runs every 30 min" : "Dynamic auto-tune off",
+      success: on ? "Auto now tunes the symbol list every 30 min" : "The symbol list is yours again",
+      confirm: on ? { title: "Let Auto choose the symbols?", confirmLabel: "Turn Auto on",
+        body: "Every 30 minutes the engine keeps the symbols whose live results, weighed against their backtest, are not losing: at most 8 symbols and 3 US-dollar pairs. The list can shrink, and a symbol you switch on by hand can be switched off again at the next run." } : undefined,
     }).then(reloadSymbols);
 
   const last = autoTune.last;
-  const lastRows = last ? [...last.details].sort((a, b) => (a.status === b.status ? a.symbol.localeCompare(b.symbol) : a.status === "ACTIVATED" ? -1 : 1)) : [];
+  const scored = (last?.details || []).filter((d) => d.edge_r != null).sort((a, b) => (b.edge_r ?? 0) - (a.edge_r ?? 0));
+  const unscored = (last?.details || []).filter((d) => d.edge_r == null);
+  const dynamic = autoTune.mode === "dynamic";
 
   return (
     <>
-    <Card title="Auto-tune" sub={autoTune.mode === "dynamic" ? "Dynamic runs every 30 min and changes the list only when the evidence does" : "Manual: runs when you press Auto-tune"}
+    <div className="grid cols-4">
+      <Stat label="In the scan list" value={`${symbols.filter((s) => s.is_enabled).length} / ${symbols.length}`} hint={dynamic ? "chosen by Auto" : "chosen by you"} />
+      <Stat label="Can send real orders now" value={symbols.filter((s) => s.orders?.real).length} hint="through the engine or a strategy" />
+      <Stat label="Markets open" value={symbols.filter((s) => s.is_open).length} hint={`of ${symbols.length}`} />
+      <Stat label="Spread too wide" value={symbols.filter((s) => s.spread_pips > s.max_spread_pips).length} tone={symbols.some((s) => s.spread_pips > s.max_spread_pips) ? "warn" : undefined} hint="no entries while it lasts" />
+    </div>
+
+    <Card title="Symbol tuning" sub={dynamic ? "Auto re-checks the list every 30 minutes and changes it only when the evidence does" : "Manual: the list changes only when you change it or press Run now"}
       actions={
         <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
-          <select className="select" style={{ width: "auto", height: 30 }} value={profile} onChange={(e) => setProfile(e.target.value)} aria-label="Auto-tune profile">
-            {PROFILES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
           <button className="btn sm" onClick={() => batch("AUTO_TUNE")}>Run now{cls === "ALL" ? "" : ` (${cls.toLowerCase()})`}</button>
-          <span className="muted" style={{ fontSize: 12.5 }}>Every 30 min</span>
-          <Switch checked={autoTune.mode === "dynamic"} onChange={setAuto} label="Run dynamic auto-tune every 30 min" />
+          <label className="row small"><span className="muted">Let Auto choose</span>
+            <Switch checked={dynamic} onChange={setAuto} label="Let Auto choose the symbols every 30 minutes" /></label>
         </div>
       }>
       {!autoTune.engineDispatch && <DispatchNotice routes={autoTune.routes} />}
-      {!last ? <Empty title="No auto-tune run yet" /> : (
-        <>
-          <div className="muted" style={{ fontSize: 12.5, marginBottom: 8 }}>
-            Last run {new Date(last.at * 1000).toLocaleString()} · {last.trigger} · {last.mode.toLowerCase()} · {last.changed ? "list changed" : "no change"}
+      {!last ? <Empty title="No tuning run yet">Results appear here after the first run. They are kept until the engine restarts.</Empty> : (
+        <div className="stack">
+          <div className="muted small">
+            Last run {new Date(last.at * 1000).toLocaleString()} · {last.trigger === "schedule" ? "by Auto" : "by you"} · {last.changed ? "list changed" : "no change"}
           </div>
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Symbol</th><th>Result</th><th className="r">Edge</th><th>Why</th></tr></thead>
-              <tbody>
-                {lastRows.map((d) => (
-                  <tr key={d.symbol}>
-                    <td><b>{d.symbol}</b></td>
-                    <td><Badge tone={d.status === "ACTIVATED" ? "up" : "flat"}>{d.status === "ACTIVATED" ? "on" : "off"}</Badge></td>
-                    <td className="num">{d.edge_r == null ? "–" : `${d.edge_r >= 0 ? "+" : ""}${d.edge_r.toFixed(2)}R`}</td>
-                    <td className="muted" style={{ whiteSpace: "normal", fontSize: 12.5 }}>{d.reason}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+          {scored.length > 0 && <>
+            <div className="muted small">Edge per symbol: live result per trade, weighed against its backtest (R)</div>
+            <DivergingBars label="Edge per symbol in R" rows={scored.map((d) => ({ label: `${d.symbol}${d.status === "ACTIVATED" ? "" : " (off)"}`,
+              value: d.edge_r ?? null, display: `${(d.edge_r ?? 0) >= 0 ? "+" : ""}${(d.edge_r ?? 0).toFixed(2)}R`, title: d.reason }))} />
+          </>}
+          {unscored.length > 0 && (
+            <details className="fold inline">
+              <summary>{unscored.length} symbol{unscored.length === 1 ? "" : "s"} decided without an edge figure</summary>
+              {unscored.map((d) => <div key={d.symbol} className="small"><b>{d.symbol}</b> <Badge tone={d.status === "ACTIVATED" ? "up" : "flat"}>{d.status === "ACTIVATED" ? "on" : "off"}</Badge> <span className="faint">{d.reason}</span></div>)}
+            </details>
+          )}
+        </div>
       )}
     </Card>
 
-    <Card title="Symbol universe" sub={`${symbols.filter((s) => s.is_enabled).length} of ${symbols.length} in the main engine's list · ${symbols.filter((s) => s.orders?.real).length} can send real orders now`} flush
+    <Card title="Symbols" sub="Switch a symbol off to stop the main engine scanning it"
       actions={
         <div className="row wrap" style={{ gap: 6 }}>
           {CLASSES.map((c) => <button key={c} className={`chip ${cls === c ? "on" : ""}`} onClick={() => setCls(c)}>{c === "ALL" ? "All" : c.toLowerCase()}</button>)}
@@ -102,27 +150,9 @@ export function SymbolUniverse() {
         </div>
       }>
       {!list.length ? <Empty title="No symbols" /> : (
-        <div className="table-wrap">
-          <table className="table">
-            <thead><tr><th>Symbol</th><th>Class</th><th>Session</th><th className="r">Spread / max</th><th>Orders</th><th>Engine view</th><th>Allowed</th><th className="r">In list</th></tr></thead>
-            <tbody>
-              {list.map((s) => (
-                <tr key={s.symbol}>
-                  <td><b>{s.symbol}</b></td>
-                  <td className="muted">{s.asset_class.toLowerCase()}</td>
-                  <td><Badge tone={s.is_open ? "up" : "flat"} dot>{s.is_open ? s.session_name.toLowerCase() : "closed"}</Badge></td>
-                  <td className={`num ${s.spread_pips > s.max_spread_pips ? "down" : ""}`}>{s.spread_pips} / {s.max_spread_pips}</td>
-                  <td style={{ whiteSpace: "normal", maxWidth: 300 }}>{s.orders && <>
-                    <Badge tone={s.orders.real ? "up" : "flat"} dot>{s.orders.real ? `Real: ${s.orders.via.join(", ")}` : "Shadow only"}</Badge>
-                    {s.orders.why.map((w) => <div key={w} className="faint" style={{ fontSize: 12 }}>{w}</div>)}
-                  </>}</td>
-                  <td className="muted" style={{ whiteSpace: "normal", maxWidth: 320, fontSize: 12.5 }}>{s.suggestion}</td>
-                  <td>{s.spread_pips > s.max_spread_pips ? <Badge tone="warn">spread too wide</Badge> : <Badge tone="flat">ok</Badge>}</td>
-                  <td style={{ textAlign: "right" }}><Switch checked={s.is_enabled} onChange={(v) => toggle(s.symbol, v)} label={`Scan ${s.symbol}`} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="tile-grid wide">
+          {list.map((s) => <SymbolCard key={s.symbol} s={s} auto={byAuto.get(s.symbol) ?? byAuto.get(s.canonical)} overrides={overrides[s.canonical] ?? overrides[s.symbol] ?? 0}
+            onToggle={(v) => toggle(s.symbol, v)} />)}
         </div>
       )}
     </Card>

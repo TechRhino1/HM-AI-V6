@@ -92,3 +92,54 @@ export function pushSample(buf: { t: number; v: number }[], t: number, v: number
   if (buf.length > cap) buf.splice(0, buf.length - cap);
   return buf;
 }
+
+/** Tiny line of values; colour follows first → last. Renders "no data" text when the series is empty. */
+export function Sparkline({ values, height = 28, label }: { values?: number[]; height?: number; label?: string }) {
+  if (!values || values.length < 2) return <span className="faint spark-none">no data</span>;
+  const lo = Math.min(...values), hi = Math.max(...values), span = hi - lo || 1;
+  const pts = values.map((v, i) => `${((i / (values.length - 1)) * 100).toFixed(2)},${(height - 2 - ((v - lo) / span) * (height - 4)).toFixed(2)}`).join(" ");
+  const up = values[values.length - 1] >= values[0];
+  return (
+    <svg className="spark" viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" height={height} role="img"
+      aria-label={label || `${values.length} points, ${up ? "up" : "down"} from ${values[0]} to ${values[values.length - 1]}`}>
+      <polyline points={pts} fill="none" stroke={`var(--${up ? "up" : "down"})`} strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+export type Health = "OK" | "WARN" | "CRITICAL";
+export const HEALTH_TONE: Record<Health, "up" | "warn" | "down"> = { OK: "up", WARN: "warn", CRITICAL: "down" };
+/** One system-monitor pass (server keeps the last two hours, one a minute). */
+export interface Pass { t: number; status?: Health | null; checks?: Record<string, Health | null> }
+/** One check's status over the recorded passes (the overall status without `name`), oldest first. */
+export const stripCells = (history: Pass[] | undefined, name?: string): { t: number; s: Health | null }[] =>
+  (history || []).map((p) => ({ t: p.t, s: (name ? p.checks?.[name] : p.status) ?? null }));
+
+/** A row of cells, one per monitor pass, coloured by status; a grey cell is a pass with no reading. */
+export function StatusStrip({ history, name, label, quiet }: { history?: Pass[]; name?: string; label: string; quiet?: boolean }) {
+  const cells = stripCells(history, name);
+  if (!cells.length) return quiet ? null : <span className="faint spark-none">no history yet (it builds up after an engine restart)</span>;
+  const bad = cells.filter((c) => c.s && c.s !== "OK").length;
+  return (
+    <div className="sstrip" role="img" aria-label={`${label}: last ${cells.length} checks, ${bad ? `${bad} not ok` : "all ok"}`}>
+      {cells.map((c) => (
+        <i key={c.t} className={c.s ? HEALTH_TONE[c.s] : ""}
+          title={`${new Date(c.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${c.s ? c.s.toLowerCase() : "no reading"}`} />
+      ))}
+    </div>
+  );
+}
+
+/** Where a probability sits against the line below which Auto demotes and the line above which it promotes. */
+export const evidenceTone = (p: number, lo = 0.2, hi = 0.9): "up" | "down" | "flat" => (p < lo ? "down" : p > hi ? "up" : "flat");
+export function EvidenceBar({ p, lo = 0.2, hi = 0.9, label }: { p: number; lo?: number; hi?: number; label: string }) {
+  const pct = (v: number) => `${Math.round(Math.max(0, Math.min(1, v)) * 100)}%`;
+  return (
+    <div className={`ebar ${evidenceTone(p, lo, hi)}`} role="img"
+      aria-label={`${label}: ${pct(p)}. Auto demotes below ${pct(lo)} and promotes above ${pct(hi)}`}>
+      <i style={{ width: pct(p) }} />
+      <b style={{ left: pct(lo) }} title={`demote below ${pct(lo)}`} />
+      <b style={{ left: pct(hi) }} title={`promote above ${pct(hi)}`} />
+    </div>
+  );
+}

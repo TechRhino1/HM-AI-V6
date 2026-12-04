@@ -496,3 +496,59 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .smap-svg { width: 100%; height: 30px; display: block; }
 .smap-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11px; }
 .smap-key i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: -6px; }
+
+/* ---------- System tabs: autopilot strip, status tiles, small charts (features/system) ---------- */
+.small { font-size: 12.5px; }
+.stack.tight { gap: 5px; }
+.autopilot { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ap-chip { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; text-align: left; padding: 10px 12px;
+  border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; cursor: pointer; min-width: 0; }
+.ap-chip:hover, .ap-chip:focus-visible { border-color: var(--accent); }
+.ap-chip.on { border-color: var(--accent); background: var(--accent-soft); }
+.ap-label { font-weight: 600; font-size: 13px; }
+.ap-text { grid-column: 1 / -1; font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.tile-grid.wide { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
+.tile, .tile-card { display: grid; gap: 8px; align-content: start; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2);
+  border: 1px solid var(--line); border-left: 3px solid var(--line-2); min-width: 0; overflow-wrap: anywhere; }
+.tile.warn { border-left-color: var(--warn); }
+.tile.down { border-left-color: var(--down); }
+.tile.off { opacity: 0.6; }
+.tile-card { padding: 14px; gap: 12px; border-left-width: 1px; border-radius: var(--radius); }
+.tile-card h3, .fold h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.tile-card p, .tile p { margin: 0; }
+.tile-val { font-size: 16px; font-weight: 600; }
+.sstrip { display: flex; gap: 1px; height: 10px; }
+.sstrip > i { flex: 1; min-width: 1px; border-radius: 1px; background: var(--surface-3); }
+.sstrip > i.up, .sbar > i.up { background: var(--up); }
+.sstrip > i.warn, .sbar > i.warn { background: var(--warn); }
+.sstrip > i.down, .sbar > i.down { background: var(--down); }
+.sbar { display: flex; gap: 2px; height: 12px; }
+.sbar > i { border-radius: 4px; min-width: 6px; }
+.ebar { position: relative; height: 8px; border-radius: 99px; background: var(--surface-3); }
+.ebar > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.ebar.up > i { background: var(--up); }
+.ebar.down > i { background: var(--down); }
+.ebar > b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text-3); border-radius: 1px; }
+.meter-row { display: grid; grid-template-columns: minmax(64px, auto) 1fr auto; align-items: center; gap: 8px; font-size: 12.5px; }
+.gauges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: center; }
+details.fold > summary { cursor: pointer; font-size: 12.5px; color: var(--text-2); padding: 2px 0; }
+details.fold.card > summary { padding: 14px 16px; font-size: 14px; font-weight: 600; color: var(--text); }
+details.fold.inline > summary { color: var(--accent-2); }
+details.fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chip.static { cursor: default; }
+.setting-row { padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); gap: 12px; cursor: pointer; }
+.feed-row { align-items: flex-start; }
+.feed-when { width: 68px; flex: none; }
+.list-item.wrap { flex-wrap: wrap; }
+.table td.wrap-cell { white-space: normal; min-width: 220px; }
+.alert.small { padding: 8px 10px; }
+.alert-item.down { border-left-color: var(--down); }
+.alert-item.warn { border-left-color: var(--warn); }
+.alert-item.up { border-left-color: var(--up); }
+@media (max-width: 900px) { .autopilot { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .card-grid, .tile-grid, .tile-grid.wide { grid-template-columns: minmax(0, 1fr); } }
+.tile-card .seg button { white-space: nowrap; padding-inline: 6px; }
+/* phone: wide header actions drop under the title instead of squeezing it */
+@media (max-width: 560px) { .card-head > .grow { flex-basis: 55%; } }

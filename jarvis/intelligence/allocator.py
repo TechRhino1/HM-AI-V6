@@ -78,7 +78,7 @@ def start(module: str, was_real: bool, state_dir: str) -> None:
 
 
 def decide(module: str, nets: List[float], gate_passed: bool, sprt_edge: bool, replay: Dict[str, float],
-           state_dir: str) -> Dict[str, Any]:
+           state_dir: str, live: bool = False) -> Dict[str, Any]:
     """Advance one auto module's state on its current shadow journal; persists and audits a change."""
     st = load(state_dir)
     cur = st.get(module, {"state": "shadow", "reason": "start: no recorded previous mode"})
@@ -97,15 +97,19 @@ def decide(module: str, nets: List[float], gate_passed: bool, sprt_edge: bool, r
     if st.get(module) != row:
         st[module] = row
         _save(state_dir, st)
-    return {**row, "validated": VALIDATED, "explanation": explain(row, gate_passed)}
+    return {**row, "validated": VALIDATED, "live": VALIDATED or live, "explanation": explain(row, gate_passed, live)}
 
 
-def explain(row: Dict[str, Any], gate_passed: bool) -> str:
-    """Plain-English reason shown on the dashboard."""
+def explain(row: Dict[str, Any], gate_passed: bool, live: bool = False) -> str:
+    """Plain-English reason shown on the dashboard. `live`: auto acts although unvalidated (demo engine)."""
     p, n = row.get("p_positive", 0.0), row.get("trades", 0)
     if row["state"] == "real":
-        head = f"Would trade real: {p:.0%} chance the edge is positive after {n} shadow trades."
+        head = (f"{'Trades' if VALIDATED or live else 'Would trade'} real: {p:.0%} chance the edge is positive "
+                f"after {n} shadow trades.")
     else:
         head = (f"Shadow only: {p:.0%} chance the edge is positive after {n} shadow trades"
                 + ("" if gate_passed else "; the rule failed research, so the allocator never makes it real") + ".")
-    return head + ("" if VALIDATED else " The allocator is not validated, so auto never sends real orders.")
+    if VALIDATED:
+        return head
+    return head + (" The allocator is not validated: it acts on the demo account only." if live
+                   else " The allocator is not validated, so auto never sends real orders.")

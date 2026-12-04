@@ -20,6 +20,7 @@ import logging
 import math
 import os
 from datetime import datetime, timezone
+from itertools import accumulate
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("JARVIS_ForwardTest")
@@ -47,6 +48,14 @@ STATE_DIR = os.path.join(_REPO, "data", "forward_tests")
 KILL_FILE = "kill_switch.json"
 # Shadow rows known to be wrong; never counted (gold 2026-12-01: closed 46 s after entry by a fixed bug).
 EXCLUDED_ROWS = {("gold_asia", "2026-12-01T23:00:21.649785+00:00")}
+_ENGINE = None   # the orchestrator, set by build_all(); its mode can change at runtime
+
+
+def auto_live() -> bool:
+    """Whether `auto` may send real orders: a validated allocator, or a demo engine (operator choice
+    2026-12-04: the unvalidated allocator may practise on demo money, never on a live account)."""
+    from jarvis.intelligence import allocator
+    return allocator.VALIDATED or str(getattr(_ENGINE, "mode", "") or "").lower() == "demo"
 
 
 def module_mode(module: str) -> str:
@@ -145,7 +154,7 @@ def allocator_view(module: str, state_dir: str = STATE_DIR) -> Dict[str, Any]:
     ref = REPLAY[module]
     if module_mode(module) == "auto":
         return allocator.decide(module, nets, GATE.get(module) == "PASSED", sprt(module, nets)["verdict"] == "edge",
-                                ref, state_dir)
+                                ref, state_dir, live=auto_live())
     post = allocator.posterior(nets, allocator.PRIOR_HAIRCUT * ref["mean_pct"], abs(ref["mean_pct"]) or 1e-6,
                                ref["sd_pct"])
     return {"state": None, "p_positive": round(post["p_positive"], 3), "trades": len(nets),
@@ -157,7 +166,7 @@ def real_allowed(module: str, state_dir: str = STATE_DIR, latch: bool = True) ->
     mode = module_mode(module)
     if mode == "auto":
         from jarvis.intelligence import allocator
-        if not allocator.VALIDATED:
+        if not auto_live():
             return False, "Auto mode sends no real orders (its allocator failed validation); set it to Real to trade"
         if allocator_view(module, state_dir)["state"] != "real":
             return False, "Auto mode: the allocator is holding it in shadow"
@@ -268,7 +277,8 @@ def status(state_dir: str = STATE_DIR) -> List[Dict[str, Any]]:
         rows.append({"module": m, "real_now": real_now, "why": why, "strategy": STRATEGY[m], "mode": module_mode(m), "gate": GATE[m],
                      "needs_equity": NEEDS_EQUITY[m], "note": NOTES.get(m, ""), "kill_switch": kill.get(m),
                      "evidence": sprt(m, nets), "shadow": {"trades": len(nets),
-                                                           "sum_pct": round(sum(nets), 3) if nets else 0.0},
+                                                           "sum_pct": round(sum(nets), 3) if nets else 0.0,
+                                                           "curve": [round(c, 3) for c in accumulate(nets)][-200:]},
                      "real": _real_stats(STRATEGY[m]), "replay": REPLAY[m], "allocator": allocator_view(m, state_dir)})
     return rows
 
@@ -304,6 +314,8 @@ def build_all(orchestrator) -> list:
     from jarvis.forward_tests.usdjpy_carry import build as ujc
     from jarvis.forward_tests.prefomc import build as prefomc   # shadow journal only: no order code, no mode
     from jarvis.forward_tests.paper_lab import build as lab     # paper journals only: no order code, no mode
+    global _ENGINE
+    _ENGINE = orchestrator
     out = []
     for b in (dipbuy, gold, ibs, ujc, prefomc, lab):
         out += b(orchestrator)

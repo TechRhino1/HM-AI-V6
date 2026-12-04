@@ -863,6 +863,18 @@ class JarvisOrchestrator:
         _safe("unmanaged_positions", _unmanaged)
         return out
 
+    def _governor_risk_mult(self, symbol: str) -> float:
+        """The governor's reduce-only risk multiplier for one symbol; RiskEngine applies it on both
+        dispatch paths. A THROTTLED symbol is cut further by trading.governor_throttle_mult (1.0 = off)."""
+        try:
+            gd = self.llm_controller.get_latest_directives()
+            mult = min(1.0, float(gd.risk_multiplier))
+            if getattr((gd.symbol_directives or {}).get(symbol), "status", None) == "THROTTLED":
+                mult *= min(1.0, max(0.25, float(getattr(SETTINGS.trading, "governor_throttle_mult", 1.0) or 1.0)))
+            return mult
+        except Exception:
+            return 1.0
+
     AUTO_TUNE_EVERY_SEC = 1800.0
 
     def _maybe_auto_tune(self, now: float):
@@ -1078,6 +1090,12 @@ class JarvisOrchestrator:
                 extra_checks=self._monitor_extras(now),
                 **self._live_drift_inputs())
             _sm.record_drift_advisory(self.monitor_state)
+            # shortcut: in memory only (empty after a restart), write it to data/ if a longer history is wanted
+            if getattr(self, "monitor_history", None) is None:
+                from collections import deque
+                self.monitor_history = deque(maxlen=120)   # 2 hours of 60 s passes
+            self.monitor_history.append({"t": int(now), "status": self.monitor_state.get("status"), "checks": {
+                k: (v or {}).get("status") for k, v in (self.monitor_state.get("checks") or {}).items()}})
             # Drift is a tightening: a cell trading well below its holdout stops (a new evidence
             # version; promote_model rollback mode_evidence <v> undoes it). Paper never refuses live.
             if str(self.mode).lower() != "paper":
@@ -2970,10 +2988,7 @@ class JarvisOrchestrator:
         # Hard vetoes the arbiter dispatch must honour. The scan runs dry, and the
         # arbiter can promote a WAIT to EXECUTE, so these are computed whatever the
         # verdict -- the gates above only fire when this cycle itself wants entry.
-        try:  # governor may only reduce risk; RiskEngine applies it on both dispatch paths
-            decision.governor_risk_mult = min(1.0, float(self.llm_controller.get_latest_directives().risk_multiplier))
-        except Exception:
-            decision.governor_risk_mult = 1.0
+        decision.governor_risk_mult = self._governor_risk_mult(symbol)
         decision.dispatch_vetoes = self._dispatch_vetoes(
             symbol, _prof, _profile_lookup_failed, is_session_blackout,
             _premium_offwindow_elite, gov_sym_dir, _conflict, is_exec_style_match,

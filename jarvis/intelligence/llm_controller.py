@@ -120,30 +120,50 @@ class GovernorDirectives:
         return d
 
 
-def recent_governor_activity(limit: int = 10) -> List[Dict[str, Any]]:
-    """The last `limit` governor decisions from the audit log, newest first (reads only its tail)."""
+# What the automation did, for the dashboard feed: governor changes, allocator moves, mode changes,
+# kill-switch resets and settings versions (a symbol auto-tune shows as a settings version).
+FEED_EVENTS = ("governor_directive", "allocator_transition", "strategy_mode_changed", "kill_switch_reset", "activate")
+_FEED_KEYS = ("ts", "event", "source", "posture", "risk_multiplier", "paused", "throttled", "reasoning",
+              "module", "name", "old", "new", "reason", "user", "version", "author")
+
+
+def _audit_rows(nbytes: int, events: tuple) -> List[Dict[str, Any]]:
+    """Audit rows of the given events from the last `nbytes` of the log, newest first."""
     try:
         from jarvis.learning.model_registry import _root
         path = os.path.join(_root(), "audit.jsonl")
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - 65536))
+            f.seek(max(0, f.tell() - nbytes))
             lines = f.read().decode("utf-8", errors="replace").splitlines()
     except OSError:
         return []
     out: List[Dict[str, Any]] = []
     for line in reversed(lines):
-        if '"governor_directive"' not in line:
+        if not any(f'"{e}"' in line for e in events):
             continue
         try:
             r = json.loads(line)
         except ValueError:
             continue
-        out.append({k: r.get(k) for k in ("ts", "source", "posture", "risk_multiplier", "paused",
-                                           "throttled", "reasoning")})
-        if len(out) >= limit:
-            break
+        if r.get("event") in events and (r.get("event") != "activate" or r.get("model") == "settings"):
+            out.append(r)
     return out
+
+
+def recent_governor_activity(limit: int = 10) -> List[Dict[str, Any]]:
+    """The last `limit` governor decisions from the audit log, newest first (reads only its tail)."""
+    return [{k: r.get(k) for k in ("ts", "source", "posture", "risk_multiplier", "paused", "throttled", "reasoning")}
+            for r in _audit_rows(65536, ("governor_directive",))[:limit]]
+
+
+def agent_feed(limit: int = 40, history: int = 200) -> Dict[str, Any]:
+    """{"feed": the last `limit` automatic or operator changes, newest first;
+    "risk_history": the governor's risk multiplier over its last `history` changes, oldest first}."""
+    rows = _audit_rows(524288, FEED_EVENTS)
+    gov = [r for r in rows if r.get("event") == "governor_directive"][:history]
+    return {"feed": [{k: r[k] for k in _FEED_KEYS if r.get(k) is not None} for r in rows[:limit]],
+            "risk_history": [{"ts": r.get("ts"), "risk_multiplier": r.get("risk_multiplier")} for r in reversed(gov)]}
 
 
 def governor_status(controller: Any = None, published: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -162,6 +182,8 @@ def governor_status(controller: Any = None, published: Optional[Dict[str, Any]] 
         "throttled": sorted(s for s, d in syms.items() if (d or {}).get("status") == "THROTTLED"),
         "ai": controller.ai_status() if controller is not None else (published or {}).get("ai"),
         "activity": recent_governor_activity(),
+        **agent_feed(),
+        "symbols": {s: {"status": (d or {}).get("status"), "reason": (d or {}).get("reason")} for s, d in syms.items()},
     }
 
 

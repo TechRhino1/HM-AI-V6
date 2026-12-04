@@ -1611,6 +1611,13 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._post_action_toggle_safe_mode()
             elif path == "/api/action/set_strategy_mode":
                 self._set_strategy_mode(data)
+            elif path == "/api/action/set_governor_throttle":
+                from jarvis.config.settings import persist_governor_throttle
+                on = data.get("on") is True
+                if not persist_governor_throttle(on, author=self._actor()):
+                    self._send_json({"status": "ERROR", "error": "could not persist config/settings.json"}, 500)
+                else:
+                    self._send_json({"status": "SUCCESS", "on": on})
             elif path == "/api/action/reset_kill_switch":
                 self._reset_kill_switch(data)
             elif path == "/api/action/rollback_settings":
@@ -2293,6 +2300,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 "config": {"verifier": asdict(SETTINGS.verifier), "gates": asdict(SETTINGS.gates),
                            "forward_tests": asdict(SETTINGS.forward_tests), "monitor": asdict(SETTINGS.monitor)},
                 "maintenance": getattr(orch, "last_maintenance", None),
+                "history": list(getattr(orch, "monitor_history", None) or []),
             })
         elif path == "/api/strategies":
             from jarvis.forward_tests import modes as _modes
@@ -2305,6 +2313,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 "modules": _modes.status(), "legacy": _modes.legacy_status(),
                 "valid_modes": list(_modes.VALID_MODES),
                 "allocator_validated": _alloc.VALIDATED,
+                "auto_live": _modes.auto_live(),
                 "max_real_positions": int(getattr(SETTINGS.forward_tests, "max_real_positions", 0) or 0),
                 "settings_versions": [{"version": v, "active": v == reg.get("active"),
                                        **{k: i.get(k) for k in ("created", "reason", "author", "status")}}
@@ -2455,7 +2464,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 # Only an already-attached orchestrator: get_orchestrator() would create one.
                 orch = JarvisRequestHandler.orchestrator
                 self._send_json({**ai_client.status(), "governor": governor_status(
-                    getattr(orch, "llm_controller", None), GLOBAL_STATE.llm_governor_state)})
+                    getattr(orch, "llm_controller", None), GLOBAL_STATE.llm_governor_state),
+                    "throttle_mult": float(getattr(SETTINGS.trading, "governor_throttle_mult", 1.0) or 1.0)})
             elif path == "/api/ai/brief":
                 from jarvis.ai import briefs
                 kind = q("kind", "pre")
