@@ -1,14 +1,14 @@
 {
  "eurusd_ny_long": {
-  "open": null,
-  "last_day": "2026-12-03"
+  "open": {
+   "entry_utc": "2026-12-04T16:00:04.585019+00:00",
+   "exit_at": "2026-12-04T21:55:00+00:00",
+   "entry_px": 1.0842
+  },
+  "last_day": "2026-12-04"
  },
  "eurusd_eu_short": {
-  "open": {
-   "entry_utc": "2026-12-04T08:00:12.301524+00:00",
-   "exit_at": "2026-12-04T16:00:00+00:00",
-   "entry_px": 1.08033
-  },
+  "open": null,
   "last_day": "2026-12-04"
  },
  "btc_weekend_high": {
