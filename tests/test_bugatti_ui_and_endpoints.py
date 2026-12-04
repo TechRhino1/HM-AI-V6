@@ -71,7 +71,8 @@ class TestBugattiEndpoints(unittest.TestCase):
             mod._json = old_json
 
     def test_intelligence_calibration_endpoint(self):
-        """Verify /api/intelligence/calibration returns Brier score, ECE, and honest base rates."""
+        """/api/intelligence/calibration returns the measured calibration file and honest base rates
+        (never the typed-in bins it used to; see tests/test_daily_calibration.py)."""
         class MockHandler:
             def __init__(self): self.data = None
         import jarvis.api.intelligence_api as mod
@@ -82,10 +83,9 @@ class TestBugattiEndpoints(unittest.TestCase):
             handled = INTELLIGENCE.handle_get('/api/intelligence/calibration', {}, handler)
             self.assertTrue(handled)
             self.assertIsNotNone(handler.data)
-            self.assertEqual(handler.data["status"], "OK")
-            self.assertIn("brier_score", handler.data)
-            self.assertIn("ece", handler.data)
-            self.assertIn("calibration_bins", handler.data)
+            self.assertIn(handler.data["status"], ("OK", "NO_DATA"))
+            self.assertIn("reliability", handler.data)
+            self.assertNotIn("calibration_bins", handler.data)
             self.assertIn("honest_base_rates", handler.data)
             self.assertIn("XAUUSD", handler.data["honest_base_rates"])
         finally:

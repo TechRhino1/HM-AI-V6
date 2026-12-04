@@ -211,6 +211,34 @@ def record_monitor(row: Dict[str, Any]) -> None:
         logger.warning("decision journal monitor write failed: %s", e)
 
 
+def record_paper(c: Any, **extra: Any) -> None:
+    """Journal one would-send setup as a paper trade (kind=paper), once per (symbol, style, strategy,
+    side) per hour: the same count tools/research/counterfactual.py scores on real prices."""
+    try:
+        from jarvis.config.runtime import is_offline
+        if is_offline():
+            return
+        d = getattr(c, "decision_obj", None)
+        row = {"kind": "paper", "decision": "PAPER_READY", "symbol": c.symbol, "style": c.trade_style,
+               "strategy": getattr(c.strategy, "value", c.strategy), "bias": c.bias,
+               "entry": c.entry_price, "sl": c.stop_loss, "tp": c.take_profit,
+               "win_prob": getattr(d, "model_confidence", None), "rr": c.risk_reward_ratio,
+               "ev": c.expected_value, **extra}
+        key = ("PAPER", row["symbol"], row["style"], row["strategy"], row["bias"])
+        hour = time.strftime("%Y%m%d%H", time.gmtime())
+        with _LOCK:
+            if _LAST.get(key) == hour:
+                return
+            _LAST[key] = hour
+            os.makedirs(_dir(), exist_ok=True)
+            row["ts"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            with open(os.path.join(_dir(), time.strftime("decisions_%Y%m%d.jsonl", time.gmtime())),
+                      "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, default=str) + "\n")
+    except Exception as e:
+        logger.warning("decision journal paper write failed: %s", e)
+
+
 def record_auto(row: Dict[str, Any]) -> None:
     """Journal one Trade Style AUTO verdict for a symbol (tagged kind=auto); written only when that
     symbol's verdict changes, so a quiet symbol doesn't add a row every cycle."""

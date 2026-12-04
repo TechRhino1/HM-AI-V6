@@ -3275,6 +3275,26 @@ class JarvisOrchestrator:
         kept = {id(c) for c in keep}
         return [c for c in ranked if id(c) in kept]
 
+    def _journal_paper(self, ranked: List[Any]) -> None:
+        """The paper record: every setup the dispatch loop would send on (exec-ready, no promotion hole,
+        no dispatch veto), whether or not its style or symbol x style cell may trade. Scored daily on
+        real prices (tools/calibrate_daily.py). Slots, cooldowns and the risk engine are not applied."""
+        from jarvis.intelligence import calibration as _calibration
+        from jarvis.observability import decision_journal as _dj
+        for c in ranked or []:
+            try:
+                d = c.decision_obj
+                action = getattr(d, "decision", "") if d else ""
+                if not _is_exec_ready(c, action, _unsoftened_failure_count(d)) or getattr(d, "dispatch_vetoes", None) != []:
+                    continue
+                if SETTINGS.gates.promotion_hole_mode == "enforce" and _promotion_hole(d, action, practice_floor(
+                        self.mode, c.risk_reward_ratio,
+                        max(_CONFIDENCE_FLOOR, float(getattr(d, "min_confidence", 0.0) or 0.0)))):
+                    continue
+                _dj.record_paper(c, cal_refuse=_calibration.shadow_refuses(c.symbol, c.trade_style))
+            except Exception as exc:  # noqa: BLE001 - the paper record never reaches the trading path
+                logger.debug("paper journal skipped %s: %s", getattr(c, "symbol", "?"), exc)
+
     def _orchestration_loop_single_pass(self, dry_run: bool = False) -> List[Dict[str, Any]]:
         """Executes a single multi-style radar sweep across SWING, DAY_TRADING, and SCALP with Universal Opportunity Arbitration."""
         try:
@@ -3297,6 +3317,8 @@ class JarvisOrchestrator:
                 f"WinP={best_opportunity.win_prob:.0f}% | EV={best_opportunity.expected_value:.2f}R | Confluence={best_opportunity.confluence_score:.1f}"
             )
 
+        if not dry_run:
+            self._journal_paper(ranked_candidates)
         dispatch_candidates = ranked_candidates
         if (self.trade_style or "").upper() == "AUTO" and ranked_candidates:
             dispatch_candidates = self._apply_auto_style(ranked_candidates)
@@ -3305,6 +3327,7 @@ class JarvisOrchestrator:
         # `trading.engine_dispatch` is the operator master switch: false keeps the scan and the
         # radar alive but sends no engine order (the paper book keeps only accepted FT_ edges).
         if dispatch_candidates and not dry_run and bool(getattr(SETTINGS.trading, "engine_dispatch", True)):
+            from jarvis.intelligence import calibration as _calibration
             from jarvis.observability import decision_journal as _dj
             for candidate in dispatch_candidates:
                 d_action = getattr(candidate.decision_obj, "decision", "") if candidate.decision_obj else ""
@@ -3315,7 +3338,8 @@ class JarvisOrchestrator:
                 if candidate.decision_obj is not None:
                     candidate.decision_obj.gate_trace = _trace
                 _styles = [str(s).upper() for s in (getattr(SETTINGS.trading, "engine_dispatch_styles", None) or [])]
-                if _styles and str(candidate.trade_style or "").upper() not in _styles:
+                if _styles and str(candidate.trade_style or "").upper() not in _styles \
+                        and not _calibration.earned(candidate.symbol, candidate.trade_style):
                     _trace.reject("STYLE_DISPATCH_OFF", f"{candidate.trade_style} not in trading.engine_dispatch_styles")
                     _dj.record_attempt(_trace)
                     continue

@@ -1,7 +1,7 @@
 // Pure display logic for the System tabs (no React, no fetching), so it can be tested directly.
 import type { Health } from "../../components/viz";
 import type { AutoTuneState } from "../../lib/types";
-import type { AiStatus, Check, FeedRow, ModuleRow, StrategiesPayload } from "./types";
+import type { AiStatus, Check, FeedRow, ModuleRow, StrategiesPayload, StyleCell } from "./types";
 
 export const MODULE_LABEL: Record<string, string> = {
   gold_asia: "Gold Asia session", index_ibs: "Index IBS (D1)", usdjpy_carry: "USDJPY carry (H1)", index_dipbuy: "Index dip-buy (D1)",
@@ -74,6 +74,15 @@ export const countByStatus = (checks: Record<string, Check>) => {
 // ── Activity feed ───────────────────────────────────────────────────────────
 const names = (xs?: string[] | null) => (xs && xs.length ? xs.join(", ") : "");
 /** One audit row as a kind and a plain sentence. */
+const signedR = (v?: number) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}R`);
+export const styleName = (s?: string) => (s || "").replace(/_/g, " ").toLowerCase();
+/** One symbol's line under a main-engine style: its measured result and where it stands. */
+export function cellNote(c: StyleCell, earnN = 40): string {
+  if (c.state === "earned") return "real on demo (earned on paper, on probation)";
+  const verdict = c.edge == null ? "too few trades for a verdict" : c.refuse ? "calibration says refuse" : "calibration allows";
+  return `paper ${c.paper_n ?? 0} of ${earnN} · ${verdict}`;
+}
+
 export function feedLine(r: FeedRow): { kind: string; tone: Tone; text: string } {
   switch (r.event ?? "governor_directive") {
     case "allocator_transition":
@@ -82,6 +91,14 @@ export function feedLine(r: FeedRow): { kind: string; tone: Tone; text: string }
       return { kind: "Mode", tone: "flat", text: `${r.name}: ${r.old} → ${r.new}${r.user ? ` (by ${r.user})` : ""}` };
     case "kill_switch_reset":
       return { kind: "Reset", tone: "warn", text: `${moduleLabel(r.name || "")}: kill switch reset${r.user ? ` by ${r.user}` : ""}` };
+    case "calibration_switch":
+      return { kind: "Calibration", tone: "accent", text: r.enforce
+        ? `Switched on: ${r.trades} paper trades it would have refused averaged ${signedR(r.mean_r)} (t ${r.t}).`
+        : `Switched off again: the last ${r.trades} refused paper trades averaged ${signedR(r.mean_r)} (t ${r.t}).` };
+    case "cell_earned":
+      return { kind: "Calibration", tone: "up", text: `${r.symbol} ${styleName(r.style)} earned real demo orders: ${r.trades} paper trades averaged ${signedR(r.mean_r)} (t ${r.t}).` };
+    case "cell_stopped":
+      return { kind: "Calibration", tone: "warn", text: `${r.symbol} ${styleName(r.style)} is back on paper: ${r.trades} real trades averaged ${signedR(r.mean_r)}.` };
     case "activate":
       return { kind: "Settings", tone: "flat", text: `${r.version}: ${r.reason || "settings saved"}${r.author ? ` (${r.author})` : ""}` };
     default: {

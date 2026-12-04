@@ -3,12 +3,14 @@ import type { Resource } from "../../lib/hooks";
 import { useFeedback } from "../../components/feedback";
 import { Badge, Card, ErrorNote, Loading, Seg, Stat, Switch } from "../../components/ui";
 import { DivergingBars, EvidenceBar, Sparkline } from "../../components/viz";
-import { moduleLabel, moduleState } from "./logic";
-import type { CfStats, LegacyRow, Mode, ModuleRow, StrategiesPayload, Version } from "./types";
+import { cellNote, moduleLabel, moduleState } from "./logic";
+import type { CfStats, LegacyRow, Mode, ModuleRow, StrategiesPayload, StyleCell, Version } from "./types";
 
 const MODE_OPTS: { value: Mode; label: string }[] = [
   { value: "off", label: "Off" }, { value: "shadow", label: "Shadow" }, { value: "real", label: "Real" }, { value: "auto", label: "Auto" },
 ];
+// A main-engine style is either on paper (scanned and scored, no orders) or real.
+const STYLE_OPTS: { value: Mode; label: string }[] = [{ value: "shadow", label: "Paper" }, { value: "real", label: "Real" }];
 const VERDICT = { edge: "edge confirmed", no_edge: "no edge", undecided: "undecided" } as const;
 const money = (v?: number) => (v === undefined ? "–" : `${v >= 0 ? "+" : "−"}$${Math.abs(v).toFixed(2)}`);
 const signed = (v: number, d = 2) => `${v >= 0 ? "+" : ""}${v.toFixed(d)}`;
@@ -74,6 +76,23 @@ const cfRow = (l: LegacyRow, s?: CfStats) => ({
   label: l.module.replace("legacy:", "").replace("_", " ").toLowerCase(), value: s ? s.mean_R : null,
   display: s ? `${signed(s.mean_R)}R` : "", title: s ? `${s.n} setups · ${s.win_pct}% winners` : "not tracked",
 });
+
+/** A style's measured record per symbol, from the daily calibration: mean R as a bar, and where each stands. */
+export function StyleCells({ cells }: { cells?: StyleCell[] }) {
+  if (!cells?.length) return null;
+  const earned = cells.filter((c) => c.state === "earned").length;
+  return (
+    <details className="fold inline" style={{ flexBasis: "100%" }}>
+      <summary>Per symbol ({cells.length}){earned ? ` · ${earned} earned real` : ""}</summary>
+      <DivergingBars label="Measured result per symbol in R, if every would-send setup had been traded"
+        rows={cells.map((c) => ({ label: c.symbol, value: c.mean_r, display: `${signed(c.mean_r)}R`,
+          title: `${c.n} scored setups · ${cellNote(c)}` }))} />
+      <div className="stack tight" style={{ marginTop: 6 }}>
+        {cells.map((c) => <div key={c.symbol} className="faint small"><b>{c.symbol}</b> {cellNote(c)}</div>)}
+      </div>
+    </details>
+  );
+}
 
 /** System › Strategies: what each strategy is doing, who decides (you or Auto), and the evidence. */
 export function Strategies({ res }: { res: Resource<StrategiesPayload> }) {
@@ -167,8 +186,9 @@ export function Strategies({ res }: { res: Resource<StrategiesPayload> }) {
                 <div key={l.module} className="list-item wrap">
                   <span className="grow"><b>{style.replace("_", " ").toLowerCase()}</b>{l.note && <div className="faint small">{l.note}</div>}</span>
                   {l.mode === "off" ? <Badge tone="flat">Not scanned</Badge>
-                    : <Seg value={l.mode} options={MODE_OPTS.filter((o) => o.value === "shadow" || o.value === "real")}
+                    : <Seg value={l.mode} options={STYLE_OPTS}
                         onChange={(v) => v !== l.mode && setMode(l.module, `${style.replace("_", " ").toLowerCase()} style`, v, "FAILED", l.mode)} />}
+                  <StyleCells cells={l.cells} />
                 </div>
               );
             })}

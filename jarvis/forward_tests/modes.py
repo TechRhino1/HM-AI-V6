@@ -55,7 +55,12 @@ def auto_live() -> bool:
     """Whether `auto` may send real orders: a validated allocator, or a demo engine (operator choice
     2026-12-04: the unvalidated allocator may practise on demo money, never on a live account)."""
     from jarvis.intelligence import allocator
-    return allocator.VALIDATED or str(getattr(_ENGINE, "mode", "") or "").lower() == "demo"
+    return allocator.VALIDATED or is_demo()
+
+
+def is_demo() -> bool:
+    """Whether this process is the engine running on the demo account (read live: the mode can change)."""
+    return str(getattr(_ENGINE, "mode", "") or "").lower() == "demo"
 
 
 def module_mode(module: str) -> str:
@@ -297,12 +302,19 @@ def legacy_status(counterfactual_path: Optional[str] = None) -> List[Dict[str, A
             cf = json.load(f).get("by_style", {})
     except (OSError, ValueError):
         pass
+    from jarvis.intelligence import calibration
+    cal = calibration.load()
+    cells = cal.get("cells") or {}
     rows = []
     for s in LEGACY_STYLES:
         real = bool(t.engine_dispatch) and (not styles or s in styles) and s not in disabled
         rows.append({"module": f"legacy:{s}", "mode": "real" if real else ("off" if s in disabled else "shadow"),
                      "gate": "FAILED", "note": "not scanned (trading.disabled_styles)" if s in disabled else "",
-                     "counterfactual": cf.get(s)})
+                     "counterfactual": cf.get(s),
+                     # the daily calibration's record per symbol (intelligence/calibration.py)
+                     "cells": [{"symbol": k.split("|", 1)[0], **{f: c.get(f) for f in (
+                         "n", "mean_r", "win_rate", "edge", "refuse", "paper_n", "paper_mean_r", "paper_t", "state")}}
+                               for k, c in sorted(cells.items()) if k.endswith(f"|{s}")]})
     return rows
 
 

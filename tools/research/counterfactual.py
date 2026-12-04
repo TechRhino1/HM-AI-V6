@@ -55,13 +55,19 @@ def setups(since: str) -> pd.DataFrame:
                              "strategy": r.get("strategy"), "side": 1 if r["bias"].upper() == "BUY" else -1,
                              "decision": r.get("decision"), "authorized": bool(r.get("authorized")),
                              "failing": tuple(sorted(r.get("failing") or ())),
+                             # kind=paper: the engine's own would-send record, with the calibration
+                             # verdict in force when it was written (tools/calibrate_daily.py)
+                             "paper": r.get("kind") == "paper", "win_prob": r.get("win_prob"),
+                             "cal_refuse": r.get("cal_refuse"),
                              "entry": e, "sl": sl, "tp": tp})
     df = pd.DataFrame(rows)
     if df.empty:
         return df
     df["ts"] = pd.to_datetime(df["ts"], utc=True)
     df["hour"] = df["ts"].dt.floor("h")
-    return df.sort_values("ts").drop_duplicates(["symbol", "style", "strategy", "side", "hour"])
+    # a paper row wins its hour: it carries the would-send flag the plain verdict row lacks
+    return (df.sort_values(["paper", "ts"], ascending=[False, True])
+            .drop_duplicates(["symbol", "style", "strategy", "side", "hour"]).sort_values("ts"))
 
 
 def evaluate(df: pd.DataFrame) -> pd.DataFrame:
@@ -101,7 +107,8 @@ def evaluate(df: pd.DataFrame) -> pd.DataFrame:
 
 def is_ready(df: pd.DataFrame) -> pd.Series:
     """The engine said go: EXECUTE (what DecisionEngine emits) or the older BUY/SELL/TRADE, or authorized."""
-    return df["decision"].isin(["EXECUTE", "BUY", "SELL", "TRADE"]) | df["authorized"].astype(bool)
+    ready = df["decision"].isin(["EXECUTE", "BUY", "SELL", "TRADE"]) | df["authorized"].astype(bool)
+    return ready | df["paper"].astype(bool) if "paper" in df else ready   # a table scored before paper rows existed
 
 
 def _stats(r: pd.Series) -> dict:

@@ -651,8 +651,9 @@ def _overrides_for(symbol: str) -> List[Dict[str, Any]]:
     from jarvis.data.symbol_registry import resolve
     reload_deployment_overrides()  # an edit to settings.json applies without a restart
     names = {str(symbol).upper(), str(resolve(symbol).canonical).upper()}
+    from jarvis.intelligence import calibration
     return [o for o in (getattr(SETTINGS.gates, "deployment_overrides", None) or [])
-            if str(o.get("symbol", "")).upper() in names and o.get("style")]
+            if str(o.get("symbol", "")).upper() in names and o.get("style")] + calibration.earned_overrides(names)
 
 
 def _live_style_r(symbol: str, style: str, since: str) -> tuple:
@@ -710,6 +711,20 @@ def _override_verdict(symbol: str, style: str, o: Dict[str, Any], evidence: str)
 
 
 def deployment_refusal(symbol: str, style: Optional[str] = None) -> Optional[str]:
+    """Why `symbol` (optionally in trade `style`) may not trade live, or None if it may: the evidence
+    gate with its overrides (`_gate_refusal`), then the daily calibration, which can only refuse a
+    cell the gate lets through (jarvis.intelligence.calibration; demo engine, once switched on)."""
+    why = _gate_refusal(symbol, style)
+    if why is None and style:
+        try:
+            from jarvis.intelligence import calibration
+            return calibration.refusal(symbol, style)
+        except Exception as exc:  # noqa: BLE001 - a broken calibration file must not stop the gate's own verdict
+            logger.warning("calibration verdict unavailable for %s %s: %s", symbol, style, exc)
+    return why
+
+
+def _gate_refusal(symbol: str, style: Optional[str] = None) -> Optional[str]:
     """Why `symbol` (optionally in trade `style`) may not trade live, or None if it may.
 
     The evidence decides (see `_evidence_refusal`). An operator override in

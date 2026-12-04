@@ -1,12 +1,27 @@
 import { usePoll } from "../../lib/hooks";
-import { fixed, num, pct, rMult, tone } from "../../lib/format";
+import { ago, fixed, num, pct, rMult, tone } from "../../lib/format";
 import { Badge, Card, Empty, ErrorNote, Loading, Stat } from "../../components/ui";
 import { useDeployment } from "./useDeployment";
 
-interface ModelCal {
-  brier_score: number; brier_benchmark: number; ece: number; calibration_status: string;
-  calibration_bins: { bin: string; predicted: number; empirical: number; count: number }[];
+/** /api/intelligence/calibration: the daily calibration file (measured), or status NO_DATA before its first run. */
+export interface ModelCal {
+  status: "OK" | "NO_DATA"; setting?: string; start?: string | null; run_at?: string | null;
+  scored?: { setups: number; done: number; ready: number } | null;
+  reliability: { n?: number; base_rate?: number; brier?: number; brier_base?: number;
+    bins?: { lo: number; hi: number; n: number; predicted: number; actual: number }[] };
+  styles: Record<string, { n: number; mean_r: number; t: number; win_rate: number; avg_win: number; avg_loss: number }>;
+  switch?: { enforce: boolean; refused_n: number; refused_mean_r: number; refused_t: number; need_n: number; need_t: number } | null;
+  earned?: string[];
   honest_base_rates: Record<string, { symbol: string; style: string; window_days: number; sample_size: number; measured_winrate: number; profit_factor: number; expectancy_r: number; break_even_wr: number }>;
+}
+/** Where the automatic calibration stands, in words. */
+export function calibrationState(c: Pick<ModelCal, "setting" | "switch">): { value: string; hint: string } {
+  const sw = c.switch;
+  if (c.setting === "off") return { value: "Off", hint: "trading.calibration is off" };
+  if (!sw) return { value: "No run yet", hint: "the daily job has not written a result" };
+  const record = `${sw.refused_n} of ${sw.need_n} refused paper trades, average ${rMult(sw.refused_mean_r)}`;
+  if (sw.enforce && c.setting !== "shadow") return { value: "On (demo)", hint: `refusing losing symbol and style cells · ${record}` };
+  return { value: "On paper", hint: `${record} · switches on at ${sw.need_n} with t ${sw.need_t} or lower` };
 }
 interface Reliability { styles: { style: string; expectancy_r: number; trades: number; profit_factor: number; win_rate_pct: number; weight: number; source: string }[] }
 
@@ -50,32 +65,61 @@ export function Calibration() {
       </Card>
 
       <ErrorNote error={cal.error} onRetry={cal.reload} />
-      {cal.data && (
-        <div className="grid cols-4">
-          <Stat label="Probability calibration" value={cal.data.calibration_status.replace(/_/g, " ").toLowerCase()} />
-          <Stat label="Brier score" value={fixed(cal.data.brier_score, 3)} hint={`Benchmark ${fixed(cal.data.brier_benchmark, 3)} · lower is better`}
-            tone={cal.data.brier_score < cal.data.brier_benchmark ? "up" : "down"} />
-          <Stat label="Expected calibration error" value={pct(cal.data.ece * 100, 1)} />
-          <Stat label="Samples" value={num(cal.data.calibration_bins.reduce((a, b) => a + b.count, 0), 0)} />
-        </div>
+      {cal.data && cal.data.status !== "OK" && <Card title="Probability calibration"><Empty title="No calibration run yet">The daily calibration job writes the measured numbers; nothing is shown until it has run.</Empty></Card>}
+      {cal.data && cal.data.status === "OK" && (() => {
+        const r = cal.data.reliability, st = calibrationState(cal.data);
+        const worse = (r.brier ?? 0) >= (r.brier_base ?? 0);
+        return (
+          <div className="grid cols-4">
+            <Stat label="Engine win probability" value={worse ? "worse than the average guess" : "better than the average guess"} tone={worse ? "down" : "up"}
+              hint={`measured on ${num(r.n, 0)} scored setups`} />
+            <Stat label="Error score (Brier)" value={fixed(r.brier, 3)} tone={worse ? "down" : "up"}
+              hint={`always guessing the average: ${fixed(r.brier_base, 3)} · lower is better`} />
+            <Stat label="Automatic calibration" value={st.value} hint={st.hint} />
+            <Stat label="Last run" value={ago(cal.data.run_at)} hint={`${num(cal.data.scored?.ready, 0)} would-send setups scored on real prices`} />
+          </div>
+        );
+      })()}
+
+      {cal.data?.status === "OK" && (
+        <Card title="Measured result per style" sub="Every setup the engine would have sent, scored on real prices, net of spread" flush>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Style</th><th className="r">Trades</th><th className="r">Win rate</th><th className="r">Average win</th><th className="r">Average loss</th><th className="r">Average result</th><th className="r">t</th></tr></thead>
+              <tbody>
+                {Object.entries(cal.data.styles).map(([style, v]) => (
+                  <tr key={style}>
+                    <td><b>{style.replace(/_/g, " ").toLowerCase()}</b></td>
+                    <td className="num">{num(v.n, 0)}</td>
+                    <td className="num">{pct(v.win_rate * 100, 0)}</td>
+                    <td className="num">{rMult(v.avg_win)}</td>
+                    <td className="num">{rMult(v.avg_loss)}</td>
+                    <td className={`num ${tone(v.mean_r)}`}>{rMult(v.mean_r)}</td>
+                    <td className="num">{fixed(v.t, 1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
 
       <div className="grid cols-2">
-        <Card title="Predicted vs actual win rate" sub="Each bar pair is one probability bucket" flush>
-          {!cal.data ? <Loading /> : (
+        <Card title="Predicted vs actual win rate" sub="The engine's win probability against what happened, by bucket" flush>
+          {!cal.data ? <Loading /> : !(cal.data.reliability?.bins || []).length ? <Empty title="No measured buckets yet" /> : (
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>Bucket</th><th className="r">Predicted</th><th className="r">Actual</th><th>Gap</th><th className="r">n</th></tr></thead>
+                <thead><tr><th>Predicted</th><th className="r">Average predicted</th><th className="r">Actual wins</th><th>Gap</th><th className="r">n</th></tr></thead>
                 <tbody>
-                  {cal.data.calibration_bins.map((b) => {
-                    const gap = (b.empirical - b.predicted) * 100;
+                  {(cal.data.reliability?.bins || []).map((b) => {
+                    const gap = (b.actual - b.predicted) * 100;
                     return (
-                      <tr key={b.bin}>
-                        <td className="muted">{b.bin}</td>
+                      <tr key={b.lo}>
+                        <td className="muted">{pct(b.lo * 100, 0)} to {pct(b.hi * 100, 0)}</td>
                         <td className="num">{pct(b.predicted * 100, 0)}</td>
-                        <td className="num">{pct(b.empirical * 100, 0)}</td>
-                        <td style={{ width: 140 }}><div className="meter"><i style={{ width: `${Math.min(100, Math.abs(gap) * 4)}%`, background: Math.abs(gap) < 5 ? "var(--up)" : "var(--warn)" }} /></div></td>
-                        <td className="num">{b.count}</td>
+                        <td className="num">{pct(b.actual * 100, 0)}</td>
+                        <td style={{ width: 140 }} title={`${gap > 0 ? "+" : ""}${gap.toFixed(0)} points`}><div className="meter"><i style={{ width: `${Math.min(100, Math.abs(gap) * 2)}%`, background: Math.abs(gap) < 5 ? "var(--up)" : "var(--warn)" }} /></div></td>
+                        <td className="num">{num(b.n, 0)}</td>
                       </tr>
                     );
                   })}

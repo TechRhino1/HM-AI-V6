@@ -10,8 +10,11 @@ export interface ModuleRow {
   allocator: { state: "real" | "shadow" | null; p_positive: number; trades: number; validated: boolean; live?: boolean; explanation?: string } | null;
 }
 export interface CfStats { n: number; mean_R: number; win_pct: number }
+/** One symbol's measured record in a style, from the daily calibration (absent before its first run). */
+export interface StyleCell { symbol: string; n: number; mean_r: number; win_rate?: number | null; edge: number | null;
+  refuse: boolean; paper_n?: number | null; paper_mean_r?: number | null; paper_t?: number | null; state: "paper" | "earned" }
 export interface LegacyRow { module: string; mode: Mode; gate: string; note: string;
-  counterfactual?: { engine_ready?: CfStats; engine_rejected?: CfStats } | null }
+  counterfactual?: { engine_ready?: CfStats; engine_rejected?: CfStats } | null; cells?: StyleCell[] }
 export interface Version { version: string; active: boolean; created?: string; reason?: string; author?: string }
 export interface StrategiesPayload {
   modules: ModuleRow[]; legacy: LegacyRow[]; max_real_positions: number; settings_versions: Version[];
@@ -31,6 +34,7 @@ export interface FeedRow {
   ts: string; event?: string; source?: string | null; posture?: string | null; risk_multiplier?: number | null;
   paused?: string[] | null; throttled?: string[] | null; reasoning?: string | null;
   module?: string; name?: string; old?: string; new?: string; reason?: string; user?: string; version?: string; author?: string;
+  symbol?: string; style?: string; enforce?: boolean; trades?: number; mean_r?: number; t?: number;
 }
 export interface Governor {
   source?: string | null; risk_posture?: string | null; risk_multiplier?: number | null;

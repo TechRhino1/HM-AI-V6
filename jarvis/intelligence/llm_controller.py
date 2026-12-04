@@ -122,9 +122,11 @@ class GovernorDirectives:
 
 # What the automation did, for the dashboard feed: governor changes, allocator moves, mode changes,
 # kill-switch resets and settings versions (a symbol auto-tune shows as a settings version).
-FEED_EVENTS = ("governor_directive", "allocator_transition", "strategy_mode_changed", "kill_switch_reset", "activate")
+FEED_EVENTS = ("governor_directive", "allocator_transition", "strategy_mode_changed", "kill_switch_reset", "activate",
+               "calibration_switch", "cell_earned", "cell_stopped")
 _FEED_KEYS = ("ts", "event", "source", "posture", "risk_multiplier", "paused", "throttled", "reasoning",
-              "module", "name", "old", "new", "reason", "user", "version", "author")
+              "module", "name", "old", "new", "reason", "user", "version", "author",
+              "symbol", "style", "enforce", "trades", "mean_r", "t")
 
 
 def _audit_rows(nbytes: int, events: tuple) -> List[Dict[str, Any]]:

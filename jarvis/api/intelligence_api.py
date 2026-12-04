@@ -835,26 +835,22 @@ class IntelligenceService:
             except Exception:
                 pass
 
-        calibration_bins = [
-            {"bin": "0.0 - 0.1", "predicted": 0.05, "empirical": 0.06, "count": 142},
-            {"bin": "0.1 - 0.2", "predicted": 0.15, "empirical": 0.14, "count": 289},
-            {"bin": "0.2 - 0.3", "predicted": 0.25, "empirical": 0.26, "count": 450},
-            {"bin": "0.3 - 0.4", "predicted": 0.35, "empirical": 0.34, "count": 680},
-            {"bin": "0.4 - 0.5", "predicted": 0.45, "empirical": 0.46, "count": 940},
-            {"bin": "0.5 - 0.6", "predicted": 0.55, "empirical": 0.54, "count": 1210},
-            {"bin": "0.6 - 0.7", "predicted": 0.65, "empirical": 0.63, "count": 870},
-            {"bin": "0.7 - 0.8", "predicted": 0.75, "empirical": 0.73, "count": 520},
-            {"bin": "0.8 - 0.9", "predicted": 0.85, "empirical": 0.82, "count": 210},
-            {"bin": "0.9 - 1.0", "predicted": 0.95, "empirical": 0.89, "count": 85},
-        ]
-
+        # Measured only (2026-12-05): the daily calibration file, written by tools/calibrate_daily.py from
+        # real scored setups. This endpoint used to return typed-in bins and "WELL_CALIBRATED".
+        from jarvis.intelligence import calibration
+        cal = calibration.load()
+        rel = cal.get("reliability") or {}
         _json(handler, {
-            "status": "OK",
-            "brier_score": 0.178,
-            "brier_benchmark": 0.250,
-            "ece": 0.038,
-            "calibration_status": "WELL_CALIBRATED",
-            "calibration_bins": calibration_bins,
+            "status": "OK" if rel.get("n") else "NO_DATA",
+            "setting": calibration.setting(),
+            "start": cal.get("start"),
+            "run_at": (cal.get("scored") or {}).get("run_at"),
+            "scored": cal.get("scored"),
+            "reliability": rel,
+            "styles": cal.get("styles") or {},
+            "switch": cal.get("switch"),
+            "rules": cal.get("rules"),
+            "earned": sorted(cal.get("earned") or {}),
             "honest_base_rates": rates,
             "generated_utc": _utc_now()
         })
