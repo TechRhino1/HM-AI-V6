@@ -13,6 +13,8 @@ export type Panel = "alerts" | "alerts-new" | "copilot" | null;
 /** Order-ticket prefill, set by "Trade this" anywhere in the app. */
 export interface TicketDraft {
   symbol: string; side?: "BUY" | "SELL"; entry?: number; sl?: number; tp?: number; source?: string;
+  /** Change only the levels given (a stop or target picked on the chart); the rest of the ticket stays. */
+  partial?: boolean;
 }
 
 interface Store {

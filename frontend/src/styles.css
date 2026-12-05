@@ -265,7 +265,13 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .list-item.selected { background: var(--accent-soft); }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line-2); font-size: 12px; color: var(--text-2); background: transparent; cursor: pointer; }
 .chip.on { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
-.chart-box { height: 460px; position: relative; }
+.chart-box { height: clamp(360px, 62vh, 760px); position: relative; }
+.chart-box.picking { cursor: crosshair; outline: 1px dashed var(--accent); outline-offset: -1px; }
+.chart-readout { position: absolute; z-index: 4; top: 6px; left: 8px; right: 70px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 11.5px; color: var(--text-2); pointer-events: none; white-space: pre; }
+.chart-readout .chip { pointer-events: auto; padding: 1px 8px; background: var(--surface); }
+.chart-hint { padding: 4px 14px 6px; font-size: 12px; color: var(--accent); }
+.card.chart-card.full { position: fixed; inset: 0; z-index: 50; border-radius: 0; overflow: auto; }
+.chart-card.full .chart-box { height: calc(100vh - 170px); min-height: 320px; }
 .chart-box.sm { height: 240px; }
 .check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; font-size: 12.5px; }
 .check-grid div { display: flex; gap: 8px; align-items: center; }

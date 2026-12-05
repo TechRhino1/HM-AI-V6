@@ -402,11 +402,14 @@ class DataFeedEngine:
         h["age_sec"] = round(age, 1)
         return h
 
-    def fetch_rates(self, symbol: str, timeframe: str = "H1", num_bars: int = 300, include_current_bar: bool = False) -> pd.DataFrame:
+    def fetch_rates(self, symbol: str, timeframe: str = "H1", num_bars: int = 300, include_current_bar: bool = False,
+                    max_age_sec: Optional[float] = None) -> pd.DataFrame:
+        """`max_age_sec` (the live chart): accept a cached frame only when it is younger than this."""
         cache_key = f"{symbol}_{timeframe}_{include_current_bar}"
         now = time.time()
         entry = self._cache.get(cache_key)
-        if entry is not None and (now - entry["timestamp"]) < self._cache_ttl_sec:
+        ttl = self._cache_ttl_sec if max_age_sec is None else min(self._cache_ttl_sec, float(max_age_sec))
+        if entry is not None and (now - entry["timestamp"]) < ttl:
             cached_df = entry["df"]
             if len(cached_df) >= num_bars:
                 return cached_df.tail(num_bars).copy()
@@ -431,7 +434,7 @@ class DataFeedEngine:
             # Double-check cache inside lock to prevent thundering herd across parallel styles
             now = time.time()
             entry = self._cache.get(cache_key)
-            if entry is not None and (now - entry["timestamp"]) < self._cache_ttl_sec:
+            if entry is not None and (now - entry["timestamp"]) < ttl:
                 cached_df = entry["df"]
                 if len(cached_df) >= num_bars:
                     return cached_df.tail(num_bars).copy()

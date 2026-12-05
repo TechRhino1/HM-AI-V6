@@ -185,7 +185,8 @@ class TestStopAndReverseAndSellFromTop(unittest.TestCase):
         from jarvis.data.schemas import TradeQualityGateResult
 
         with patch("jarvis.application.orchestrator.MT5Client"), \
-             patch("jarvis.application.orchestrator.ExecutionEngine"):
+             patch("jarvis.application.orchestrator.ExecutionEngine"), patch.object(SETTINGS.trading, "paper_only_strategies", []):
+            # (the operator's paper-only list is live state; it holds this test's strategy since 2026-12-05)
 
             orch = JarvisOrchestrator(symbols=["XAUUSD"], mode="paper", trade_style="DAY_TRADING")
             orch.mt5_client.close_position = MagicMock(return_value={"status": "CLOSED", "ticket": 777123})

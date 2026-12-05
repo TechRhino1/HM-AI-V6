@@ -381,6 +381,13 @@ def _chart_patterns(q):
     return levels.patterns(*_chart_args(q))
 
 
+@route("/api/markets/chart/forecast")
+def _chart_forecast(q):
+    """Past behaviour on this symbol and timeframe: the range the next bars covered, the chance of reaching the nearest zones, and the share of up-moves in the current trend state. Not a signal."""
+    from . import levels
+    return levels.forecast(*_chart_args(q))
+
+
 @route("/api/markets/chart/signal")
 def _chart_signal(q):
     """The engine's live decision, gates, devil's-advocate breakdown, adverse institutional flags and open positions for one symbol."""

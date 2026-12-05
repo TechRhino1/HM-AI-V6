@@ -59,7 +59,7 @@ INSUFFICIENT = "insufficient history"
 # interval -> (yahoo interval, yahoo range, seconds)
 YAHOO_INTERVALS = {"M5": ("5m", "60d", 300), "M15": ("15m", "60d", 900), "H1": ("60m", "730d", 3600),
                    "D1": ("1d", "5y", 86400), "W1": ("1wk", "10y", 604800)}
-FX_INTERVALS = {"M5": 300, "M15": 900, "H1": 3600, "H4": 14400, "D1": 86400}
+FX_INTERVALS = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600, "H4": 14400, "D1": 86400}
 FX_BARS = 1500
 TZ = {"FX": timezone.utc, "IN": ZoneInfo("Asia/Kolkata"), "US": ZoneInfo("America/New_York")}
 
@@ -544,6 +544,119 @@ def patterns(symbol: str, market: str, interval: str, keep_bars: int = LOOKBACK)
         recent = [{k: v for k, v in e.items() if k not in ("i", "dir")} for e in ev if e["i"] >= cut]
         return {**base, "events": recent, "summary": summary, "bars_used": len(b), "prov": src["prov"]}
     return _cached(("patterns", sym, market, interval), ttl_for(interval), build)
+
+
+# ---------------------------------------------------------------- forecast: how this market behaved before, not a signal
+
+FORECAST_BARS = 12
+FORECAST_MIN_BARS = 200
+FORECAST_NOTE = ("measured on the closed bars counted in bars_used; a description of past behaviour on this symbol and "
+                 "timeframe, not a tested trading rule")
+
+
+def _ema(v: List[float], n: int) -> List[float]:
+    k, out = 2.0 / (n + 1), []
+    for x in v:
+        out.append(x if not out else out[-1] + k * (x - out[-1]))
+    return out
+
+
+def _quantile(s: List[float], p: float) -> float:
+    """Nearest-rank quantile of an already sorted list."""
+    return s[min(len(s) - 1, max(0, int(round(p * (len(s) - 1)))))]
+
+
+def _wilson(k: int, n: int, z: float = 1.96) -> Tuple[float, float]:
+    if not n:
+        return 0.0, 1.0
+    p, d = k / n, 1 + z * z / n
+    half = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / d
+    mid = (p + z * z / (2 * n)) / d
+    return max(0.0, mid - half), min(1.0, mid + half)
+
+
+def _trend_state(close: float, ema: float, ema_before: float) -> str:
+    if close > ema and ema > ema_before:
+        return "up"
+    if close < ema and ema < ema_before:
+        return "down"
+    return "mixed"
+
+
+def _lean(moves: List[float]) -> Dict[str, Any]:
+    """Share of up-moves with a 95% interval. A lean is stated only when the interval excludes 50%
+    and both halves of the sample (in time order) agree. A move of exactly zero is neither up nor down."""
+    moves = [m for m in moves if m != 0]
+    n = len(moves)
+    ups = sum(1 for m in moves if m > 0)
+    lo, hi = _wilson(ups, n)
+    halves = [moves[:n // 2], moves[n // 2:]]
+    shares = [round(sum(1 for m in h if m > 0) / len(h), 3) if h else None for h in halves]
+    lean = "none"
+    if n >= MIN_N and all(s is not None for s in shares):
+        if lo > 0.5 and all(s > 0.5 for s in shares):
+            lean = "up"
+        elif hi < 0.5 and all(s < 0.5 for s in shares):
+            lean = "down"
+    return {"up_share": round(ups / n, 3) if n else None, "n": n, "ci": [round(lo, 3), round(hi, 3)],
+            "halves": shares, "lean": lean}
+
+
+def forecast_from(b: List[Dict[str, Any]], zones: List[Dict[str, Any]], sec: int, horizon: int = FORECAST_BARS) -> Dict[str, Any]:
+    """Pure. From closed bars: the range past `horizon`-bar moves covered (scaled by today's ATR), the chance
+    price reached a level this far away, and the share of up-moves in the current trend state."""
+    n = len(b)
+    if n < FORECAST_MIN_BARS:
+        return {"status": "insufficient history", "bars_used": n, "band": [], "zones": [], "direction": None}
+    atr, closes = atr_series(b), [x["close"] for x in b]
+    ema = _ema(closes, 50)
+    a_now, c_now, t_now = atr[-1], closes[-1], b[-1]["time"]
+    if a_now <= 0:
+        return {"status": "no price movement in the sample", "bars_used": n, "band": [], "zones": [], "direction": None}
+    steps: List[List[float]] = [[] for _ in range(horizon)]
+    reach_up, reach_dn, samples = [], [], []
+    for i in range(60, n - horizon):
+        a, c = atr[i], closes[i]
+        if a <= 0:
+            continue
+        hi = lo = c
+        for k in range(horizon):
+            x = b[i + 1 + k]
+            hi, lo = max(hi, x["high"]), min(lo, x["low"])
+            steps[k].append((x["close"] - c) / a)
+        reach_up.append((hi - c) / a)
+        reach_dn.append((c - lo) / a)
+        if (i - 60) % horizon == 0:  # windows that do not overlap, so the count is honest
+            samples.append((_trend_state(c, ema[i], ema[i - 5]), closes[i + horizon] - c))
+    band = []
+    for k, s in enumerate(steps):
+        s.sort()
+        band.append({"time": int(t_now + (k + 1) * sec),
+                     **{f"p{p}": round(c_now + _quantile(s, p / 100.0) * a_now, 6) for p in (10, 25, 50, 75, 90)}})
+
+    def near(z: Dict[str, Any]) -> Dict[str, Any]:
+        d = abs(z["price"] - c_now) / a_now
+        arr = reach_up if z["price"] > c_now else reach_dn
+        return {"price": z["price"], "role": "resistance" if z["price"] > c_now else "support",
+                "hold_rate": z.get("hold_rate"), "n": z.get("n"), "label": z.get("label"), "sources": z.get("sources"),
+                "distance_atr": round(d, 2), "reach_chance": round(sum(1 for v in arr if v >= d) / len(arr), 3)}
+    up = min((z for z in zones if z["price"] > c_now), key=lambda z: z["price"], default=None)
+    dn = max((z for z in zones if z["price"] < c_now), key=lambda z: z["price"], default=None)
+    state = _trend_state(c_now, ema[-1], ema[-6])
+    return {"status": "ok", "bars_used": n, "windows": len(reach_up), "horizon_bars": horizon, "atr": a_now,
+            "last_close": c_now, "band": band, "zones": [near(z) for z in (up, dn) if z],
+            "direction": {"state": state, **_lean([m for s, m in samples if s == state])}}
+
+
+def forecast(symbol: str, market: str, interval: str) -> Dict[str, Any]:
+    sym, market = canonical(symbol), (market or "FX").upper()
+
+    def build():
+        src = get_bars(sym, market, interval)
+        sec = FX_INTERVALS[interval] if market == "FX" else YAHOO_INTERVALS[interval][2]
+        out = forecast_from(src["bars"], levels(sym, market, interval).get("zones") or [], sec)
+        return {"symbol": sym, "market": market, "interval": interval, **out, "note": FORECAST_NOTE, "prov": src["prov"]}
+    return _cached(("forecast", sym, market, interval), ttl_for(interval), build)
 
 
 # ---------------------------------------------------------------- live engine signal

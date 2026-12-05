@@ -58,6 +58,9 @@ LEGACY_PAGE_REDIRECTS = {
 PUBLIC_API_POSTS = frozenset({"/api/auth/login", "/api/auth/logout", "/api/auth/verify", "/api/auth/register"})
 
 
+CHART_TFS = ("M1", "M5", "M15", "H1", "H4", "D1")
+
+
 def _broker_frame(df: Any) -> bool:
     """Only frames the broker actually returned may leave the process; the feed's internal
     fallback frames (labelled, used by the engine only to refuse) never reach an API client."""
@@ -684,6 +687,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._get_tunnel_info()
             elif path == "/api/candles":
                 self._get_candles(query)
+            elif path == "/api/quote":
+                self._get_quote(query)
             elif path == "/api/rates":
                 self._get_rates(query)
             elif path == "/api/radar":
@@ -897,15 +902,23 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         # Accept `timeframe` as well as `tf`, matching /api/rates and
         # /api/historical/data below. A caller that sends the longer name
         # used to get a silent H1 fallback rather than an error.
-        tf = query.get("tf", query.get("timeframe", ["H1"]))[0]
-        cache_key = f"{sym}_{tf}"
+        tf = str(query.get("tf", query.get("timeframe", ["H1"]))[0]).upper()
+        if tf not in CHART_TFS:  # the feed turns an unknown timeframe into H1 bars; refuse it here
+            self._send_json({"error": f"tf must be one of {', '.join(CHART_TFS)}"}, 400)
+            return
+        try:
+            bars = max(50, min(1500, int(query.get("bars", [500])[0])))
+        except (TypeError, ValueError):
+            bars = 500
+        cache_key = f"{sym}_{tf}_{bars}"
         now = time.time()
         cached = self._CANDLES_CACHE.get(cache_key)
         if cached and (now - cached[1] < 1.0):
             self._send_json(cached[0])
             return
 
-        df = self.data_feed.fetch_rates(sym, timeframe=tf, num_bars=150, include_current_bar=True)
+        # max_age_sec: the forming bar on a live chart must not sit in the feed's 8 s cache
+        df = self.data_feed.fetch_rates(sym, timeframe=tf, num_bars=bars, include_current_bar=True, max_age_sec=2.0)
         spec = resolve_symbol(sym)
         digits = getattr(spec, "digits", 2 if "XAU" in sym or "BTC" in sym else 5)
         candles = []
@@ -934,6 +947,32 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                    "prov": {"source": "mt5:copy_rates_from_pos", "kind": "live", "as_of": candles[-1]["time"] if candles else None,
                             "freshness": str(df.attrs.get("freshness"))}}
         self._CANDLES_CACHE[cache_key] = (payload, now)
+        self._send_json(payload)
+
+    def _get_quote(self, query):
+        """GET /api/quote: the broker's last bid and ask for one symbol, or 'unavailable'. Never derived."""
+        sym = query.get("symbol", ["XAUUSD"])[0]
+        key, now = f"quote_{sym}", time.time()
+        cached = self._CANDLES_CACHE.get(key)
+        if cached and (now - cached[1] < 0.5):
+            self._send_json(cached[0])
+            return
+        tick = self.mt5_client.get_tick(sym) if hasattr(self.mt5_client, "get_tick") else None
+        if tick:
+            # The tick's own time in UTC. age_s is measured against the freshest EURUSD tick, so it reads
+            # zero on a closed market; the stamp minus the broker's UTC offset does not.
+            if tick.get("time"):
+                from jarvis.data.broker_time import broker_utc_offset
+                as_of = float(tick["time"]) - broker_utc_offset(symbols=[sym])
+            else:
+                as_of = now - float(tick.get("age_s") or 0.0)
+            payload = {"symbol": sym, "bid": tick["bid"], "ask": tick["ask"], "time": as_of,
+                       "prov": {"source": "mt5:symbol_info_tick", "kind": "live", "as_of": as_of}}
+        else:
+            payload = {"symbol": sym, "bid": None, "ask": None, "time": None,
+                       "prov": {"source": "mt5", "kind": "unavailable", "as_of": None,
+                                "note": "the broker returned no tick for this symbol; nothing is substituted"}}
+        self._CANDLES_CACHE[key] = (payload, now)
         self._send_json(payload)
 
     def _get_rates(self, query):

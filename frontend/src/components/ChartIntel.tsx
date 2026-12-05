@@ -30,10 +30,22 @@ export interface PatternsOut { events?: PatternEvent[]; summary?: Record<string,
 export const LAYERS = [
   { key: "levels", label: "Levels" }, { key: "vp", label: "Volume profile" }, { key: "patterns", label: "Patterns" },
   { key: "signal", label: "Engine signal" }, { key: "positions", label: "Positions" },
+  { key: "history", label: "Past trades" }, { key: "forecast", label: "Forecast" },
+  { key: "ema20", label: "EMA 20" }, { key: "ema50", label: "EMA 50" }, { key: "ema200", label: "EMA 200" }, { key: "vwap", label: "VWAP" },
 ] as const;
 export type LayerKey = (typeof LAYERS)[number]["key"];
 export type Layers = Record<LayerKey, boolean>;
-export const DEFAULT_LAYERS: Layers = { levels: true, vp: false, patterns: true, signal: true, positions: true };
+export const DEFAULT_LAYERS: Layers = {
+  levels: true, vp: false, patterns: true, signal: true, positions: true,
+  history: true, forecast: true, ema20: false, ema50: false, ema200: false, vwap: false,
+};
+const LAYER_TIP: Partial<Record<LayerKey, string>> = {
+  patterns: "BOS break of structure · CH change of character · BO breakout · FB false breakout · SW liquidity sweep. Hover a marker for its history on this symbol.",
+  positions: "Open trades with running profit, stop and targets; pending orders as dashed lines.",
+  history: "Trades closed in the last 30 days on this symbol: a square at the entry, a circle with the profit at the exit.",
+  forecast: "Range past moves covered over the next 12 bars, the next levels, and whether past moves in this trend state leaned one way. A description of the past, not a trading rule.",
+  vwap: "Session volume-weighted average price, on the broker's tick volume.",
+};
 
 export const DEFS = {
   hold_rate: "Share of past touches of this level type (on this symbol and timeframe) where price reversed by 1 ATR before closing beyond the level. Measured walk-forward: each past level only on bars after it was known. Shown only with at least 30 resolved touches.",
@@ -63,10 +75,10 @@ export const zoneLabel = (z: Zone) => {
 };
 
 /** Server-computed levels + patterns for a chart, mapped to price lines, markers and hover tips. */
-export function useChartIntel(symbol: string, market: Market, interval: string, layers: Pick<Layers, "levels" | "vp" | "patterns">) {
+export function useChartIntel(symbol: string, market: Market, interval: string, layers: Pick<Layers, "levels" | "vp" | "patterns"> & { vwap?: boolean }) {
   const base = qs({ symbol, market, interval });
   const ttl = interval === "D1" || interval === "W1" ? 900000 : 60000;
-  const lvRes = usePoll<LevelsOut>(layers.levels || layers.vp ? `/api/markets/chart/levels${base}` : null, ttl);
+  const lvRes = usePoll<LevelsOut>(layers.levels || layers.vp || layers.vwap ? `/api/markets/chart/levels${base}` : null, ttl);
   const ptRes = usePoll<PatternsOut>(layers.patterns ? `/api/markets/chart/patterns${base}` : null, ttl);
   const lv = useStable(lvRes.data);
   const pt = useStable(ptRes.data);
@@ -81,9 +93,9 @@ export function useChartIntel(symbol: string, market: Market, interval: string, 
     if (layers.levels) for (const z of near) out.push({ price: z.price, label: zoneLabel(z), tone: z.role === "resistance" ? "down" : "up", dashed: z.hold_rate === null });
     const vp = lv?.volume_profile;
     if (layers.vp && vp) out.push({ price: vp.poc, label: "POC", tone: "accent" }, { price: vp.vah, label: "VAH", tone: "flat", dashed: true }, { price: vp.val, label: "VAL", tone: "flat", dashed: true });
-    if (layers.vp && isNum(lv?.vwap)) out.push({ price: lv!.vwap!, label: "VWAP", tone: "warn", dashed: true });
+    if ((layers.vp || layers.vwap) && isNum(lv?.vwap)) out.push({ price: lv!.vwap!, label: "VWAP", tone: "warn", dashed: true });
     return out;
-  }, [lv, layers.levels, layers.vp]);
+  }, [lv, layers.levels, layers.vp, layers.vwap]);
 
   const { markers, tips } = useMemo(() => {
     const tips = new Map<number, string>();
@@ -109,9 +121,54 @@ export function LayerBar({ layers, setLayers, only }: { layers: Layers; setLayer
     <div className="row wrap layer-bar" role="group" aria-label="Chart layers">
       {LAYERS.filter((l) => !only || only.includes(l.key)).map((l) => (
         <button key={l.key} type="button" className={`chip ${layers[l.key] ? "on" : ""}`} aria-pressed={layers[l.key]}
-          title={l.key === "patterns" ? "BOS break of structure · CH change of character · BO breakout · FB false breakout · SW liquidity sweep. Hover a marker for its history on this symbol." : undefined}
+          title={LAYER_TIP[l.key]}
           onClick={() => setLayers({ ...layers, [l.key]: !layers[l.key] })}>{l.label}</button>
       ))}
+    </div>
+  );
+}
+
+export interface ForecastOut {
+  symbol?: string; interval?: string; status: string; bars_used: number; windows?: number; horizon_bars?: number; last_close?: number;
+  band: { time: number; p10: number; p25: number; p50: number; p75: number; p90: number }[];
+  zones: { price: number; role: "support" | "resistance"; hold_rate: number | null; n: number | null; label?: string | null; reach_chance: number }[];
+  direction: { state: "up" | "down" | "mixed"; up_share: number | null; n: number; ci: [number, number]; lean: "up" | "down" | "none" } | null;
+  note?: string; prov?: Prov;
+}
+
+/** Measured behaviour over the next bars (range, next levels, direction lean). Read-only: nothing here reaches the engine. */
+export function useForecast(symbol: string, market: Market, interval: string, on: boolean) {
+  const res = usePoll<ForecastOut>(on ? `/api/markets/chart/forecast${qs({ symbol, market, interval })}` : null, interval === "D1" ? 900000 : 60000);
+  const f = useStable(res.data);
+  // usePoll keeps the last answer while the next loads: another symbol's forecast is never drawn.
+  return { f: on && f && f.interval === interval && f.symbol === symbol.toUpperCase() ? f : undefined, error: on ? res.error : null };
+}
+
+const TREND = { up: "an up-trend (price above a rising EMA 50)", down: "a down-trend (price below a falling EMA 50)", mixed: "a mixed trend (price and EMA 50 disagree)" };
+
+export function ForecastStrip({ f, error, digits }: { f?: ForecastOut; error?: string | null; digits?: number }) {
+  if (!f) return error ? <div className="chart-foot faint" style={{ fontSize: 12 }}>Forecast unavailable: {error}</div> : null;
+  if (f.status !== "ok") return <div className="chart-foot faint" style={{ fontSize: 12 }}>Forecast unavailable: {f.status} ({f.bars_used} bars).</div>;
+  const d = f.direction, end = f.band[f.band.length - 1], h = f.horizon_bars;
+  return (
+    <div className="chart-foot">
+      <div className="row between" style={{ marginBottom: 4 }}>
+        <span className="row" style={{ gap: 8 }}>
+          <span className="faint" style={{ fontSize: 12 }}>Next {h} bars, from past behaviour</span>
+          <Badge tone={d?.lean === "up" ? "up" : d?.lean === "down" ? "down" : "flat"}>{d?.lean === "up" ? "Lean up" : d?.lean === "down" ? "Lean down" : "No reliable lean"}</Badge>
+        </span>
+        <ProvBadge prov={f.prov} loading={false} />
+      </div>
+      <ul className="read-list">
+        {d && <li>Direction: in {TREND[d.state]}, {d.n
+          ? `price was higher ${h} bars later in ${pctOf(d.up_share)} of ${d.n} past cases (95% interval ${pctOf(d.ci[0])} to ${pctOf(d.ci[1])})${d.lean === "none" ? ". Not clear enough to call a direction." : ", and both halves of the sample agree."}`
+          : "there are no past cases in the sample."}</li>}
+        {end && <li>Range after {h} bars: half of past moves ended between {price(end.p25, digits)} and {price(end.p75, digits)}, 80% between {price(end.p10, digits)} and {price(end.p90, digits)} ({f.windows} past windows).</li>}
+        {f.zones.map((z) => (
+          <li key={z.price}>Next {z.role} {price(z.price, digits)}: {isNum(z.hold_rate) ? `held ${pctOf(z.hold_rate)} of ${z.n} past touches` : `hold rate ${z.label || "not measured"}`}; price reached a level this far away within {h} bars in {pctOf(z.reach_chance)} of past windows.</li>
+        ))}
+      </ul>
+      {f.note && <div className="faint" style={{ fontSize: 12 }}>{f.bars_used} bars: {f.note}.</div>}
     </div>
   );
 }

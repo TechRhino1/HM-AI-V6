@@ -5,6 +5,7 @@ import { useFeedback } from "../../components/feedback";
 import { isNum, money, pct, price } from "../../lib/format";
 import { Card, Field, Seg } from "../../components/ui";
 import { type DeskReply, riskPreview, sendWithRiskConfirm, sizeForRisk } from "./risk";
+import type { Quote } from "./chartModel";
 
 type Kind = "MARKET" | "LIMIT" | "STOP";
 const QUICK_LOTS = [0.01, 0.05, 0.1, 0.5, 1];
@@ -15,7 +16,7 @@ const n = (s: string) => {
 };
 
 /** One order ticket: market or pending, with the money at risk shown before you send. */
-export function OrderTicket() {
+export function OrderTicket({ quote }: { quote?: Quote }) {
   const { symbol, setSymbol, symbols, telemetry, draft, setDraft, refresh } = useStore();
   const { run, toast, confirm } = useFeedback();
   const spec = symbols.find((s) => s.symbol === symbol);
@@ -34,6 +35,12 @@ export function OrderTicket() {
   // "Load into ticket" from anywhere in the app.
   useEffect(() => {
     if (!draft) return;
+    if (draft.partial) {
+      setLv((old) => ({ ...(old.sym === draft.symbol ? old : { sym: draft.symbol, entry: "", sl: "", tp: "", source: "manual" }),
+        ...(draft.sl ? { sl: String(draft.sl) } : {}), ...(draft.tp ? { tp: String(draft.tp) } : {}) }));
+      setDraft(null);
+      return;
+    }
     if (draft.side) setSide(draft.side);
     setKind("MARKET");
     setLv({ sym: draft.symbol, entry: draft.entry ? String(draft.entry) : "", sl: draft.sl ? String(draft.sl) : "",
@@ -42,7 +49,9 @@ export function OrderTicket() {
     setDraft(null);
   }, [draft, symbol, setSymbol, setDraft]);
 
-  const live = spec ? (side === "BUY" ? spec.ask : spec.bid) : 0;
+  // The broker's own bid and ask when a tick is in; else the engine's last sweep (its ask is bid plus spread).
+  const bid = quote?.bid ?? spec?.bid, ask = quote?.ask ?? spec?.ask;
+  const live = (side === "BUY" ? ask : bid) || 0;
   const refEntry = kind === "MARKET" ? live : n(entry);
   const preview = useMemo(() => riskPreview({
     side, entry: refEntry, sl: n(sl), tp: n(tp), lots: n(lots), tickSize: spec?.tick_size, tickValue: spec?.tick_value, equity: acc?.equity,
@@ -116,10 +125,10 @@ export function OrderTicket() {
         </Field>
         <div className="grid cols-2" style={{ gap: 8 }}>
           <button className={`btn lg ${side === "BUY" ? "buy" : ""}`} onClick={() => setSide("BUY")} aria-pressed={side === "BUY"}>
-            Buy <span className="mono" style={{ fontSize: 12 }}>{spec?.ask ? price(spec.ask, spec.digits) : ""}</span>
+            Buy <span className="mono" style={{ fontSize: 12 }}>{ask ? price(ask, spec?.digits) : ""}</span>
           </button>
           <button className={`btn lg ${side === "SELL" ? "sell" : ""}`} onClick={() => setSide("SELL")} aria-pressed={side === "SELL"}>
-            Sell <span className="mono" style={{ fontSize: 12 }}>{spec?.bid ? price(spec.bid, spec.digits) : ""}</span>
+            Sell <span className="mono" style={{ fontSize: 12 }}>{bid ? price(bid, spec?.digits) : ""}</span>
           </button>
         </div>
         <Seg full value={kind} onChange={setKind} options={[{ value: "MARKET", label: "Market" }, { value: "LIMIT", label: "Limit" }, { value: "STOP", label: "Stop" }]} />

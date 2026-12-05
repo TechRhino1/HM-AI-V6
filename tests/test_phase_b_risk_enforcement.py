@@ -130,6 +130,7 @@ def test_get_risk_status_diagnostics():
     """Verify that get_risk_status returns comprehensive metrics."""
     re = RiskEngine(is_backtest=True)
     re.drawdown_guard.max_total_drawdown_pct = 10.0  # the 10%-cap tier ladder
+    re.drawdown_guard.lookback_days = 0  # the tiers apply with the rolling window off; the operator's setting is live state
     re.drawdown_guard.reset_baselines(10000.0)
     status = re.get_risk_status(9600.0, 10000.0)
     assert status["total_dd_pct"] == 4.0

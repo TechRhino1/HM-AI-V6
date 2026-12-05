@@ -952,7 +952,8 @@ class MT5Client:
             if not tick or not getattr(tick, "bid", 0) or not getattr(tick, "ask", 0):
                 return None
             age = max(0.0, self.get_broker_time() - float(getattr(tick, "time", 0) or 0))
-            return {"bid": float(tick.bid), "ask": float(tick.ask), "age_s": age}
+            # "time" is the tick's stamp on the broker's clock (not UTC), for callers that need when it happened.
+            return {"bid": float(tick.bid), "ask": float(tick.ask), "age_s": age, "time": float(getattr(tick, "time", 0) or 0)}
         except Exception as e:
             logger.debug("get_tick failed for %s: %s", symbol, e)
             return None
