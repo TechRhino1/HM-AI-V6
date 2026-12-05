@@ -18,6 +18,7 @@ export function Controls() {
   const { telemetry, risk, refresh, reloadRisk } = useStore();
   const { run } = useFeedback();
   const metrics = usePoll<{ uptime_seconds: number }>("/api/metrics", 60000);
+  const keep = usePoll<{ enabled: boolean }>("/api/engine_keepalive", 60000);
   const [closeOnStop, setCloseOnStop] = useState(false);
   const [reason, setReason] = useState("");
 
@@ -36,6 +37,10 @@ export function Controls() {
   }).then(after);
 
   const toggleSafe = () => run(() => api.post("/api/action/toggle_safe_mode"), { success: telemetry.safe_mode ? "Safe mode off" : "Safe mode on" }).then(after);
+
+  const setKeep = (enabled: boolean) => run(() => api.post("/api/action/engine_keepalive", { enabled }), {
+    success: enabled ? "The engine will be restarted if it stops" : "The engine will stay stopped if it stops",
+  }).then(keep.reload);
 
   const stop = () => run(() => api.post("/api/action/emergency_stop", { reason: reason || undefined, close_positions: closeOnStop }), {
     success: "Emergency stop engaged",
@@ -67,6 +72,10 @@ export function Controls() {
           <div className="row between">
             <div><b>Safe mode</b><div className="faint" style={{ fontSize: 12.5 }}>Stricter gates and smaller size while you watch the engine.</div></div>
             <Switch checked={!!telemetry.safe_mode} onChange={toggleSafe} label="Safe mode" />
+          </div>
+          <div className="row between">
+            <div><b>Keep the engine running</b><div className="faint" style={{ fontSize: 12.5 }}>Windows starts the demo engine again within 5 minutes if it stops. Turn this off before you stop it on purpose.</div></div>
+            <Switch checked={keep.data?.enabled ?? true} onChange={setKeep} label="Keep the engine running" disabled={!keep.data} />
           </div>
         </div>
       </Card>

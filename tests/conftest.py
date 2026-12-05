@@ -267,6 +267,7 @@ def _isolated_global_state():
     """GLOBAL_STATE is a process-wide singleton; positions left by one test changed what later
     tests saw (e.g. an EURUSD position disabled the session-window short-circuit)."""
     from jarvis.application.state_manager import GLOBAL_STATE
+    GLOBAL_STATE.is_safe_mode = False      # an operator's saved safe mode must not leak into tests
     saved = list(GLOBAL_STATE.positions)
     saved_account = GLOBAL_STATE.account   # tests set it to a MagicMock and never restored it
     GLOBAL_STATE.positions = []

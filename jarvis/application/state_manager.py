@@ -14,6 +14,10 @@ from jarvis.data.schemas import (
     ExecutionMode
 )
 
+from jarvis.config.paths import resolve_db_path
+
+SAFE_MODE_FLAG = resolve_db_path("safe_mode.on")  # present = safe mode on, so a restart keeps it
+
 # ── Stream digest (A10) ──────────────────────────────────────────────────────
 # Fields dropped from the SSE payload because they are EXPLAINABILITY, not state:
 # prose and check breakdowns a human reads once, on a detail view. Measured on the
@@ -82,7 +86,7 @@ class StateManager:
             except Exception:
                 self.execution_mode = ExecutionMode.DEMO
         self.trade_style: str = "SWING"
-        self.is_safe_mode: bool = False  # Disabled safe mode to allow automated execution
+        self.is_safe_mode: bool = os.path.exists(SAFE_MODE_FLAG)  # off unless the operator left it on
 
         self.is_running: bool = True
         self.is_orchestrator_running: bool = False
@@ -136,6 +140,13 @@ class StateManager:
     def toggle_safe_mode(self) -> bool:
         with self._rw_lock:
             self.is_safe_mode = not self.is_safe_mode
+            try:  # saved so a restart (crash, update, watchdog) does not silently drop it
+                if self.is_safe_mode:
+                    open(SAFE_MODE_FLAG, "w").close()
+                elif os.path.exists(SAFE_MODE_FLAG):
+                    os.remove(SAFE_MODE_FLAG)
+            except OSError:
+                pass  # the in-memory switch still holds for this run
             return self.is_safe_mode
 
     def update_account(self, account: AccountSnapshot):

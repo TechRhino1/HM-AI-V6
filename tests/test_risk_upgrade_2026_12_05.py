@@ -223,3 +223,27 @@ def test_the_risk_status_lists_every_limit_with_its_state():
     assert rows["Weekly loss"]["limit"] == st["max_weekly_loss_pct"]
     assert rows["Expected shortfall, one day at 97.5%"]["state"] == "ok"
     assert {"drawdown", "daily", "streak", "heat", "combined", "min_lot_allowance_pct"} <= set(st["sizing"])
+
+
+# C8: saved safe mode and the watchdog switch ----------------------------------------------------
+
+def test_safe_mode_survives_a_restart(monkeypatch, tmp_path):
+    from jarvis.application import state_manager as sm
+    monkeypatch.setattr(sm, "SAFE_MODE_FLAG", str(tmp_path / "safe_mode.on"))
+    state = sm.StateManager.__new__(sm.StateManager)
+    state._init_state()
+    assert state.is_safe_mode is False and state.toggle_safe_mode() is True
+    again = sm.StateManager.__new__(sm.StateManager)
+    again._init_state()                                     # a new process reads the saved switch
+    assert again.is_safe_mode is True and again.toggle_safe_mode() is False
+    assert not (tmp_path / "safe_mode.on").exists()
+
+
+def test_the_watchdog_switch_writes_and_clears_its_flag_file(monkeypatch, tmp_path):
+    from jarvis.api import server
+    flag = tmp_path / "engine_keepalive.off"
+    monkeypatch.setattr(server, "ENGINE_KEEPALIVE_OFF", str(flag))
+    assert _post("/api/action/engine_keepalive", {"enabled": False}, MagicMock())[1] == {"enabled": False}
+    assert flag.exists()
+    assert _post("/api/action/engine_keepalive", {"enabled": True}, MagicMock())[1] == {"enabled": True}
+    assert not flag.exists()

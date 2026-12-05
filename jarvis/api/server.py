@@ -34,6 +34,10 @@ from jarvis.common.bounded_cache import BoundedTTLCache
 from jarvis.observability import bind, new_request_id, unbind
 from jarvis.observability.instruments import HTTP_LATENCY, HTTP_REQUESTS
 from jarvis.observability.metrics import REGISTRY
+from jarvis.config.paths import resolve_db_path
+
+# Present = the Windows watchdog task (tools/ensure_engine.ps1) leaves a stopped engine stopped.
+ENGINE_KEEPALIVE_OFF = resolve_db_path("engine_keepalive.off")
 
 logger = logging.getLogger("JARVIS_WebServer")
 
@@ -704,6 +708,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._get_diagnostics()
             elif path in ("/api/risk_status", "/api/risk/portfolio-heat"):
                 self._get_risk_status()
+            elif path == "/api/engine_keepalive":
+                self._send_json({"enabled": not os.path.exists(ENGINE_KEEPALIVE_OFF)})
             elif path == "/api/metrics":
                 self._get_metrics(query)
             elif path == "/api/symbols/intelligence":
@@ -1615,6 +1621,13 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._post_action_auto_select_prefix(path, data)
             elif path == "/api/action/toggle_safe_mode":
                 self._post_action_toggle_safe_mode()
+            elif path == "/api/action/engine_keepalive":
+                if data.get("enabled") is True:
+                    if os.path.exists(ENGINE_KEEPALIVE_OFF):
+                        os.remove(ENGINE_KEEPALIVE_OFF)
+                else:
+                    open(ENGINE_KEEPALIVE_OFF, "w").close()
+                self._send_json({"enabled": not os.path.exists(ENGINE_KEEPALIVE_OFF)})
             elif path == "/api/action/set_strategy_mode":
                 self._set_strategy_mode(data)
             elif path == "/api/action/set_governor_throttle":
