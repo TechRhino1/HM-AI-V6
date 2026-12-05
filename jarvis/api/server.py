@@ -1024,8 +1024,14 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                                 "refusal": _eg.deployment_refusal(sym, st)}
                            for st, ev in sorted((_eg._engine_evidence(sym) or {}).items())},
             })
+        parity = None
+        try:  # tools/research/parity_report.py: does the replay behind this gate take the trades live sends?
+            with open(resolve_db_path(os.path.join("models", "calibration", "parity.json")), encoding="utf-8") as f:
+                parity = json.load(f)
+        except (OSError, ValueError):
+            pass
         self._send_json({"min_oos_expectancy_r": _eg.MIN_OOS_EXPECTANCY_R,
-                         "min_oos_trades": _eg.MIN_OOS_TRADES, "symbols": rows})
+                         "min_oos_trades": _eg.MIN_OOS_TRADES, "symbols": rows, "parity": parity})
 
     def _get_history(self, query):
         """GET /api/history"""

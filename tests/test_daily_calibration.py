@@ -40,11 +40,11 @@ def cal_file(tmp_path, monkeypatch):
 
 
 def test_a_small_cell_is_pulled_toward_its_style_and_refused_when_not_positive():
-    rows = _rows("EURUSD", "SCALP", _alt(40, -1.0, 0.4)) + _rows("XAUUSD", "SCALP", [1.0, 1.0])
+    rows = _rows("EURUSD", "DAY_TRADING", _alt(40, -1.0, 0.4)) + _rows("XAUUSD", "DAY_TRADING", [1.0, 1.0])
     payload, _ = C.build(rows, None, TODAY)
-    gold, eur = payload["cells"]["XAUUSD|SCALP"], payload["cells"]["EURUSD|SCALP"]
+    gold, eur = payload["cells"]["XAUUSD|DAY_TRADING"], payload["cells"]["EURUSD|DAY_TRADING"]
     assert gold["mean_r"] == 1.0 and gold["edge"] < 0 and gold["refuse"] is True   # 2 wins do not beat 40 trades of the style
-    assert eur["refuse"] is True and payload["styles"]["SCALP"]["n"] == 42
+    assert eur["refuse"] is True and payload["styles"]["DAY_TRADING"]["n"] == 42
     assert payload["start"] == TODAY and payload["switch"]["enforce"] is False
 
 
@@ -57,24 +57,24 @@ def test_a_style_with_too_few_trades_gives_no_verdict():
 def test_calibration_switches_on_only_at_100_refused_losers_with_t_below_minus_2(n, win, switched):
     vals = _alt(n, -0.5, win)
     assert (C.stats(vals)["t"] <= C.ON_T) == (win == 0.30)            # 0.30 gives t -2.5, 0.35 gives t -1.8
-    payload, events = C.build(_rows("EURUSD", "SCALP", vals, cal_refuse=True), {"start": "2026-12-05"}, TODAY)
+    payload, events = C.build(_rows("EURUSD", "DAY_TRADING", vals, cal_refuse=True), {"start": "2026-12-05"}, TODAY)
     assert payload["switch"]["enforce"] is switched
     assert [e["event"] for e in events if e["event"] == "calibration_switch"] == (["calibration_switch"] if switched else [])
 
 
 def test_refused_trades_before_the_start_day_or_without_a_verdict_do_not_count():
-    old = _rows("EURUSD", "SCALP", _alt(100, -0.5, 0.3), cal_refuse=True, day="2026-12-01")
-    unknown = _rows("EURUSD", "SCALP", _alt(100, -0.5, 0.3), cal_refuse=None)
+    old = _rows("EURUSD", "DAY_TRADING", _alt(100, -0.5, 0.3), cal_refuse=True, day="2026-12-01")
+    unknown = _rows("EURUSD", "DAY_TRADING", _alt(100, -0.5, 0.3), cal_refuse=None)
     payload, _ = C.build(old + unknown, {"start": "2026-12-05"}, TODAY)
     assert payload["switch"] == {**payload["switch"], "enforce": False, "refused_n": 0}
 
 
 def test_calibration_switches_off_again_when_the_last_100_refused_trades_made_money():
     prev = {"start": "2026-12-05", "switch": {"enforce": True}}
-    winners = _rows("EURUSD", "SCALP", _alt(100, 0.6, -0.2), cal_refuse=True)
+    winners = _rows("EURUSD", "DAY_TRADING", _alt(100, 0.6, -0.2), cal_refuse=True)
     payload, events = C.build(winners, prev, TODAY)
     assert payload["switch"]["enforce"] is False and events[-1] == {**events[-1], "event": "calibration_switch", "enforce": False}
-    payload, _ = C.build(_rows("EURUSD", "SCALP", _alt(100, 0.3, -0.25), cal_refuse=True), prev, TODAY)
+    payload, _ = C.build(_rows("EURUSD", "DAY_TRADING", _alt(100, 0.3, -0.25), cal_refuse=True), prev, TODAY)
     assert payload["switch"]["enforce"] is True                         # positive but t under 2: stays on
 
 
@@ -82,25 +82,25 @@ def test_calibration_switches_off_again_when_the_last_100_refused_trades_made_mo
 def test_a_cell_earns_real_orders_only_at_40_paper_trades_with_t_of_2_5(n, loss, earns):
     vals = _alt(n, 1.0, loss)
     assert (C.stats(vals)["t"] >= C.EARN_T) == (loss == -0.3)
-    payload, events = C.build(_rows("XAUUSD", "SCALP", vals), {"start": "2026-12-05"}, TODAY)
-    assert ("XAUUSD|SCALP" in payload["earned"]) is earns
-    assert payload["cells"]["XAUUSD|SCALP"]["state"] == ("earned" if earns else "paper")
+    payload, events = C.build(_rows("XAUUSD", "DAY_TRADING", vals), {"start": "2026-12-05"}, TODAY)
+    assert ("XAUUSD|DAY_TRADING" in payload["earned"]) is earns
+    assert payload["cells"]["XAUUSD|DAY_TRADING"]["state"] == ("earned" if earns else "paper")
     assert [e["event"] for e in events] == (["cell_earned"] if earns else [])
 
 
 def test_history_that_was_never_a_paper_row_cannot_earn():
-    payload, _ = C.build(_rows("XAUUSD", "SCALP", _alt(60, 1.0, -0.3), paper=False), {"start": "2026-12-05"}, TODAY)
-    assert payload["earned"] == {} and payload["cells"]["XAUUSD|SCALP"]["paper_n"] == 0
+    payload, _ = C.build(_rows("XAUUSD", "DAY_TRADING", _alt(60, 1.0, -0.3), paper=False), {"start": "2026-12-05"}, TODAY)
+    assert payload["earned"] == {} and payload["cells"]["XAUUSD|DAY_TRADING"]["paper_n"] == 0
 
 
 def test_an_earned_cell_that_loses_10_real_trades_goes_back_to_paper_and_must_earn_again():
-    prev = {"start": "2026-12-05", "earned": {"XAUUSD|SCALP": {"since": "2026-12-12"}}}
-    rows = _rows("XAUUSD", "SCALP", _alt(60, 1.0, -0.3))
+    prev = {"start": "2026-12-05", "earned": {"XAUUSD|DAY_TRADING": {"since": "2026-12-12"}}}
+    rows = _rows("XAUUSD", "DAY_TRADING", _alt(60, 1.0, -0.3))
     kept, _ = C.build(rows, prev, TODAY, live_r=lambda s, st, since: (9, -0.5))
-    assert "XAUUSD|SCALP" in kept["earned"]
+    assert "XAUUSD|DAY_TRADING" in kept["earned"]
     payload, events = C.build(rows, prev, TODAY, live_r=lambda s, st, since: (10, -0.11))
-    assert payload["earned"] == {} and payload["earn_from"] == {"XAUUSD|SCALP": TODAY}
-    assert payload["cells"]["XAUUSD|SCALP"]["paper_n"] == 0 and events[0]["event"] == "cell_stopped"
+    assert payload["earned"] == {} and payload["earn_from"] == {"XAUUSD|DAY_TRADING": TODAY}
+    assert payload["cells"]["XAUUSD|DAY_TRADING"]["paper_n"] == 0 and events[0]["event"] == "cell_stopped"
 
 
 def test_reliability_is_measured_and_compared_with_always_guessing_the_average():
@@ -112,50 +112,50 @@ def test_reliability_is_measured_and_compared_with_always_guessing_the_average()
 
 # ── Engine side ──────────────────────────────────────────────────────────────
 
-CELLS = {"EURUSD|SCALP": {"n": 50, "edge": -0.12, "refuse": True},
-         "XAUUSD|SCALP": {"n": 50, "edge": 0.2, "refuse": False}}
+CELLS = {"EURUSD|DAY_TRADING": {"n": 50, "edge": -0.12, "refuse": True},
+         "XAUUSD|DAY_TRADING": {"n": 50, "edge": 0.2, "refuse": False}}
 
 
 def test_calibration_refuses_only_when_switched_on_and_only_on_the_demo_engine(cal_file, monkeypatch):
     cal_file(cells=CELLS, switch={"enforce": False})
-    assert C.shadow_refuses("EURUSD", "SCALP") is True and C.refusal("EURUSD", "SCALP") is None
+    assert C.shadow_refuses("EURUSD", "DAY_TRADING") is True and C.refusal("EURUSD", "DAY_TRADING") is None
     cal_file(cells=CELLS, switch={"enforce": True})
-    assert C.refusal("EURUSD", "SCALP").startswith("CALIBRATED_EV_BELOW_MIN")
-    assert C.refusal("XAUUSD", "SCALP") is None
+    assert C.refusal("EURUSD", "DAY_TRADING").startswith("CALIBRATED_EV_BELOW_MIN")
+    assert C.refusal("XAUUSD", "DAY_TRADING") is None
     monkeypatch.setattr(SETTINGS.trading, "calibration", "shadow")
-    assert C.refusal("EURUSD", "SCALP") is None
+    assert C.refusal("EURUSD", "DAY_TRADING") is None
     monkeypatch.setattr(SETTINGS.trading, "calibration", "auto")
     monkeypatch.setattr(M, "_ENGINE", SimpleNamespace(mode="live"))
-    assert C.refusal("EURUSD", "SCALP") is None
+    assert C.refusal("EURUSD", "DAY_TRADING") is None
 
 
 def test_a_cell_with_no_record_takes_its_styles_mean_and_no_file_means_no_verdict(cal_file):
-    assert C.shadow_refuses("EURUSD", "SCALP") is None and C.refusal("EURUSD", "SCALP") is None
-    cal_file(cells={}, styles={"SCALP": {"n": 93, "mean_r": -0.13}, "SWING": {"n": 5, "mean_r": -0.5}})
-    assert C.shadow_refuses("GBPUSD", "SCALP") is True and C.shadow_refuses("GBPUSD", "SWING") is None
+    assert C.shadow_refuses("EURUSD", "DAY_TRADING") is None and C.refusal("EURUSD", "DAY_TRADING") is None
+    cal_file(cells={}, styles={"DAY_TRADING": {"n": 93, "mean_r": -0.13}, "SWING": {"n": 5, "mean_r": -0.5}})
+    assert C.shadow_refuses("GBPUSD", "DAY_TRADING") is True and C.shadow_refuses("GBPUSD", "SWING") is None
 
 
 @pytest.mark.calibrated_exits  # the real deployment_refusal, not conftest's stub
 def test_calibration_never_lets_through_what_the_gate_refuses(cal_file, monkeypatch):
     cal_file(cells=CELLS, switch={"enforce": True})
     monkeypatch.setattr(EG, "_gate_refusal", lambda s, st=None: "STYLE_HOLDOUT_GATE: no evidence")
-    assert EG.deployment_refusal("XAUUSD", "SCALP") == "STYLE_HOLDOUT_GATE: no evidence"
+    assert EG.deployment_refusal("XAUUSD", "DAY_TRADING") == "STYLE_HOLDOUT_GATE: no evidence"
     monkeypatch.setattr(EG, "_gate_refusal", lambda s, st=None: None)
-    assert EG.deployment_refusal("XAUUSD", "SCALP") is None
-    assert EG.deployment_refusal("EURUSD", "SCALP").startswith("CALIBRATED_EV_BELOW_MIN")
+    assert EG.deployment_refusal("XAUUSD", "DAY_TRADING") is None
+    assert EG.deployment_refusal("EURUSD", "DAY_TRADING").startswith("CALIBRATED_EV_BELOW_MIN")
     assert EG.deployment_refusal("EURUSD") is None                     # no style: the symbol-level read is unchanged
 
 
 @pytest.mark.calibrated_exits
 def test_an_earned_cell_is_an_override_on_probation_on_demo_only(cal_file, monkeypatch):
-    cal_file(cells=CELLS, switch={"enforce": True}, earned={"EURUSD|SCALP": {"since": "2026-12-12"}})
-    assert C.earned("EURUSD", "SCALP") is True and C.earned("XAUUSD", "SCALP") is False
-    assert C.refusal("EURUSD", "SCALP") is None                        # its own paper record outranks the pooled read
-    assert C.earned_overrides({"EURUSD"}) == [{"symbol": "EURUSD", "style": "SCALP", "since": "2026-12-12",
+    cal_file(cells=CELLS, switch={"enforce": True}, earned={"EURUSD|DAY_TRADING": {"since": "2026-12-12"}})
+    assert C.earned("EURUSD", "DAY_TRADING") is True and C.earned("XAUUSD", "DAY_TRADING") is False
+    assert C.refusal("EURUSD", "DAY_TRADING") is None                        # its own paper record outranks the pooled read
+    assert C.earned_overrides({"EURUSD"}) == [{"symbol": "EURUSD", "style": "DAY_TRADING", "since": "2026-12-12",
                                                "stop_after_trades": 10, "stop_below_r": -0.10, "reason": "earned on paper"}]
     assert any(o["reason"] == "earned on paper" for o in EG._overrides_for("EURUSD"))
     monkeypatch.setattr(M, "_ENGINE", SimpleNamespace(mode="live"))
-    assert C.earned("EURUSD", "SCALP") is False and C.earned_overrides({"EURUSD"}) == []
+    assert C.earned("EURUSD", "DAY_TRADING") is False and C.earned_overrides({"EURUSD"}) == []
     assert not any(o.get("reason") == "earned on paper" for o in EG._overrides_for("EURUSD"))
 
 
@@ -186,14 +186,16 @@ def test_would_send_setups_are_journaled_once_an_hour_and_vetoed_ones_are_not(jo
     cal_file(cells=CELLS, switch={"enforce": False})
     orch = JarvisOrchestrator.__new__(JarvisOrchestrator)
     orch.mode = "demo"
-    ranked = [_candidate(), _candidate(), _candidate("XAUUSD", vetoes=["SESSION_BLACKOUT"]),
-              _candidate("GBPUSD", action="NO_TRADE")]
+    ranked = [_candidate(style="DAY_TRADING"), _candidate(style="DAY_TRADING"),
+              _candidate("XAUUSD", vetoes=["SESSION_BLACKOUT"]), _candidate("GBPUSD", action="NO_TRADE")]
     orch._journal_paper(ranked)
     orch._journal_paper(ranked)
     rows = journal()
     assert len(rows) == 1
-    assert rows[0] == {**rows[0], "kind": "paper", "decision": "PAPER_READY", "symbol": "EURUSD", "style": "SCALP",
-                       "bias": "BUY", "entry": 1.1, "sl": 1.09, "tp": 1.12, "win_prob": 0.6, "cal_refuse": True}
+    assert rows[0] == {**rows[0], "kind": "paper", "decision": "PAPER_READY", "symbol": "EURUSD", "style": "DAY_TRADING",
+                       "bias": "BUY", "entry": 1.1, "sl": 1.09, "tp": 1.12, "win_prob": 0.6, "cal_refuse": True,
+                       "regime": None}
+    assert "news_min" in rows[0]            # minutes since the last high-impact release, or None
 
 
 def test_the_scorer_counts_a_paper_row_as_ready_and_keeps_it_over_the_plain_row(tmp_path, monkeypatch):

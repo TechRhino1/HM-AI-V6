@@ -316,9 +316,11 @@ def legacy_status(counterfactual_path: Optional[str] = None) -> List[Dict[str, A
                      "gate": "FAILED", "note": "not scanned (trading.disabled_styles)" if s in disabled else "",
                      "counterfactual": cf.get(s),
                      # the daily calibration's record per symbol (intelligence/calibration.py)
-                     "cells": [{"symbol": k.split("|", 1)[0], **{f: c.get(f) for f in (
-                         "n", "mean_r", "win_rate", "edge", "refuse", "paper_n", "paper_mean_r", "paper_t", "state")}}
-                               for k, c in sorted(cells.items()) if k.endswith(f"|{s}")]})
+                     # a Scalp cell is symbol x session ("XAUUSD|SCALP@NEW_YORK"), shown as "XAUUSD New York"
+                     "cells": [{"symbol": f"{k.split('|', 1)[0]} {k.partition('@')[2].replace('_', ' ').title()}".strip(),
+                                **{f: c.get(f) for f in (
+                                    "n", "mean_r", "win_rate", "edge", "refuse", "paper_n", "paper_mean_r", "paper_t", "state")}}
+                               for k, c in sorted(cells.items()) if k.split("|", 1)[1].split("@")[0] == s]})
     return rows
 
 

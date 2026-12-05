@@ -263,6 +263,13 @@ def _isolated_process_globals(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _hermetic_parity_report(monkeypatch, tmp_path):
+    """The weekly job's replay-versus-live report is written beside the calibration file; tests use a temp file."""
+    from tools.research import parity_report
+    monkeypatch.setattr(parity_report, "path", lambda: str(tmp_path / "parity.json"))
+
+
+@pytest.fixture(autouse=True)
 def _isolated_global_state():
     """GLOBAL_STATE is a process-wide singleton; positions left by one test changed what later
     tests saw (e.g. an EURUSD position disabled the session-window short-circuit)."""

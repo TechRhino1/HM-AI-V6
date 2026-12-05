@@ -217,6 +217,11 @@ def main(argv: Optional[List[str]] = None, run: Callable[[List[str], object], in
             payload["scope"] = {"symbols": symbols, "styles": styles}   # what this run measured
             payload["exit_cells"] = cells_cfg
             payload["fingerprint"] = fp["all"]
+            try:  # a report on the replay itself; never a reason to hold back a promotion
+                from tools.research import parity_report
+                payload["parity"] = parity_report.run(os.path.join(cells, "holdout"))
+            except Exception as exc:  # noqa: BLE001
+                payload["parity"] = {"status": f"UNAVAILABLE: {type(exc).__name__}: {exc}", "match_pct": None}
             with open(cand, "w", encoding="utf-8") as f:
                 json.dump(payload, f, indent=2)
             if a.no_promote:

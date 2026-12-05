@@ -3622,6 +3622,23 @@ GLOBAL_NEWS_ENGINE = LiveNewsEngine()
 
 # Single implementation of the entry news blackout; the orchestrator, the
 # pre-send verifier and forward tests all call this (moved from the orchestrator).
+def minutes_since_high_impact(symbol: str, now: datetime):
+    """Minutes since the latest exact-time high-impact release that affects `symbol`, from the live
+    calendar; None when it holds none (or cannot be read). For the paper record, not a gate."""
+    try:
+        from jarvis.data.symbol_registry import resolve as _res
+        canon = _res(symbol).canonical.upper()
+        ages = [(now - _event_utc(e.get("timestamp_iso"))).total_seconds() / 60.0
+                for e in GLOBAL_NEWS_ENGINE.get_news_calendar(max_wait=0.2) or []
+                if str(e.get("impact", "")).upper() == "HIGH" and not e.get("is_fallback", False)
+                and str(e.get("source", "")) == "live_feed" and str(e.get("time_quality") or "") == "exact"
+                and canon in {str(p).upper() for p in (e.get("affected_pairs") or [])}]
+        past = [a for a in ages if 0 <= a < 7 * 1440]
+        return round(min(past), 1) if past else None
+    except Exception:
+        return None
+
+
 def is_entry_blackout(symbol: str, now: datetime) -> bool:
     """Institutional Mandate 4: Reject new entries inside major high-impact news windows.
 

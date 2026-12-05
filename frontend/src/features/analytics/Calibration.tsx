@@ -2,6 +2,7 @@ import { usePoll } from "../../lib/hooks";
 import { ago, fixed, num, pct, rMult, tone } from "../../lib/format";
 import { Badge, Card, Empty, ErrorNote, Loading, Stat } from "../../components/ui";
 import { useDeployment } from "./useDeployment";
+import { ParityNote, ScalpConditions, StrategyRecord, type CondRow, type StrategyRow } from "./CalibrationTables";
 
 /** /api/intelligence/calibration: the daily calibration file (measured), or status NO_DATA before its first run. */
 export interface ModelCal {
@@ -12,6 +13,7 @@ export interface ModelCal {
   styles: Record<string, { n: number; mean_r: number; t: number; win_rate: number; avg_win: number; avg_loss: number }>;
   switch?: { enforce: boolean; refused_n: number; refused_mean_r: number; refused_t: number; need_n: number; need_t: number } | null;
   earned?: string[];
+  strategies?: StrategyRow[]; scalp_conditions?: Record<string, CondRow[]>; paper_only_strategies?: string[];
   honest_base_rates: Record<string, { symbol: string; style: string; window_days: number; sample_size: number; measured_winrate: number; profit_factor: number; expectancy_r: number; break_even_wr: number }>;
 }
 /** Where the automatic calibration stands, in words. */
@@ -39,6 +41,7 @@ export function Calibration() {
         sub={dep.data ? `A symbol may trade only with out-of-sample expectancy ≥ ${rMult(dep.data.min_oos_expectancy_r)} over ≥ ${dep.data.min_oos_trades} trades` : undefined}
         actions={dep.data && <Badge tone={passing ? "up" : "down"} dot>{passing} of {rows.length} cleared</Badge>} flush>
         <ErrorNote error={dep.error} onRetry={dep.reload} />
+        {dep.data && <ParityNote parity={dep.data.parity} />}
         {dep.loading && !dep.data ? <Loading /> : !rows.length ? <Empty title="No calibrated profiles" /> : (
           <div className="table-wrap">
             <table className="table">
@@ -103,6 +106,9 @@ export function Calibration() {
           </div>
         </Card>
       )}
+
+      {cal.data && <StrategyRecord rows={cal.data.strategies} paperOnly={cal.data.paper_only_strategies} />}
+      {cal.data && <ScalpConditions cond={cal.data.scalp_conditions} />}
 
       <div className="grid cols-2">
         <Card title="Predicted vs actual win rate" sub="The engine's win probability against what happened, by bucket" flush>

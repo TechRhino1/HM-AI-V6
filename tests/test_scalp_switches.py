@@ -32,7 +32,7 @@ def test_spread_to_stop():
 
 
 def test_cost_gate_only_for_scalp(monkeypatch):
-    assert _scalp_cost_cap("SCALP") == 0.0            # off by default
+    assert TradingSettings().scalp_max_spread_to_stop == 0.0   # off by default (settings.json may set it)
     monkeypatch.setattr(SETTINGS.trading, "scalp_max_spread_to_stop", 0.05)
     assert _scalp_cost_cap("SCALP") == 0.05
     assert _scalp_cost_cap("DAY_TRADING") == 0.0

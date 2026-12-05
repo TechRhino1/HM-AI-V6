@@ -135,6 +135,9 @@ class TradingSettings:
     # Strategies never selected (code kept; empty = all). FRESH_BASELINE_2026-11-30 filter A:
     # ["CHOCH_STRUCTURAL_REVERSAL", "BEAR_MARKET_SHORT"].
     disabled_strategies: List[str] = field(default_factory=list)
+    # Strategies that are scanned and recorded on paper but send no order (any style): the weekly
+    # replay has never produced them, so nothing backs their real orders.
+    paper_only_strategies: List[str] = field(default_factory=list)
     # Styles never scanned by the live loop (e.g. ["SCALP"]); empty = all five.
     disabled_styles: List[str] = field(default_factory=list)
     # Legacy engine: the styles allowed to send orders while engine_dispatch is on (empty = all).
@@ -431,6 +434,7 @@ _TRADING_KEYS = (
     ("stand_down_when_no_candidate", "stand_down_when_no_candidate", _only(bool), False),
     ("probability_layer", "probability_layer", _one_of(("bayes", "logodds")), False),
     ("disabled_strategies", "disabled_strategies", _upper_list, False),
+    ("paper_only_strategies", "paper_only_strategies", _upper_list, False),
     # added after the table refactor branched: without them SCALP is scanned again and the legacy
     # engine dispatches (engine_dispatch defaults to True in code)
     ("disabled_styles", "disabled_styles", _upper_list, False),

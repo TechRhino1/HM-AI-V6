@@ -837,6 +837,7 @@ class IntelligenceService:
 
         # Measured only (2026-12-05): the daily calibration file, written by tools/calibrate_daily.py from
         # real scored setups. This endpoint used to return typed-in bins and "WELL_CALIBRATED".
+        from jarvis.config.settings import SETTINGS
         from jarvis.intelligence import calibration
         cal = calibration.load()
         rel = cal.get("reliability") or {}
@@ -851,6 +852,9 @@ class IntelligenceService:
             "switch": cal.get("switch"),
             "rules": cal.get("rules"),
             "earned": sorted(cal.get("earned") or {}),
+            "strategies": cal.get("strategies") or [],
+            "scalp_conditions": cal.get("scalp_conditions") or {},
+            "paper_only_strategies": list(getattr(SETTINGS.trading, "paper_only_strategies", None) or []),
             "honest_base_rates": rates,
             "generated_utc": _utc_now()
         })

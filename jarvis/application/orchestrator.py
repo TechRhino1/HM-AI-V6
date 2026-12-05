@@ -3299,7 +3299,11 @@ class JarvisOrchestrator:
                         self.mode, c.risk_reward_ratio,
                         max(_CONFIDENCE_FLOOR, float(getattr(d, "min_confidence", 0.0) or 0.0)))):
                     continue
-                _dj.record_paper(c, cal_refuse=_calibration.shadow_refuses(c.symbol, c.trade_style))
+                from jarvis.market.news import minutes_since_high_impact
+                _regime = getattr(getattr(d, "regime", None), "primary_regime", None)
+                _dj.record_paper(c, cal_refuse=_calibration.shadow_refuses(c.symbol, c.trade_style),
+                                 regime=getattr(_regime, "value", _regime),
+                                 news_min=minutes_since_high_impact(c.symbol, datetime.now(timezone.utc)))
             except Exception as exc:  # noqa: BLE001 - the paper record never reaches the trading path
                 logger.debug("paper journal skipped %s: %s", getattr(c, "symbol", "?"), exc)
 
@@ -3349,6 +3353,13 @@ class JarvisOrchestrator:
                 if _styles and str(candidate.trade_style or "").upper() not in _styles \
                         and not _calibration.earned(candidate.symbol, candidate.trade_style):
                     _trace.reject("STYLE_DISPATCH_OFF", f"{candidate.trade_style} not in trading.engine_dispatch_styles")
+                    _dj.record_attempt(_trace)
+                    continue
+                _strategy = getattr(candidate, "strategy", "")
+                _strategy = str(getattr(_strategy, "value", _strategy) or "").upper()
+                if _strategy in (getattr(SETTINGS.trading, "paper_only_strategies", None) or []):
+                    # Still on the paper record (_journal_paper above); no order.
+                    _trace.reject("STRATEGY_PAPER_ONLY", f"{_strategy} is in trading.paper_only_strategies")
                     _dj.record_attempt(_trace)
                     continue
 

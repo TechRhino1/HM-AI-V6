@@ -438,6 +438,18 @@ class ExecutionEngine:
 
         executable_sl_dist = max(planned_sl_dist, min_broker_stop_dist)
 
+        # A Scalp's cost is its spread. The scan judged the bar's spread; refuse here when the live
+        # quote is too wide for the stop at the moment of sending. No quote (paper): the scan's verdict stands.
+        from jarvis.intelligence.decision_engine import _scalp_cost_cap
+        _spread_cap = _scalp_cost_cap(ts_str)
+        if _spread_cap > 0 and executable_sl_dist > 0 and hasattr(self.mt5_client, "get_tick"):
+            _quote = self.mt5_client.get_tick(decision.symbol)
+            if isinstance(_quote, dict):
+                _share = (float(_quote["ask"]) - float(_quote["bid"])) / executable_sl_dist
+                if _share > _spread_cap:
+                    return {"status": "BLOCKED", "reason": f"SCALP_SPREAD_AT_SEND: live spread is {_share:.1%} of "
+                                                           f"the stop (limit {_spread_cap:.0%})"}
+
         # Fixed-target symbols (gold): the take profit is exactly N x the stop distance.
         # Calibrated symbols target what the calibration measured; others keep fixed_target_r.
         from jarvis.backtesting.exit_geometry import live_target_r

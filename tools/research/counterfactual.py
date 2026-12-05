@@ -59,6 +59,7 @@ def setups(since: str) -> pd.DataFrame:
                              # verdict in force when it was written (tools/calibrate_daily.py)
                              "paper": r.get("kind") == "paper", "win_prob": r.get("win_prob"),
                              "cal_refuse": r.get("cal_refuse"),
+                             "regime": r.get("regime"), "news_min": r.get("news_min"),
                              "entry": e, "sl": sl, "tp": tp})
     df = pd.DataFrame(rows)
     if df.empty:
