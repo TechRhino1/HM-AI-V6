@@ -50,3 +50,10 @@ def test_backtest_per_bar_spread_converts_points_to_pips():
     assert bar_spread_pips({}, eur, 9.9) == 9.9                          # no column: the run's median
     assert bar_spread_pips({"spread": float("nan")}, eur, 9.9) == 9.9
     assert bar_spread_pips({"spread": 0}, eur, 9.9) == 9.9                # XM history: 0 = not recorded
+
+
+def test_the_scalp_spread_guard_is_a_hard_gate():
+    from jarvis.intelligence.gate_policy import AdaptiveGatePolicy
+    from jarvis.intelligence.gate_registry import HARD_GATES
+    assert "SCALP Spread/Stop Cost" in HARD_GATES
+    assert AdaptiveGatePolicy(allow_soften=True).decide(["SCALP Spread/Stop Cost"], 0.9)[0] == "BLOCK"
