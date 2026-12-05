@@ -42,7 +42,12 @@
       "H4_SWING",
       "SWING"
     ],
-    "scalp_max_spread_to_stop": 0.08
+    "scalp_max_spread_to_stop": 0.08,
+    "paper_only_strategies": [
+      "CHOCH_STRUCTURAL_REVERSAL",
+      "BEAR_MARKET_SHORT",
+      "BREAKOUT_EXPANSION"
+    ]
   },
   "risk": {
     "max_risk_per_trade_pct": 1.0,
@@ -59,7 +64,8 @@
     "max_sector_exposure_count": 2,
     "correlation_scaling_enabled": true,
     "correlation_scaling_floor": 0.4,
-    "breakeven_clears_correlation": true
+    "breakeven_clears_correlation": true,
+    "drawdown_lookback_days": 90
   },
   "gates": {
     "promotion_hole_mode": "enforce",

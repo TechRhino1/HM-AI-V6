@@ -1,5 +1,5 @@
 {
-  "active": "v24",
+  "active": "v27",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -238,6 +238,36 @@
       "created": "2026-12-04T18:31:20Z",
       "reason": "persist trading.allowed_symbols",
       "author": "dashboard",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v25": {
+      "file": "v25.json",
+      "sha256": "99b8d379c454c6a3",
+      "parent": "v24",
+      "created": "2026-12-04T19:26:48Z",
+      "reason": "persist trading.disabled_styles, trading.scalp_max_spread_to_stop",
+      "author": "claude: approved plan (Scalp on paper)",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v26": {
+      "file": "v26.json",
+      "sha256": "ace0b4b9edbdabcd",
+      "parent": "v25",
+      "created": "2026-12-05T17:28:13Z",
+      "reason": "persist trading.paper_only_strategies",
+      "author": "claude: approved plan (risk upgrade)",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v27": {
+      "file": "v27.json",
+      "sha256": "5c7dc11ae22d6b82",
+      "parent": "v26",
+      "created": "2026-12-05T17:28:13Z",
+      "reason": "persist risk.drawdown_lookback_days",
+      "author": "claude: approved plan (risk upgrade)",
       "validation": {},
       "status": "ACTIVE"
     }
