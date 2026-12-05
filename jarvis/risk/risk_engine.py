@@ -1013,6 +1013,7 @@ class RiskEngine:
         account_balance: float,
         account: Any = None,
         positions: Any = None,
+        tail: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Returns comprehensive risk status including DD%, CB state, multiplier, and portfolio heat."""
         dd = self.drawdown_guard.check_limits(account_equity, account_balance)
@@ -1038,9 +1039,15 @@ class RiskEngine:
 
         pos_list = positions if isinstance(positions, list) else []
         try:
+            open_risk = self.exposure_manager.calculate_portfolio_monetary_risk(pos_list, acc_obj) + self.get_total_reserved_risk_usd()
+        except Exception as risk_exc:
+            logger.error("Open risk could not be measured: %s", risk_exc)
+            open_risk = 0.0
+        try:
             heat_res = self.portfolio_heat_engine.calculate_heat(
                 account=acc_obj,
                 positions=pos_list,
+                open_monetary_risk_usd=open_risk,
             )
             heat_score = round(float(heat_res.score), 1)
             heat_zone = str(heat_res.zone)
@@ -1067,6 +1074,49 @@ class RiskEngine:
         # here were placeholders presented as data (audit 2026-11-24). Empty = not computed.
         hrp_weights: Dict[str, float] = {}
 
+        # Every limit against its use now, for the Risk page.
+        from jarvis.risk.account_tier import min_lot_risk_cap
+        from jarvis.risk.exposure import MAX_MARGIN_UTILIZATION_PCT
+        guard = self.drawdown_guard
+
+        def _row(name: str, value: float, limit: float, unit: str = "%", note: str = "") -> Dict[str, Any]:
+            state = "over" if value >= limit else ("near" if value >= 0.75 * limit else "ok")
+            return {"name": name, "value": round(float(value), 2), "limit": float(limit), "unit": unit,
+                    "state": state, "note": note}
+
+        limits = [
+            _row("Daily loss", dd.get("daily_loss_pct", 0.0), self.max_daily_loss_pct, note="resets each day (UTC)"),
+            _row("Weekly loss", dd.get("weekly_loss_pct", 0.0), guard.max_weekly_loss_pct, note="resets each week"),
+            _row("Drawdown from the all-time peak", dd.get("total_dd_pct", 0.0), self.max_drawdown_pct,
+                 note=f"peak {guard.peak_equity:.2f}; trading stops at the limit"),
+            _row("Open risk to stops", open_risk / account_equity * 100.0 if account_equity > 0 else 0.0,
+                 self.max_portfolio_risk_pct, note=f"{open_risk:.2f} at risk across open positions and orders"),
+            _row("Open positions", len(pos_list), self.max_open_positions, unit="count"),
+            _row("Margin in use", margin_util_pct, MAX_MARGIN_UTILIZATION_PCT),
+            _row("Losses in a row", self.circuit_breaker.consecutive_losses,
+                 self.circuit_breaker.consecutive_loss_limit, unit="count"),
+        ]
+        if tail:
+            if tail.get("es_pct") is not None:
+                limits.append(_row("Expected shortfall, one day at 97.5%", tail["es_pct"], self.max_daily_loss_pct,
+                                   note=f"alert only; {tail.get('days', 0)} real daily bars against the open book"))
+            limits.append(_row("Loss if every stop gaps to 3x its distance", tail.get("stress_loss_pct", 0.0),
+                               self.max_drawdown_pct, note="alert only; crypto stops counted at 1x"))
+        daily_mult = float(guard.get_daily_risk_multiplier(account_equity))
+        streak_mult = float(self.circuit_breaker.get_streak_risk_multiplier())
+        account_mult = heat_mult * dd_mult * daily_mult * streak_mult
+        rolling_peak = guard.rolling_peak()
+        _, min_lot_pct = min_lot_risk_cap(account_equity, "", "")
+        sizing = {
+            "drawdown": round(dd_mult, 3), "daily": round(daily_mult, 3), "streak": round(streak_mult, 3),
+            "heat": round(heat_mult, 3), "combined": round(account_mult, 3),
+            "per_trade_risk_pct": self.max_risk_per_trade_pct,
+            "min_lot_allowance_pct": round(min_lot_pct * max(0.25, min(1.0, account_mult)), 2),
+            "lookback_days": guard.lookback_days, "rolling_peak": round(rolling_peak, 2),
+            "rolling_drawdown_pct": round(max(0.0, (rolling_peak - account_equity) / rolling_peak * 100.0)
+                                          if rolling_peak > 0 else 0.0, 2),
+        }
+
         return {
             "daily_loss_pct": dd.get("daily_loss_pct", 0.0),
             "max_daily_loss_pct": self.max_daily_loss_pct,
@@ -1088,6 +1138,11 @@ class RiskEngine:
             "heat_components": heat_components,
             "heat_reasons": heat_reasons,
             "hrp_weights": hrp_weights,
+            "weekly_loss_pct": dd.get("weekly_loss_pct", 0.0),
+            "max_weekly_loss_pct": guard.max_weekly_loss_pct,
+            "limits": limits,
+            "sizing": sizing,
+            "tail_risk": tail,
         }
 
 

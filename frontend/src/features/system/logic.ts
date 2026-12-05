@@ -39,7 +39,7 @@ export function autopilotItems(strat: StrategiesPayload | undefined, ai: AiStatu
 export const CHECK_LABEL: Record<string, string> = {
   loop_heartbeat: "Orchestration loop", position_monitor: "Position monitor (open trades)", no_trade: "Order flow", rejection_spike: "Rejection rate",
   analyst_fallbacks: "Analyst fallbacks", currency_exposure: "Correlated currency risk",
-  stops_and_gap_risk: "Broker stops & gap risk", verifier_health: "Pre-send verifier", forward_test_exposure: "Forward-test exposure",
+  stops_and_gap_risk: "Broker stops & gap risk", tail_risk: "Tail risk of the open book", verifier_health: "Pre-send verifier", forward_test_exposure: "Forward-test exposure",
   live_vs_calibrated: "Live vs validated expectancy", evidence: "Deployment evidence", exit_quality: "Exit quality (profit protection)", state_sync: "Broker state sync", symbol_feeds: "Market data per symbol",
   synthetic_bars: "Synthetic bars", news_calendar: "News calendar", timeouts: "Stuck broker calls",
   risk_guards: "Risk guards & daily loss", deployment_overrides: "Deployment overrides", resources: "Machine resources",
@@ -49,7 +49,7 @@ export const CHECK_LABEL: Record<string, string> = {
 };
 const GROUPS: [string, string[]][] = [
   ["Engine", ["loop_heartbeat", "position_monitor", "no_trade", "rejection_spike", "analyst_fallbacks", "verifier_health", "timeouts", "auto_style", "gate_spikes"]],
-  ["Risk", ["risk_guards", "currency_exposure", "stops_and_gap_risk", "forward_test_exposure", "unmanaged_positions", "quarantine"]],
+  ["Risk", ["risk_guards", "currency_exposure", "stops_and_gap_risk", "tail_risk", "forward_test_exposure", "unmanaged_positions", "quarantine"]],
   ["Data", ["symbol_feeds", "synthetic_bars", "news_calendar", "state_sync", "broker_account", "broker_specs", "broker_lock"]],
   ["Evidence", ["live_vs_calibrated", "evidence", "exit_quality", "deployment_overrides"]],
   ["Machine", ["resources", "latency", "databases"]],

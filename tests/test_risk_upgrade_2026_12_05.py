@@ -8,6 +8,8 @@ import pytest
 import tests.test_adaptive_same_symbol_risk as _adaptive
 import tests.test_forward_test_gating as _gating
 from jarvis.api.server import JarvisRequestHandler
+from jarvis.observability import system_monitor
+from jarvis.risk import tail_risk
 from tests.test_action_response_contract import _post
 from jarvis.risk.drawdown import DrawdownGuard
 from jarvis.risk.position_sizing import PositionSizer
@@ -167,3 +169,57 @@ def test_the_stop_button_without_an_engine_uses_the_connected_accounts_breaker_f
     assert payload["circuit_breaker"] == "TRIPPED"
     assert "demo" in breaker.call_args.kwargs["db_path"]
     breaker.return_value.trip.assert_called_once()
+
+
+# C6: tail risk of the open book ------------------------------------------------------------------
+
+def _eur(side="BUY", sl=1.0680):
+    return SimpleNamespace(ticket=1, symbol="EURUSD", type=side, volume=0.01, open_price=1.0780, sl=sl)
+
+
+def _bars(symbol):
+    import pandas as pd
+    close = [1.10] * 61 + [1.078] * 21                     # one -2% day in 81 daily returns
+    return pd.DataFrame({"time": pd.date_range("2026-08-03", periods=len(close), freq="D"), "close": close})
+
+
+def test_expected_shortfall_is_the_mean_of_the_worst_days():
+    assert tail_risk.expected_shortfall(list(range(-100, 100))) == pytest.approx(98.0)   # worst 5 of 200
+    assert tail_risk.expected_shortfall([5.0, 6.0, 7.0]) == 0.0                           # a tail that gains
+
+
+def test_the_book_shortfall_replays_real_daily_returns_and_the_stress_gaps_the_stops():
+    tail_risk._memo.clear()
+    out = tail_risk.book_tail_risk([_eur()], _bars, equity=400.0)
+    # worst 3 of 81 days: -2%, 0, 0 on 0.01 lot at 1.078 = (0.02 * 1078) / 3
+    assert out["es_usd"] == pytest.approx(0.02 * 1078 / 3, abs=0.01) and out["days"] == 81
+    assert out["stress_loss_usd"] == pytest.approx(3 * 10.0)            # $10 to the stop, gapped three times
+    assert out["stress_loss_pct"] == pytest.approx(7.5)
+    tail_risk._memo.clear()
+    assert tail_risk.book_tail_risk([_eur("SELL", sl=1.0880)], _bars, equity=400.0)["es_usd"] == 0.0
+
+
+def test_no_real_bars_means_no_shortfall_number_and_the_stress_still_shows():
+    tail_risk._memo.clear()
+    out = tail_risk.book_tail_risk([_eur()], lambda s: None, equity=400.0)
+    assert out["es_usd"] is None and out["es_pct"] is None and "EURUSD" in out["detail"]
+    assert out["stress_loss_usd"] == pytest.approx(30.0)
+    assert system_monitor.check_tail_risk(out, 5.0, 20.0)["status"] == system_monitor.OK
+
+
+def test_a_tail_over_the_daily_limit_raises_an_alert():
+    c = system_monitor.check_tail_risk({"es_pct": 6.1, "stress_loss_pct": 9.0, "days": 250}, 5.0, 20.0)
+    assert c["status"] == system_monitor.WARN and "daily loss limit" in c["detail"]
+
+
+# C7: every limit against its use -----------------------------------------------------------------
+
+def test_the_risk_status_lists_every_limit_with_its_state():
+    engine = _gating.RiskEngine(is_backtest=True, max_daily_loss_pct=5.0, max_drawdown_pct=20.0)
+    engine.drawdown_guard.update_equity_benchmarks(1000.0, 1000.0)
+    st = engine.get_risk_status(960.0, 960.0, positions=[], tail={"es_pct": 1.2, "stress_loss_pct": 3.0, "days": 250})
+    rows = {r["name"]: r for r in st["limits"]}
+    assert rows["Daily loss"]["value"] == 4.0 and rows["Daily loss"]["state"] == "near"
+    assert rows["Weekly loss"]["limit"] == st["max_weekly_loss_pct"]
+    assert rows["Expected shortfall, one day at 97.5%"]["state"] == "ok"
+    assert {"drawdown", "daily", "streak", "heat", "combined", "min_lot_allowance_pct"} <= set(st["sizing"])

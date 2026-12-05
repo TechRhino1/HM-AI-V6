@@ -45,7 +45,12 @@ export interface RiskStatus {
   consecutive_losses: number; paused_symbols: string[]; portfolio_heat_score: number; portfolio_heat_zone: string;
   heat_risk_multiplier: number; allow_new_risk: boolean; margin_utilization_pct: number;
   heat_components?: Record<string, number>; heat_reasons?: string[];
+  /** Every limit against its use now (absent on an engine not yet restarted). */
+  limits?: RiskLimit[];
+  sizing?: { drawdown: number; daily: number; streak: number; heat: number; combined: number; per_trade_risk_pct: number;
+    min_lot_allowance_pct: number; lookback_days: number; rolling_peak: number; rolling_drawdown_pct: number };
 }
+export interface RiskLimit { name: string; value: number; limit: number; unit: "%" | "count"; state: "ok" | "near" | "over"; note?: string }
 
 export interface SymbolIntel {
   symbol: string; canonical: string; asset_class: string; is_enabled: boolean; is_open: boolean; session_name: string;

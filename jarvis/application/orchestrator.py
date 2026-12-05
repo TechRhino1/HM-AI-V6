@@ -764,6 +764,14 @@ class JarvisOrchestrator:
             return _sm.check_timeouts(TimeoutGuard.health())
         _safe("timeouts", _timeouts)
 
+        def _tail():
+            from jarvis.risk import tail_risk as _tr
+            acct = getattr(self.state_manager, "account", None)
+            tail = _tr.book_tail_risk(list(getattr(self.state_manager, "positions", None) or []),
+                                      _tr.from_feed(self.data_feed), float(getattr(acct, "equity", 0.0) or 0.0))
+            return _sm.check_tail_risk(tail, float(SETTINGS.risk.max_daily_loss_pct), float(SETTINGS.risk.max_drawdown_pct))
+        _safe("tail_risk", _tail)
+
         def _guards():
             acct = getattr(self.state_manager, "account", None)
             eq, bal = float(getattr(acct, "equity", 0.0) or 0.0), float(getattr(acct, "balance", 0.0) or 0.0)

@@ -7,11 +7,13 @@ import { Users } from "./Users";
 import { AccountSettings } from "./AccountSettings";
 import { AiGovernor } from "./AiGovernor";
 import { Health } from "./Health";
+import { Risk } from "./Risk";
 import { AutopilotStrip } from "./AutopilotStrip";
 import type { AiStatus, StrategiesPayload } from "./types";
 
 const TABS = [
   { value: "controls", label: "Engine controls" },
+  { value: "risk", label: "Risk" },
   { value: "strategies", label: "Strategies" },
   { value: "health", label: "Health" },
   { value: "ai", label: "AI governor" },
@@ -33,6 +35,7 @@ export default function System({ sub, go }: { sub: string; go: (r: string) => vo
       <Seg value={tab} onChange={(v) => go(`system/${v}`)} options={TABS} />
       {auto && <AutopilotStrip strat={strat.data} ai={ai.data} tab={tab} go={go} />}
       {tab === "controls" && <Controls />}
+      {tab === "risk" && <Risk />}
       {tab === "strategies" && <Strategies res={strat} />}
       {tab === "health" && <Health />}
       {tab === "ai" && <AiGovernor st={ai} />}

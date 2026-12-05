@@ -1277,12 +1277,18 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             if equity <= 0:
                 self._send_json({"status": "UNAVAILABLE", "error": "No broker account synced yet"}, status_code=503)
                 return
+            tail = None
+            try:
+                from jarvis.risk import tail_risk as _tr
+                tail = _tr.book_tail_risk(pos or [], _tr.from_feed(self.data_feed), equity)
+            except Exception as tail_exc:
+                logger.warning("Tail risk unavailable: %s", tail_exc)
             if hasattr(self, "orchestrator") and self.orchestrator and hasattr(self.orchestrator, "risk_engine"):
-                r_status = self.orchestrator.risk_engine.get_risk_status(equity, balance, account=acc, positions=pos)
+                re = self.orchestrator.risk_engine
             else:
                 from jarvis.risk.risk_engine import RiskEngine
                 re = RiskEngine(mode=self._account_mode())
-                r_status = re.get_risk_status(equity, balance, account=acc, positions=pos)
+            r_status = re.get_risk_status(equity, balance, account=acc, positions=pos, tail=tail)
             self._send_json(r_status)
         except Exception as e:
             logger.error(f"Error fetching risk status: {e}")

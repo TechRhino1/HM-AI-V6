@@ -133,6 +133,21 @@ def check_stops_and_gap(positions: Iterable[Any], equity: float, now: float) -> 
             + f"worst case to stops {'(gap-adjusted x3) ' if weekend_risk else ''}${worst:.2f} ({pct:.2f}% of equity)"}
 
 
+def check_tail_risk(tail: Dict[str, Any], daily_loss_cap_pct: float, drawdown_cap_pct: float) -> Dict[str, Any]:
+    """WARN when a bad day for the open book (97.5% expected shortfall) would pass the daily loss limit,
+    or every stop gapping would pass the drawdown limit. An alert, not a block."""
+    es, stress = tail.get("es_pct"), float(tail.get("stress_loss_pct") or 0.0)
+    over = []
+    if es is not None and es > daily_loss_cap_pct:
+        over.append(f"expected shortfall {es:.2f}% of equity is over the {daily_loss_cap_pct:g}% daily loss limit")
+    if stress > drawdown_cap_pct:
+        over.append(f"stress loss {stress:.2f}% is over the {drawdown_cap_pct:g}% drawdown limit")
+    shown = "not available" if es is None else f"{es:.2f}% of equity over {tail.get('days', 0)} real days"
+    return {"status": WARN if over else OK, "value": es, "threshold": daily_loss_cap_pct,
+            "detail": "; ".join(over) or (f"one-day expected shortfall {shown}; stress loss {stress:.2f}%"
+                                         + (f" ({tail['detail']})" if tail.get("detail") else ""))}
+
+
 def check_no_trade(now: float, rows: List[Dict[str, Any]], last_send: float, cfg: Any) -> Dict[str, Any]:
     horizon = cfg.no_trade_hours * 3600.0
     idle = now - last_send if last_send else None
