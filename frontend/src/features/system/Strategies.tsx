@@ -196,7 +196,7 @@ export function Strategies({ res }: { res: Resource<StrategiesPayload> }) {
           <div className="stack tight">
             <div className="muted small">Average result if every setup the engine called ready had been traded</div>
             <DivergingBars label="Average result per style if its ready setups had been traded, in R" rows={d.legacy.map((l) => cfRow(l, l.counterfactual?.engine_ready))} />
-            <div className="faint small">A few weeks of overlapping setups is not evidence.</div>
+            <div className="faint small">Counted one trade at a time per symbol. A few weeks of trades is not evidence.</div>
           </div>
         </div>
       </Card>

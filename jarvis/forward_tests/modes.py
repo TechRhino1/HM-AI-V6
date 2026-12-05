@@ -307,6 +307,10 @@ def legacy_status(counterfactual_path: Optional[str] = None) -> List[Dict[str, A
     cells = cal.get("cells") or {}
     rows = []
     for s in LEGACY_STYLES:
+        st = (cal.get("styles") or {}).get(s)
+        if st:  # one trade at a time (the scorer's own table counts a standing setup once per hour)
+            cf[s] = {**(cf.get(s) or {}), "engine_ready": {
+                "n": st["n"], "mean_R": st["mean_r"], "win_pct": round(100 * st["win_rate"], 1)}}
         real = bool(t.engine_dispatch) and (not styles or s in styles) and s not in disabled
         rows.append({"module": f"legacy:{s}", "mode": "real" if real else ("off" if s in disabled else "shadow"),
                      "gate": "FAILED", "note": "not scanned (trading.disabled_styles)" if s in disabled else "",

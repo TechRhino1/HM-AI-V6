@@ -238,6 +238,12 @@ def test_the_style_list_carries_each_symbols_record(cal_file, tmp_path):
                                "refuse": True, "paper_n": 7, "paper_mean_r": 0.1, "paper_t": 0.4, "state": "paper"}]
 
 
+def test_the_style_chart_uses_the_one_at_a_time_count(cal_file, tmp_path):
+    cal_file(cells={}, styles={"SCALP": {"n": 38, "mean_r": -0.41, "t": -2.2, "win_rate": 0.237}})
+    scalp = [r for r in M.legacy_status(str(tmp_path / "none.json")) if r["module"] == "legacy:SCALP"][0]
+    assert scalp["counterfactual"]["engine_ready"] == {"n": 38, "mean_R": -0.41, "win_pct": 23.7}
+
+
 def test_the_calibration_endpoint_returns_measured_values_only(cal_file):
     import jarvis.api.intelligence_api as mod
     from jarvis.api.intelligence_api import INTELLIGENCE
