@@ -95,7 +95,7 @@ export function ParityNote({ parity }: { parity?: Parity | null }) {
               <tr key={style}>
                 <td><b>{words(style)}</b></td>
                 <td className="num">{num(v.live, 0)}</td>
-                <td className="num">{v.match_pct == null ? "—" : `${num(v.matched, 0)} (${pct(v.match_pct, 0)})`}</td>
+                <td className="num">{v.match_pct == null ? "â€”" : `${num(v.matched, 0)} (${pct(v.match_pct, 0)})`}</td>
                 <td className="num">{num(v.replay, 0)}</td>
                 <td className="muted" style={{ whiteSpace: "normal" }}>{top(v.live_mix.strategies)}</td>
                 <td className="muted" style={{ whiteSpace: "normal" }}>{top(v.replay_mix.strategies)}</td>
