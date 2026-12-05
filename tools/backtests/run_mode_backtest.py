@@ -66,7 +66,10 @@ def style_window(frames: Dict[str, Any], style: str):
         missing = sorted(need - set(have))
         return None, None, missing
     start = max(frames[tf]["time"].iloc[0] for tf in need)
-    end = min(frames[tf]["time"].iloc[-1] for tf in need)
+    # A bar is stamped at its open and covers its whole span: ending at the last D1 stamp dropped the final day.
+    import pandas as pd
+    from jarvis.data.tradingview_provider import TF_SECONDS_MAP
+    end = min(frames[tf]["time"].iloc[-1] + pd.Timedelta(seconds=TF_SECONDS_MAP[tf]) for tf in need)
     return start, end, []
 
 
