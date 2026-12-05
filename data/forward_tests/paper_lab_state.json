@@ -1,10 +1,6 @@
 {
  "eurusd_ny_long": {
-  "open": {
-   "entry_utc": "2026-12-04T16:00:04.585019+00:00",
-   "exit_at": "2026-12-04T21:55:00+00:00",
-   "entry_px": 1.0842
-  },
+  "open": null,
   "last_day": "2026-12-04"
  },
  "eurusd_eu_short": {
@@ -13,22 +9,22 @@
  },
  "btc_weekend_high": {
   "open": null,
-  "last_day": null
+  "last_day": "2026-12-04"
  },
  "btc_late_utc": {
-  "open": null,
-  "last_day": "2026-12-03"
+  "open": {
+   "entry_utc": "2026-12-05T21:00:07.431521+00:00",
+   "exit_at": "2026-12-05T23:00:00+00:00",
+   "entry_px": 43185.15
+  },
+  "last_day": "2026-12-05"
  },
  "us500_turnaround_tue": {
   "open": null,
   "last_day": null
  },
  "wti_thu_fri": {
-  "open": {
-   "entry_utc": "2026-12-03T19:30:19.625847+00:00",
-   "exit_at": "2026-12-04T19:30:00+00:00",
-   "entry_px": 85.18
-  },
+  "open": null,
   "last_day": "2026-12-03"
  }
 }

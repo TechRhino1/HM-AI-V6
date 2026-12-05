@@ -1,5 +1,5 @@
 {
-  "active": "v1",
+  "active": "v3",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -29,6 +29,25 @@
       "high_impact": [
         "exit_cells {} -> {'CRYPTO|SCALP': 'early_protect', 'FOREX|SCALP': 'early_protect', 'INDEX|DAY_TRADING': 'early_ratchet'}"
       ]
+    },
+    "v3": {
+      "file": "v3.json",
+      "sha256": "33941069972e4697",
+      "parent": "v1",
+      "created": "2026-12-05T01:35:54Z",
+      "reason": "weekly revalidation 2026-06-03..2026-12-03 fp=d457be9e3ed5",
+      "author": "revalidate",
+      "validation": {
+        "tighten": [
+          "ETHUSD DAY_TRADING stops: STYLE_HOLDOUT_GATE: ETHUSD DAY_TRADING engine holdout -0.022R over 52 trades (needs >= +0.020R over >= 10)",
+          "SOLUSD DAY_TRADING stops: STYLE_TRAIN_GATE: SOLUSD DAY_TRADING lost on the train window (-0.084R over 46 trades) before its holdout +0.413R",
+          "XAGUSD DAY_TRADING stops: STYLE_HOLDOUT_GATE: XAGUSD DAY_TRADING engine holdout +0.134R over 36 trades (needs >= +0.020R over >= 50)"
+        ],
+        "loosen": [],
+        "exit_policy": [],
+        "source": "D:\\HM_V5.0\\HM_Algo_5.0\\reports\\staging\\mode_backtest_report.candidate.json"
+      },
+      "status": "ACTIVE"
     }
   }
 }

@@ -1,0 +1,122 @@
+{
+ "status": "OK",
+ "window": "2026-11-17..2026-12-02",
+ "days": 15,
+ "tolerance_hours": 4,
+ "live": 123,
+ "replay": 364,
+ "matched": 17,
+ "match_pct": 13.8,
+ "by_style": {
+  "D1_SWING": {
+   "live": 4,
+   "replay": 0,
+   "matched": 0,
+   "match_pct": 0.0,
+   "live_mix": {
+    "strategies": {
+     "TREND_FOLLOWING": 3,
+     "TREND_PULLBACK": 1
+    },
+    "buy_pct": 0.0
+   },
+   "replay_mix": {
+    "strategies": {},
+    "buy_pct": null
+   }
+  },
+  "DAY_TRADING": {
+   "live": 30,
+   "replay": 96,
+   "matched": 4,
+   "match_pct": 13.3,
+   "live_mix": {
+    "strategies": {
+     "TREND_FOLLOWING": 17,
+     "TREND_PULLBACK": 6,
+     "CHOCH_STRUCTURAL_REVERSAL": 5,
+     "BREAKOUT_EXPANSION": 1,
+     "RANGE_MEAN_REVERSION": 1
+    },
+    "buy_pct": 46.7
+   },
+   "replay_mix": {
+    "strategies": {
+     "TREND_PULLBACK": 72,
+     "TREND_FOLLOWING": 23,
+     "RANGE_MEAN_REVERSION": 1
+    },
+    "buy_pct": 32.3
+   }
+  },
+  "H4_SWING": {
+   "live": 12,
+   "replay": 14,
+   "matched": 0,
+   "match_pct": 0.0,
+   "live_mix": {
+    "strategies": {
+     "TREND_FOLLOWING": 11,
+     "TREND_PULLBACK": 1
+    },
+    "buy_pct": 25.0
+   },
+   "replay_mix": {
+    "strategies": {
+     "TREND_PULLBACK": 11,
+     "TREND_FOLLOWING": 3
+    },
+    "buy_pct": 14.3
+   }
+  },
+  "SCALP": {
+   "live": 48,
+   "replay": 226,
+   "matched": 10,
+   "match_pct": 20.8,
+   "live_mix": {
+    "strategies": {
+     "TREND_PULLBACK": 16,
+     "TREND_FOLLOWING": 16,
+     "CHOCH_STRUCTURAL_REVERSAL": 8,
+     "BEAR_MARKET_SHORT": 4,
+     "RANGE_MEAN_REVERSION": 2,
+     "BREAKOUT_EXPANSION": 2
+    },
+    "buy_pct": 45.8
+   },
+   "replay_mix": {
+    "strategies": {
+     "TREND_PULLBACK": 193,
+     "TREND_FOLLOWING": 30,
+     "RANGE_MEAN_REVERSION": 3
+    },
+    "buy_pct": 37.6
+   }
+  },
+  "SWING": {
+   "live": 29,
+   "replay": 28,
+   "matched": 3,
+   "match_pct": 10.3,
+   "live_mix": {
+    "strategies": {
+     "TREND_FOLLOWING": 15,
+     "TREND_PULLBACK": 7,
+     "CHOCH_STRUCTURAL_REVERSAL": 5,
+     "BREAKOUT_EXPANSION": 2
+    },
+    "buy_pct": 31.0
+   },
+   "replay_mix": {
+    "strategies": {
+     "TREND_PULLBACK": 20,
+     "TREND_FOLLOWING": 8
+    },
+    "buy_pct": 17.9
+   }
+  }
+ },
+ "cells": "reports/staging/cells/d457be9e3ed5/holdout",
+ "run_at": "2026-12-05T17:48:27Z"
+}
