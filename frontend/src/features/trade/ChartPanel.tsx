@@ -26,7 +26,7 @@ export function ChartPanel({ quote }: { quote?: Quote }) {
   const [full, setFull] = useState(false);
   const [pick, setPick] = useState<"sl" | "tp" | null>(null);
   const res = usePoll<{ candles: Candle[]; symbol?: string; timeframe?: string }>(`/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${tf}&bars=500`, sec <= 300 ? 5000 : 20000);
-  const hist = usePoll<ClosedTrade[]>(layers.history ? "/api/history?days=30&limit=500" : null, 60000);
+  const hist = usePoll<ClosedTrade[]>(layers.history ? "/api/history?days=30&limit=2000" : null, 60000);
   const pend = usePoll<PendingOrder[] | { orders?: PendingOrder[] }>(layers.positions ? "/api/pending_orders" : null, 10000);
   const spec = symbols.find((s) => s.symbol === symbol);
   const intel = useChartIntel(symbol, "FX", tf, layers);
@@ -151,7 +151,7 @@ export function ChartPanel({ quote }: { quote?: Quote }) {
       {pick && <div className="chart-hint" role="status">Click the chart at the {pick === "sl" ? "stop" : "target"} price. It only fills the order ticket; nothing is sent. Esc cancels.</div>}
       <ErrorNote error={res.error && !candles.length ? `Chart data unavailable: ${res.error}` : !res.error && res.data && !candles.length && base === res.data.candles ? `Chart data unavailable: ${barsProv?.note || "the broker returned no bars"}` : null} onRetry={res.reload} />
       <CandleChart candles={candles} levels={levels} markers={markers} digits={spec?.digits} tips={tips} lines={lines}
-        resetKey={`${symbol}|${tf}`} tfSec={sec} onPick={onPick} />
+        resetKey={`${symbol}|${tf}`} tfSec={sec} onPick={onPick} initialBars={100} />
       {layers.forecast && <ForecastStrip f={fc.f} error={fc.error} digits={spec?.digits} />}
       {layers.levels && <div className="chart-foot"><LevelList lv={intel.lv} symbol={symbol} market="FX" digits={spec?.digits} /></div>}
     </Card>

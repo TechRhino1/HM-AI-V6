@@ -27,7 +27,7 @@ const toneColor = (t: PriceLevel["tone"]) => css(t === "accent" ? "--accent" : t
 const two = (n: number) => String(n).padStart(2, "0");
 const clock = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`);
 
-export function CandleChart({ candles, levels, markers, digits, tips, lines, resetKey, tfSec, onPick }: {
+export function CandleChart({ candles, levels, markers, digits, tips, lines, resetKey, tfSec, onPick, initialBars }: {
   candles: Candle[]; levels: PriceLevel[]; markers?: SeriesMarker<Time>[]; digits?: number;
   /** Hover text per bar time (epoch s), e.g. a pattern marker's historical stats. */
   tips?: Map<number, string>;
@@ -38,13 +38,15 @@ export function CandleChart({ candles, levels, markers, digits, tips, lines, res
   tfSec?: number;
   /** When set, the next click on the chart reports the price under the cursor. */
   onPick?: (price: number) => void;
+  /** Open on the last N bars (the rest is a scroll or "Fit" away) instead of squeezing every loaded bar in. */
+  initialBars?: number;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLDivElement>(null);
   const read = useRef<HTMLSpanElement>(null);
   const left = useRef<HTMLSpanElement>(null);
-  const live = useRef({ tips, candles, digits, tfSec, onPick });
-  live.current = { tips, candles, digits, tfSec, onPick };
+  const live = useRef({ tips, candles, digits, tfSec, onPick, initialBars });
+  live.current = { tips, candles, digits, tfSec, onPick, initialBars };
   const chart = useRef<IChartApi>();
   const series = useRef<ISeriesApi<"Candlestick">>();
   const vol = useRef<ISeriesApi<"Histogram">>();
@@ -124,7 +126,13 @@ export function CandleChart({ candles, levels, markers, digits, tips, lines, res
     } else {
       s.setData(candles.map(bar));
       v.setData(candles.map(vbar));
-      if (candles.length && (!p || p.key !== resetKey || !p.candles.length)) chart.current?.timeScale().fitContent();
+      if (candles.length && (!p || p.key !== resetKey || !p.candles.length)) {
+        const n = candles.length, show = live.current.initialBars, ts = chart.current?.timeScale();
+        // Room on the right for 14 future bars (a forecast range) plus about 130 px that the level labels cover.
+        const px = Math.max(1, ((ts?.width() || 480) - 130) / ((show || 0) + 14));
+        if (show && n > show) ts?.setVisibleLogicalRange({ from: n - show, to: n + 14 + 130 / px });
+        else ts?.fitContent();
+      }
     }
     prev.current = { key: resetKey, candles };
     paint();

@@ -109,7 +109,8 @@ export function tradeOverlays(a: {
 
   for (const c of own(a.closed)) {
     const out = secOf(c.closed_at || c.exit_time);
-    if (out === null || (a.since !== undefined && out < a.since)) continue;
+    // A row with no exit price is an order that never filled (the journal closes those too): not a trade.
+    if (out === null || !isNum(c.exit_price) || (a.since !== undefined && out < a.since)) continue;
     const buy = isBuy(c.action || c.type), pnl = closedPnl(c);
     const tin = secOf(c.timestamp), barIn = tin === null ? null : snapToBar(a.times, tin), barOut = snapToBar(a.times, out);
     if (barIn !== null) markers.push({ time: barIn as Time, position: buy ? "belowBar" : "aboveBar", color: "#8a94a6", shape: "square", text: buy ? "B" : "S" });

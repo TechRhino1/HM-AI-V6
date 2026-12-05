@@ -97,6 +97,7 @@ describe("tradeOverlays", () => {
       { ticket: 3, symbol: "AUDUSD#", action: "BUY", volume: 0.01, entry_price: 0.64, exit_price: 0.641, realized_pnl: 1.5, timestamp: "1970-01-01T00:10:05+00:00", closed_at: "1970-01-01T00:12:10+00:00", exit_reason: "TP_HIT" },
       { ticket: 4, symbol: "AUDUSD#", action: "BUY", volume: 0.01, entry_price: 0.64, timestamp: "1970-01-01T00:10:05+00:00" }, // still open in the journal
       { ticket: 5, symbol: "AUDUSD#", action: "SELL", volume: 0.01, entry_price: 0.64, exit_price: 0.65, realized_pnl: -3, timestamp: "1970-01-01T00:00:10+00:00", closed_at: "1970-01-01T00:00:20+00:00" }, // before `since`
+      { ticket: 6, symbol: "AUDUSD#", action: "SELL", volume: 0.01, entry_price: 0.66, timestamp: "1970-01-01T00:10:05+00:00", closed_at: "1970-01-01T00:11:00+00:00", exit_reason: "UNFILLED" }, // never filled
     ] as ClosedTrade[];
     const o = tradeOverlays({ symbol: "AUDUSD", times, pending, closed, since: 600 });
     expect(o.levels).toEqual([{ price: 0.64, label: "Pending buy limit 0.01", tone: "warn", dashed: true }]);
