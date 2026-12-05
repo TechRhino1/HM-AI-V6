@@ -1,11 +1,14 @@
 """Risk upgrade 2026-12-05: one check per change that has reachable logic."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 import tests.test_adaptive_same_symbol_risk as _adaptive
+import tests.test_forward_test_gating as _gating
+from jarvis.api.server import JarvisRequestHandler
+from tests.test_action_response_contract import _post
 from jarvis.risk.drawdown import DrawdownGuard
 from jarvis.risk.position_sizing import PositionSizer
 
@@ -81,3 +84,86 @@ def test_a_first_gold_order_is_refused_while_silver_is_at_risk_the_same_way():
         assert any(r.startswith("CONCENTRATION") and "METALS" in r for r in res["reasons"]), res["reasons"]
         free = auth([_silver(30.0)])                        # stop at breakeven: silver no longer uses the bet
         assert not any(r.startswith("CONCENTRATION") for r in free["reasons"]), free["reasons"]
+
+
+# C5: forward tests under the executor's ceilings -------------------------------------------------
+
+def _ft(o, lots=0.01):
+    from jarvis.forward_tests.base import gated_forward_entry
+    from jarvis.observability import decision_journal as dj
+    with patch.object(dj, "record_dispatch"):
+        return gated_forward_entry(o, "EURUSD", "SELL", lots, stop=1.1015, tp=0.0, ref=1.0947,
+                                   comment="FT_ESW_EURUSD", style="SWING", strategy="ESW")
+
+
+def test_a_forward_test_order_over_the_dollar_ceiling_is_refused():
+    o = _gating._orch([])
+    res = _ft(o, lots=0.50)                                 # 68 pips x $5 = $340 on $10,000, ceiling 1%
+    assert res["status"] == "BLOCKED" and "RISK_CEILING" in res["reason"]
+    o.mt5_client.send_market_order.assert_not_called()
+
+
+def test_a_forward_test_order_that_would_use_too_much_margin_is_refused():
+    o = _gating._orch([])
+    o.mt5_client.calc_margin.return_value = 5000.0          # 50% of equity after this order, limit 40%
+    assert "MARGIN_AFTER_ORDER" in _ft(o)["reason"]
+    o.mt5_client.send_market_order.assert_not_called()
+
+
+def test_a_forward_test_order_is_refused_close_to_the_weekend():
+    o = _gating._orch([])
+    with patch("jarvis.market.sessions.SessionEngine.minutes_to_week_close", return_value=100.0):
+        assert "WEEKEND_ENTRY_CUTOFF" in _ft(o)["reason"]
+    o.mt5_client.send_market_order.assert_not_called()
+
+
+# C4: manual desk warns, then allows --------------------------------------------------------------
+
+GOLD_BUY = {"symbol": "XAUUSD", "side": "BUY", "volume": 0.01, "price": 2000.0, "sl": 1996.0, "tp": 2010.0}
+
+
+def _desk(monkeypatch, positions):
+    o = _gating._orch(positions)
+    o.mt5_client.get_symbol_trading_spec.return_value = {"volume_min": 0.01, "volume_step": 0.01, "point": 0.01,
+                                                         "trade_contract_size": 100.0, "trade_tick_value": 1.0,
+                                                         "trade_tick_size": 0.01}   # gold: $1 per 0.01 per lot
+    monkeypatch.setattr(JarvisRequestHandler, "orchestrator", o)
+    return o
+
+
+def test_a_manual_order_over_a_limit_sends_nothing_until_confirmed(monkeypatch):
+    o = _desk(monkeypatch, [_silver(29.5)])
+    status, payload = _post("/api/action/manual_trade", dict(GOLD_BUY, comment="FT_POSE"), o.mt5_client)
+    assert payload["status"] == "NEEDS_CONFIRM" and any("METALS" in w for w in payload["warnings"])
+    o.mt5_client.send_market_order.assert_not_called()
+    status, payload = _post("/api/action/manual_trade", dict(GOLD_BUY, comment="FT_POSE", confirm_risk=True),
+                            o.mt5_client)
+    assert payload["status"] == "FILLED"
+    assert o.mt5_client.send_market_order.call_args.kwargs["comment"] == "HMAlgo2_ManualDesk"
+
+
+def test_a_manual_order_inside_the_limits_needs_no_confirmation(monkeypatch):
+    o = _desk(monkeypatch, [])
+    assert _post("/api/action/manual_trade", dict(GOLD_BUY), o.mt5_client)[1]["status"] == "FILLED"
+
+
+def test_a_manual_order_with_no_price_still_gets_the_dollar_check(monkeypatch):
+    o = _desk(monkeypatch, [])
+    o.mt5_client.get_tick.return_value = {"bid": 1999.8, "ask": 2000.0, "age_s": 0.1}
+    body = {k: v for k, v in GOLD_BUY.items() if k != "price"}
+    status, payload = _post("/api/action/manual_trade", dict(body, sl=1700.0), o.mt5_client)  # $300 on a $100 ceiling
+    assert payload["status"] == "FAILED" and "Trade risk" in payload["reason"]
+    o.mt5_client.send_market_order.assert_not_called()
+
+
+# C9: the stop button writes the connected account's file -----------------------------------------
+
+def test_the_stop_button_without_an_engine_uses_the_connected_accounts_breaker_file(monkeypatch):
+    monkeypatch.setattr(JarvisRequestHandler, "orchestrator", None)
+    client = MagicMock()
+    client.mode = "demo"
+    with patch("jarvis.risk.circuit_breaker.CircuitBreaker") as breaker:
+        status, payload = _post("/api/action/emergency_stop", {}, client)
+    assert payload["circuit_breaker"] == "TRIPPED"
+    assert "demo" in breaker.call_args.kwargs["db_path"]
+    breaker.return_value.trip.assert_called_once()

@@ -4,7 +4,7 @@ import { api } from "../../lib/api";
 import { useFeedback } from "../../components/feedback";
 import { isNum, money, pct, price } from "../../lib/format";
 import { Card, Field, Seg } from "../../components/ui";
-import { riskPreview, sizeForRisk } from "./risk";
+import { type DeskReply, riskPreview, sendWithRiskConfirm, sizeForRisk } from "./risk";
 
 type Kind = "MARKET" | "LIMIT" | "STOP";
 const QUICK_LOTS = [0.01, 0.05, 0.1, 0.5, 1];
@@ -17,7 +17,7 @@ const n = (s: string) => {
 /** One order ticket: market or pending, with the money at risk shown before you send. */
 export function OrderTicket() {
   const { symbol, setSymbol, symbols, telemetry, draft, setDraft, refresh } = useStore();
-  const { run, toast } = useFeedback();
+  const { run, toast, confirm } = useFeedback();
   const spec = symbols.find((s) => s.symbol === symbol);
   const acc = telemetry?.account;
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
@@ -71,7 +71,18 @@ export function OrderTicket() {
     const what = kind === "MARKET" ? `${side} ${lots} ${symbol} at market` : `${pendingType.replace("_", " ")} ${lots} ${symbol} @ ${entry}`;
     await run(
       () => kind === "MARKET"
-        ? api.post("/api/action/manual_trade", { symbol, side, volume: n(lots), price: live || undefined, sl: n(sl) || 0, tp: n(tp) || 0 })
+        ? sendWithRiskConfirm(
+          (confirm_risk) => api.post<DeskReply>("/api/action/manual_trade", { symbol, side, volume: n(lots), price: live || undefined, sl: n(sl) || 0, tp: n(tp) || 0, confirm_risk }),
+          (warnings) => confirm({
+            title: "This order is over a risk limit", danger: true, confirmLabel: "Send anyway",
+            body: (
+              <div className="stack">
+                <ul style={{ margin: 0, paddingLeft: 18 }}>{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+                <div className="faint">The engine would refuse this order. Sending it is recorded as an override.</div>
+              </div>
+            ),
+          }),
+        )
         : api.post("/api/action/place_pending_order", { symbol, order_type: pendingType, price: n(entry), volume: n(lots), sl: n(sl), tp: n(tp) || undefined }),
       {
         success: kind === "MARKET" ? "Order sent" : "Pending order placed",

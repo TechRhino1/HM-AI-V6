@@ -105,9 +105,19 @@ def gated_forward_entry(orch, sym: str, order: str, lots: float, stop: float, tp
         trace.reject("POSITIONS_UNREAD", "broker positions could not be read")
         _dj.record_attempt(trace, status="BLOCKED", lots=lots)
         return {"status": "BLOCKED", "reason": "POSITIONS_UNREAD: broker positions could not be read"}
+    from jarvis.execution.execution_engine import WEEKEND_ENTRY_CUTOFF_MIN
+    from jarvis.market.sessions import SessionEngine
+    to_close = SessionEngine.minutes_to_week_close(sym)
+    if to_close is not None and to_close <= WEEKEND_ENTRY_CUTOFF_MIN:  # same cut-off as the engine's own orders
+        reason = f"WEEKEND_ENTRY_CUTOFF: {to_close:.0f} min to the week close (cut-off {WEEKEND_ENTRY_CUTOFF_MIN:.0f})"
+        trace.reject("WEEKEND_ENTRY_CUTOFF", reason)
+        _dj.record_attempt(trace, status="BLOCKED", lots=lots)
+        return {"status": "BLOCKED", "reason": reason}
     spec = client.get_symbol_trading_spec(sym) or {}
+    need = client.calc_margin(sym, order, float(lots), float(ref)) if hasattr(client, "calc_margin") else None
     auth = orch.risk_engine.authorize_forward_test(sym, order, ref, stop, lots, acct, positions,
-                                                   symbol_info=spec, strategy=strategy, trace=trace)
+                                                   symbol_info=spec, strategy=strategy, trace=trace, style=style,
+                                                   margin_needed=need if isinstance(need, (int, float)) else None)
     if not auth.get("authorized"):
         _dj.record_attempt(trace, status="BLOCKED", lots=lots)
         logger.info("%s %s blocked by hard risk gates: %s", comment, order, auth.get("reasons"))

@@ -359,7 +359,8 @@ class RiskEngine:
     def authorize_forward_test(self, symbol: str, side: str, entry: float, sl: float, lots: float,
                                account: AccountSnapshot, positions: List[PositionSnapshot],
                                symbol_info: Optional[Dict[str, Any]] = None,
-                               strategy: str = "", trace: Any = None) -> Dict[str, Any]:
+                               strategy: str = "", trace: Any = None, style: str = "",
+                               margin_needed: Optional[float] = None) -> Dict[str, Any]:
         """Hard risk gates for a forward-test entry (2026-11-25: they used to send unchecked).
 
         Same components as ``authorize_execution`` -- circuit breaker, drawdown guard,
@@ -367,7 +368,7 @@ class RiskEngine:
         THIS order's risk, portfolio heat, quarantine -- but not the deployment gate or
         the sizing multipliers: forward tests are research experiments with their own sizing.
         """
-        from jarvis.risk.exposure import HARD_MAX_TRADES_PER_SYMBOL
+        from jarvis.risk.exposure import HARD_MAX_TRADES_PER_SYMBOL, MAX_MARGIN_UTILIZATION_PCT
         reasons: List[str] = []
 
         def _gate(name: str, failed: List[str]) -> None:
@@ -393,6 +394,22 @@ class RiskEngine:
                                                        is_second_trade_approved=True, incoming_risk_usd=incoming)
             _gate("PORTFOLIO_RISK_BUDGET", [b for b in exp.get("breaches", [])
                                             if b.startswith(("Portfolio Risk Budget", "High Margin", "Max Notional"))])
+            # The executor's per-order ceilings (execution_engine): a broker-minimum lot may use the
+            # min-lot allowance, any larger size must fit the per-trade target.
+            equity = float(getattr(account, "equity", 0.0) or 0.0)
+            if float(lots) <= float((symbol_info or {}).get("volume_min") or 0.01) + 1e-9:
+                from jarvis.risk.account_tier import min_lot_risk_cap
+                cap_usd, cap_pct = min_lot_risk_cap(equity, canon, style)
+                budget = min(cap_usd, equity * cap_pct / 100.0)
+            else:
+                budget = equity * float(self.max_risk_per_trade_pct) / 100.0
+            _gate("RISK_CEILING", [f"RISK_CEILING: risk ${incoming:.2f} is over the ${budget:.2f} per-order ceiling "
+                                   f"({lots} lots on {symbol})."] if incoming > budget * 1.01 + 0.01 else [])
+            if margin_needed is not None and equity > 0:
+                used = (float(getattr(account, "margin", 0.0) or 0.0) + float(margin_needed)) / equity * 100.0
+                _gate("MARGIN_AFTER_ORDER", [f"MARGIN_AFTER_ORDER: margin after this order {used:.1f}% of equity "
+                                             f"(limit {MAX_MARGIN_UTILIZATION_PCT:.0f}%)."]
+                      if used > MAX_MARGIN_UTILIZATION_PCT else [])
             open_risk = self.exposure_manager.calculate_portfolio_monetary_risk(positions, account) + self.get_total_reserved_risk_usd()
             heat = self.portfolio_heat_engine.calculate_heat(account=account, positions=positions,
                                                              open_monetary_risk_usd=open_risk)

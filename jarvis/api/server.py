@@ -1281,7 +1281,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 r_status = self.orchestrator.risk_engine.get_risk_status(equity, balance, account=acc, positions=pos)
             else:
                 from jarvis.risk.risk_engine import RiskEngine
-                re = RiskEngine()
+                re = RiskEngine(mode=self._account_mode())
                 r_status = re.get_risk_status(equity, balance, account=acc, positions=pos)
             self._send_json(r_status)
         except Exception as e:
@@ -1943,6 +1943,17 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
         self._send_json({"status": "SUCCESS", "closed_count": len(results), "details": results})
 
+    def _account_mode(self) -> str:
+        mode = str(getattr(getattr(self, "mt5_client", None), "mode", "") or "").lower()
+        return mode if mode in ("live", "demo", "paper") else "paper"
+
+    def _account_circuit_breaker(self):
+        """The breaker on the connected account's own state file (no engine attached): a bare
+        CircuitBreaker() wrote the live file, which a demo engine never reads."""
+        from jarvis.config.paths import mode_scoped_db_path
+        from jarvis.risk.circuit_breaker import CircuitBreaker
+        return CircuitBreaker(db_path=mode_scoped_db_path("jarvis_circuit_state.db", self._account_mode(), False))
+
     def _post_action_emergency_stop(self, data):
         """POST /api/action/emergency_stop"""
         reason = str(data.get("reason") or "OPERATOR_EMERGENCY_STOP: Trading manually halted by user")
@@ -1950,8 +1961,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         if hasattr(self, "orchestrator") and self.orchestrator:
             res = self.orchestrator.emergency_stop(reason=reason, close_positions=close_pos)
         else:
-            from jarvis.risk.circuit_breaker import CircuitBreaker
-            cb = CircuitBreaker()
+            cb = self._account_circuit_breaker()
             cb.trip(reason)
             cancelled = self.mt5_client.cancel_all_pending_orders() if (hasattr(self, "mt5_client") and self.mt5_client) else []
             closed = self.mt5_client.close_all_positions() if (close_pos and hasattr(self, "mt5_client") and self.mt5_client) else []
@@ -1967,8 +1977,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         if hasattr(self, "orchestrator") and self.orchestrator:
             res = self.orchestrator.resume_trading()
         else:
-            from jarvis.risk.circuit_breaker import CircuitBreaker
-            cb = CircuitBreaker()
+            cb = self._account_circuit_breaker()
             cb.reset()
             res = {"status": "SUCCESS", "circuit_breaker": "RESET"}
         self._send_json(res)
@@ -2059,6 +2068,27 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         res = self.mt5_client.modify_pending_order(ticket, price=price, sl=sl, tp=tp)
         self._send_json(res)
 
+    def _manual_risk_warnings(self, sym, action, price, sl, lots) -> list:
+        """Engine account limits a manual order would exceed (the desk warns, then allows)."""
+        risk_engine = getattr(getattr(self, "orchestrator", None), "risk_engine", None)
+        if risk_engine is None:
+            return []
+        if not price or price <= 0:
+            return [f"No live quote for {sym}: the dollar risk of this order could not be checked."]
+        try:
+            client = self.mt5_client
+            positions = list(client.get_open_positions() or [])
+            need = client.calc_margin(sym, action, float(lots), float(price)) if hasattr(client, "calc_margin") else None
+            auth = risk_engine.authorize_forward_test(
+                sym, action, price, sl, lots, client.get_account_snapshot(), positions,
+                symbol_info=client.get_symbol_trading_spec(sym) or {}, style="MANUAL",
+                margin_needed=need if isinstance(need, (int, float)) else None)
+            group = risk_engine.exposure_manager.check_currency_directional_exposure(sym, action, positions)
+            return list(auth.get("reasons") or []) + list(group.get("breaches") or [])
+        except Exception as exc:
+            logger.warning("Manual-order risk limits could not be checked: %s", exc)
+            return [f"Risk limits could not be checked ({type(exc).__name__})."]
+
     def _post_action_manual_trade(self, data):
         """POST /api/action/manual_trade, /api/action/place_order"""
         sym = data.get("symbol", "XAUUSD")
@@ -2066,11 +2096,16 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         lots = float(data.get("lots", data.get("volume", 0.01)))
         sl = float(data.get("sl", data.get("sl_price", 0.0)))
         tp = float(data.get("tp", data.get("tp_price", 0.0)))
-        comment = data.get("comment", "HMAlgo2_ManualDesk")
+        comment = "HMAlgo2_ManualDesk"  # always the desk's own label: a caller's could pose as an engine or FT_ order
         current_price = float(data.get("price", data.get("current_price", 0.0)))
         if action not in {"BUY", "SELL"}:
             self._send_json({"status": "FAILED", "error": "action must be BUY or SELL"}, status_code=400)
             return
+        if current_price <= 0 and hasattr(self.mt5_client, "get_tick"):
+            # No price on the ticket: take the live quote, so the dollar-risk check below still runs.
+            _quote = self.mt5_client.get_tick(sym)
+            if isinstance(_quote, dict):
+                current_price = float(_quote.get("ask" if action == "BUY" else "bid") or 0.0)
         if not math.isfinite(lots) or lots <= 0:
             self._send_json({"status": "FAILED", "error": "lots must be a positive finite number"}, status_code=400)
             return
@@ -2103,6 +2138,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         if risk_err:
             self._send_json({"status": "FAILED", "reason": risk_err, "error": risk_err}, status_code=200)
             return
+        # Engine account limits: warn, then allow. Nothing is sent until the operator confirms.
+        risk_warnings = self._manual_risk_warnings(sym, action, current_price, sl, lots)
+        if risk_warnings and not data.get("confirm_risk"):
+            self._send_json({"status": "NEEDS_CONFIRM", "warnings": risk_warnings, "reason": "; ".join(risk_warnings)})
+            return
 
         # Operator override: verified in SHADOW only (never blocks) and journaled
         # as origin=manual so manual orders are traceable next to the engine's.
@@ -2113,6 +2153,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             from jarvis.risk import trade_guard as _tg
             from jarvis.observability import decision_journal as _dj
             _manual_trace = _dj.GateTrace(sym, "MANUAL", str(action).upper(), origin="manual")
+            _manual_trace.add("RISK_LIMITS", "OVERRIDDEN" if risk_warnings else "PASS", "; ".join(risk_warnings))
+            if risk_warnings:
+                logger.warning("Manual %s %s %s sent over risk limits by operator confirmation: %s",
+                               action, lots, sym, "; ".join(risk_warnings))
             _acct = self.mt5_client.get_account_snapshot()
             _vres = _tg.verify_pre_send(_tg.PreSendContext(
                 decision=_NS(symbol=sym, bias=str(action).upper(),

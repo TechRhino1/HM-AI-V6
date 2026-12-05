@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { riskPreview, sizeForRisk } from "./risk";
+import { describe, expect, it, vi } from "vitest";
+import { riskPreview, sendWithRiskConfirm, sizeForRisk } from "./risk";
 
 // XM gold per MT5: tick_size 0.01, tick_value 1.0 per lot → $1 per 0.01 lot per $1 move.
 const GOLD = { tickSize: 0.01, tickValue: 1.0 };
@@ -44,5 +44,28 @@ describe("sizeForRisk", () => {
 
   it("needs a stop and contract data", () => {
     expect(sizeForRisk({ entry: 1.1, sl: 0, riskMoney: 10, ...EUR })).toEqual({ ok: false, reason: "inputs" });
+  });
+});
+
+describe("sendWithRiskConfirm", () => {
+  const over = { status: "NEEDS_CONFIRM", warnings: ["Correlated group concentration"] };
+  it("sends once when the order is inside the limits", async () => {
+    const send = vi.fn().mockResolvedValue({ status: "FILLED" });
+    const ask = vi.fn();
+    expect(await sendWithRiskConfirm(send, ask)).toEqual({ status: "FILLED" });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(ask).not.toHaveBeenCalled();
+  });
+  it("shows the warnings and resends confirmed on yes", async () => {
+    const send = vi.fn().mockResolvedValueOnce(over).mockResolvedValueOnce({ status: "FILLED" });
+    const ask = vi.fn().mockResolvedValue(true);
+    expect(await sendWithRiskConfirm(send, ask)).toEqual({ status: "FILLED" });
+    expect(ask).toHaveBeenCalledWith(over.warnings);
+    expect(send.mock.calls).toEqual([[false], [true]]);
+  });
+  it("sends nothing more on no", async () => {
+    const send = vi.fn().mockResolvedValue(over);
+    await expect(sendWithRiskConfirm(send, async () => false)).rejects.toThrow("over a risk limit");
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

@@ -40,3 +40,16 @@ export function sizeForRisk(p: { entry: number; sl: number; riskMoney: number; t
   if (raw < min - 1e-12) return { ok: false, reason: "below_min", minLots: min, minLotRisk: lossPerLot * min };
   return { ok: true, lots: Number(Math.min(p.max || Infinity, raw).toFixed(decimals)) };
 }
+
+export interface DeskReply { status?: string; warnings?: string[] }
+
+/** Send a manual order; when the server answers that it is over a risk limit, ask once and resend confirmed. */
+export async function sendWithRiskConfirm<T extends DeskReply>(
+  send: (confirmRisk: boolean) => Promise<T>,
+  ask: (warnings: string[]) => Promise<boolean>,
+): Promise<T> {
+  const first = await send(false);
+  if (first?.status !== "NEEDS_CONFIRM") return first;
+  if (!(await ask(first.warnings || []))) throw new Error("Order not sent: it is over a risk limit.");
+  return send(true);
+}
