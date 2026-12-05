@@ -44,6 +44,9 @@ class RiskSettings:
     max_daily_loss_pct: float = 5.0
     max_weekly_loss_pct: float = 10.0
     max_drawdown_pct: float = 20.0
+    # Size reduction measures drawdown from the highest equity of the last N days (0 = the all-time
+    # peak and the old step tiers). The max_drawdown_pct halt always uses the all-time peak.
+    drawdown_lookback_days: int = 0
     max_open_positions: int = 3
     max_symbol_positions: int = 2
     # Operator decision 2026-12-04: on these symbols a broker-minimum lot may risk more than
@@ -400,6 +403,7 @@ _RISK_KEYS = tuple((key, key, _not_none(cast), True) for key, cast in (
     ("max_weekly_loss_pct", float),
     ("min_lot_max_risk_pct", float),
     ("max_drawdown_pct", float),
+    ("drawdown_lookback_days", int),
     ("max_open_positions", int),
     ("max_symbol_positions", int),
     ("recovery_channel_enabled", _truthy),

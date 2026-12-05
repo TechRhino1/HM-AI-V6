@@ -21,7 +21,7 @@ Failing closed costs a day of trading; failing open costs the account.
 """
 import sqlite3
 from typing import Dict, Any, Optional, Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from jarvis.config.paths import resolve_db_path
 from jarvis.data.schema_version import migrate
@@ -73,7 +73,7 @@ def _utc_now() -> datetime:
     return _default_broker_clock()
 
 class DrawdownGuard:
-    def __init__(self, max_daily_loss_pct: float = 5.0, max_total_drawdown_pct: float = 20.0, db_path: str = "jarvis_drawdown_state.db", clock: Optional[Callable[[], datetime]] = None, max_weekly_loss_pct: float = 10.0):
+    def __init__(self, max_daily_loss_pct: float = 5.0, max_total_drawdown_pct: float = 20.0, db_path: str = "jarvis_drawdown_state.db", clock: Optional[Callable[[], datetime]] = None, max_weekly_loss_pct: float = 10.0, lookback_days: int = 0):
         # Injectable clock, same convention as circuit_breaker: live trading uses
         # the real wall clock, a backtest advances on bar time. NOTE the day
         # boundary below is UTC, not the broker's trading day — see set_clock().
@@ -98,6 +98,11 @@ class DrawdownGuard:
         self.daily_start_equity: float = 0.0
         self.weekly_start_equity: float = 0.0
         self.peak_equity: float = 0.0
+        # Rolling drawdown (risk.drawdown_lookback_days; 0 = all-time peak and the step tiers, as before):
+        # the size multiplier measures from the highest equity of the last N days, so an old peak stops
+        # holding size down once it ages out. The hard halt in check_limits stays on the all-time peak.
+        self.lookback_days = int(lookback_days or 0)
+        self._highs: Dict[str, float] = {}  # day -> highest equity seen that day
         self.db_path = db_path
         # Day the in-memory baselines belong to; a change rolls the daily cap over.
         self._last_seen_date = self._today()
@@ -150,6 +155,7 @@ class DrawdownGuard:
                         last_saved_date TEXT
                     )
                 ''')
+                conn.execute("CREATE TABLE IF NOT EXISTS equity_daily_high (day TEXT PRIMARY KEY, high REAL)")
                 # D3: record the shape of this file.
                 migrate(conn, "drawdown_state", SCHEMA_VERSION, MIGRATIONS)
         finally:
@@ -168,6 +174,7 @@ class DrawdownGuard:
                     # another build) may lack the weekly columns: read v1 shape.
                     cursor = conn.execute('SELECT daily_start_equity, peak_equity, last_saved_date, 0.0, NULL FROM drawdown_state WHERE id = 1')
                 row = cursor.fetchone()
+                self._highs = {str(d): float(h or 0.0) for d, h in conn.execute("SELECT day, high FROM equity_daily_high")}
                 if row:
                     self.daily_start_equity, self.peak_equity, last_saved_date_str, weekly, week_key = row
                     self.weekly_start_equity = float(weekly or 0.0)
@@ -239,6 +246,14 @@ class DrawdownGuard:
         self.daily_start_equity = float(current_equity)
         self.weekly_start_equity = float(current_equity)
         self.peak_equity = float(current_equity)
+        self._highs = {}  # highs from before a deposit/withdrawal describe another account size
+        if self.db_path:
+            conn = self._connect()
+            try:
+                with conn:
+                    conn.execute("DELETE FROM equity_daily_high")
+            finally:
+                conn.close()
         self._save_state()
 
     def update_equity_benchmarks(self, current_equity: float, current_balance: float):
@@ -277,6 +292,29 @@ class DrawdownGuard:
             
         if changed and self.db_path:
             self._save_state()
+        self._note_high(current_date, current_equity)
+
+    def _note_high(self, day: str, equity: float) -> None:
+        """Record the day's highest equity. The first row ever is the all-time peak, so switching the
+        lookback on forgives nothing until that row ages out."""
+        value = float(max(equity, self.peak_equity) if not self._highs else equity)
+        if value <= self._highs.get(day, 0.0) * 1.001:  # a new high within 0.1% is not worth a write
+            return
+        self._highs[day] = value
+        if self.db_path:
+            conn = self._connect()
+            try:
+                with conn:
+                    conn.execute("INSERT OR REPLACE INTO equity_daily_high (day, high) VALUES (?, ?)", (day, value))
+            finally:
+                conn.close()
+
+    def rolling_peak(self) -> float:
+        """Highest equity of the last ``lookback_days`` days (the all-time peak when the lookback is off)."""
+        if self.lookback_days <= 0 or not self._highs:
+            return self.peak_equity
+        cutoff = (self._now().date() - timedelta(days=self.lookback_days)).isoformat()
+        return max((h for d, h in self._highs.items() if d >= cutoff), default=self.peak_equity)
 
 
     def get_risk_multiplier(self, current_equity: float) -> float:
@@ -289,6 +327,14 @@ class DrawdownGuard:
         """
         if self.peak_equity <= 0:
             return 1.0
+
+        if self.lookback_days > 0:
+            # Rolling economic drawdown (Yang & Zhong 2013): exposure in proportion to
+            # (cap - dd) / (1 - dd), scaled so that no drawdown gives 1.0 and dd = cap gives 0.
+            peak = self.rolling_peak()
+            dd = max(0.0, (peak - current_equity) / peak) if peak > 0 else 0.0
+            cap = max(0.001, float(self.max_total_drawdown_pct or 20.0) / 100.0)
+            return max(0.0, min(1.0, ((cap - dd) / max(1e-9, 1.0 - dd)) / cap))
 
         dd_pct = max(0.0, ((self.peak_equity - current_equity) / self.peak_equity) * 100.0)
 

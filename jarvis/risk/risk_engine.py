@@ -94,6 +94,7 @@ class RiskEngine:
             max_daily_loss_pct, max_drawdown_pct,
             db_path=mode_scoped_db_path("jarvis_drawdown_state.db", mode, is_backtest),
             max_weekly_loss_pct=float(getattr(risk, "max_weekly_loss_pct", 10.0) or 10.0),
+            lookback_days=int(getattr(risk, "drawdown_lookback_days", 0) or 0),
         )
         self.exposure_manager = ExposureManager(
             max_open_positions=max_open_positions,
@@ -556,6 +557,13 @@ class RiskEngine:
             )
             if not exp.get("passed"):
                 rejection_reasons.extend(exp.get("breaches", []))
+
+            # 6b. A correlated group (metals, crypto, indices) and a currency are one bet each, for a
+            # first order too: this ran only inside the second-trade check above, so a first ETH long
+            # beside an open BTC long never met it.
+            if not is_second_trade:
+                _conc = self.exposure_manager.check_currency_directional_exposure(symbol, decision.bias, positions)
+                rejection_reasons.extend(f"CONCENTRATION: {b}" for b in _conc.get("breaches", []))
 
             # 7. Pre-Execution Geometry & Gate validation
             guard = self.trade_guard.validate_pre_execution(
@@ -1080,7 +1088,7 @@ _REASON_GATES = (
     ("PORTFOLIO_HEAT", "PORTFOLIO_HEAT"), ("Risk Ceiling", "RISK_CEILING"),
     ("Sub-minimum Risk:Reward", "RR_FLOOR"), ("Spread", "SPREAD_GUARD"),
     ("LOSS_COOLDOWN", "LOSS_COOLDOWN"), ("OFF_HOURS", "OFF_HOURS_QUALITY"),
-    ("ADVERSARIAL", "ADVERSARIAL_GATE"),
+    ("ADVERSARIAL", "ADVERSARIAL_GATE"), ("CONCENTRATION", "CONCENTRATION"),
 )
 
 

@@ -194,6 +194,10 @@ class PositionSizer:
             eff_max_dollars, eff_max_pct = min_lot_risk_cap(account_balance, sym_key, trade_style)
             if eff_max_pct <= max_pct:  # keep the caller's cap when it is not widened
                 eff_max_dollars, eff_max_pct = max_dollars, max_pct
+            # A reduction that cannot shrink the lot shrinks the allowance instead (drawdown, daily
+            # loss, loss streak, correlation, heat): on a minimum-lot account none of them bound.
+            _cut = max(0.25, min(1.0, portfolio_heat_multiplier))
+            eff_max_dollars, eff_max_pct = eff_max_dollars * _cut, eff_max_pct * _cut
 
             # The broker minimum may exceed the target; allow it only up to the
             # policy's min-lot ceiling, for every account size.
