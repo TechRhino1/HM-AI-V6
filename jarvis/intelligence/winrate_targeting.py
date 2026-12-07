@@ -1026,6 +1026,7 @@ class WRTargetCalibrator:
                 )
         deployed_oos_stats = summarise(deployed_oos)
         pre_policy_oos = dict(deployed_oos_stats)
+        oos_stats = dict(deployed_oos_stats)
 
         # ── Phase 4: AI artefacts ──────────────────────────────────────────
         full_outs = select_sequential(sim_cache[best_cache_key], min_score=best_thr)
@@ -1071,18 +1072,19 @@ class WRTargetCalibrator:
             oos_stats = summarise(deployed_oos)
 
         # Regime-conditional geometry: refit the target distance inside each
-        # regime that has enough trades to justify its own answer.
+        # regime that has enough trades to justify its own answer (fitted on train pool when available).
         regime_geom: Dict[str, Geometry] = {}
         if self.regime_geometry:
+            geom_source = policy_source
             by_regime: Dict[str, List[TradeOutcome]] = {}
-            for o in calib_source:
+            for o in geom_source:
                 by_regime.setdefault(str(o.regime), []).append(o)
             for regime, outs in by_regime.items():
                 if len(outs) < max(6, self.min_trades // 2):
                     continue
                 idx_set = {o.entry_idx for o in outs}
                 r_key: Optional[Tuple] = None
-                r_best: Optional[Geometry] = None
+                r_best: Optional[Tuple[Geometry, float]] = None
                 for g, thr in combos:
                     sub = [o for o in sim_cache[g.key()] if o.entry_idx in idx_set]
                     picked = select_sequential(sub, min_score=thr)
@@ -1090,9 +1092,10 @@ class WRTargetCalibrator:
                     key = _rank_key(s, self.target_wr, max(4, self.min_trades // 2),
                                     self._min_margin_for(symbol))
                     if r_key is None or key > r_key:
-                        r_key, r_best = key, g
+                        r_key, r_best = key, (g, thr)
                 if r_best is not None:
-                    regime_geom[regime] = Geometry(**{**r_best.to_dict(), "min_score": float(best_thr)})
+                    r_g, r_thr = r_best
+                    regime_geom[regime] = Geometry(**{**r_g.to_dict(), "min_score": float(r_thr)})
 
         # ── Frontier diagnostic ────────────────────────────────────────────
         # For each target size, the best win rate found and the best win rate
@@ -1179,7 +1182,7 @@ class WRTargetCalibrator:
 
         psr, dsr, min_trl = _selection_bias_stats(
             [o.pnl_r for o in deployed_oos],
-            [[o.pnl_r for o in select_sequential(sim_cache[g.key()], min_score=t)] for g, t in combos],
+            [[o.pnl_r for o in select_sequential(sim_cache[g.key()], min_score=t, regimes=enabled_regimes)] for g, t in combos],
         )
         return WRTargetProfile(
             symbol=symbol,

@@ -41,10 +41,18 @@ export function usePoll<T>(path: string | null, intervalMs = 0): Resource<T> {
     };
     setLoading(true);
     run();
+    const onVis = () => {
+      if (!document.hidden && intervalMs) {
+        window.clearTimeout(timer);
+        run();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       alive = false;
       ctl.abort();
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, [path, intervalMs, tick]);
 

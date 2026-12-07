@@ -42,8 +42,9 @@ def _mark(model: str, **fields: Any) -> None:
 
 
 def _blocked_until(model: str) -> float:
-    h = _health.get(model) or {}
-    return max(float(h.get("exhausted_until") or 0.0), float(h.get("busy_until") or 0.0))
+    with _health_lock:
+        h = _health.get(model) or {}
+        return max(float(h.get("exhausted_until") or 0.0), float(h.get("busy_until") or 0.0))
 
 
 def _next_utc_midnight(now: float) -> float:
@@ -78,7 +79,7 @@ class OpenRouterProvider(Provider):
         self.model = want if _is_free(want) else DEFAULT_MODEL
         self.purpose = purpose
         self._http = session or requests.Session()
-        self.timeout = timeout
+        self.timeout = min(timeout, 20.0) if purpose == "background" else timeout
         self.retried = 0
 
     def available(self) -> bool:
@@ -100,7 +101,12 @@ class OpenRouterProvider(Provider):
         except requests.RequestException as exc:
             r, code = None, ("timeout" if isinstance(exc, requests.Timeout) else type(exc).__name__)
         if code == 200:
-            data = r.json()
+            try:
+                data = r.json()
+            except ValueError as exc:
+                raise ProviderError(f"openrouter invalid JSON response: {exc}") from exc
+            if not isinstance(data, dict):
+                raise ProviderError("openrouter unexpected non-object response")
             if data.get("error"):
                 raise ProviderError(f"openrouter error: {json.dumps(data['error'])[:300]}")
             _mark(m, last_ok_at=time.time(), last_status=200, busy_until=0.0)
@@ -140,8 +146,12 @@ class OpenRouterProvider(Provider):
         for tc in msg.get("tool_calls") or []:
             fn = tc.get("function") or {}
             args = fn.get("arguments") or "{}"
+            try:
+                parsed_args = json.loads(args) if isinstance(args, str) else (args or {})
+            except ValueError as exc:
+                raise ProviderError(f"openrouter malformed tool args: {exc}") from exc
             calls.append(ToolCall(id=str(tc.get("id") or fn.get("name")), name=fn.get("name", ""),
-                                  args=json.loads(args) if isinstance(args, str) else (args or {})))
+                                  args=parsed_args))
         finish = ((data.get("choices") or [{}])[0] or {}).get("finish_reason")
         stop = "tool_use" if calls else ("max_tokens" if finish == "length" else "end_turn")
         native = {"role": "assistant", "content": msg.get("content") or ""}

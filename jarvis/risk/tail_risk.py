@@ -5,6 +5,7 @@ bars only: a symbol without them makes the number unavailable (None), never an e
 """
 from datetime import datetime, timezone
 from math import ceil
+import threading
 from typing import Any, Callable, Dict, Iterable, Optional, Sequence, Tuple
 
 BARS = 250          # daily returns replayed against today's positions
@@ -12,6 +13,7 @@ MIN_BARS = 60
 LEVEL = 0.975       # Basel market-risk standard
 GAP_MULTIPLE = 3.0  # a non-crypto stop is assumed to fill at three times its distance
 
+_MEMO_LOCK = threading.Lock()
 _memo: Dict[Tuple, Tuple[Optional[float], int, str]] = {}
 
 
@@ -39,7 +41,10 @@ def _shortfall(positions: list, daily_bars: Callable[[str], Any]) -> Tuple[Optio
         df = daily_bars(p.symbol)
         if df is None or len(df) < MIN_BARS + 1:
             return None, 0, f"no real daily bars for {p.symbol}"
-        close = pd.Series(df["close"].astype(float).values, index=pd.to_datetime(df["time"]).dt.normalize())
+        import pandas.api.types as ptypes
+        t_raw = df["time"]
+        t_dt = pd.to_datetime(t_raw, unit="s", utc=True) if ptypes.is_numeric_dtype(t_raw) else pd.to_datetime(t_raw, utc=True)
+        close = pd.Series(df["close"].astype(float).values, index=t_dt.dt.tz_convert(None).dt.normalize())
         side = 1.0 if str(p.type).upper() == "BUY" else -1.0
         leg = (close.pct_change().dropna().tail(BARS) * float(close.iloc[-1]) * side * float(p.volume)
                * get_dollar_risk_per_price_unit(p.symbol))
@@ -57,13 +62,18 @@ def book_tail_risk(positions: Iterable[Any], daily_bars: Callable[[str], Any], e
     if positions:
         # One simulation per book per day: the bars only change at the daily close.
         key = (datetime.now(timezone.utc).date(), tuple(sorted((p.symbol, str(p.type), float(p.volume)) for p in positions)))
-        if key not in _memo:
-            _memo.clear()
+        with _MEMO_LOCK:
+            cached = _memo.get(key)
+        if cached is None:
             hit = _shortfall(positions, daily_bars)
             if hit[0] is None:
                 return _result(None, 0, hit[2], stress, equity, len(positions))  # not cached: retry next pass
-            _memo[key] = hit
-        es, days, detail = _memo[key]
+            with _MEMO_LOCK:
+                if len(_memo) >= 16:
+                    _memo.clear()
+                _memo[key] = hit
+            cached = hit
+        es, days, detail = cached
     return _result(es, days, detail, stress, equity, len(positions))
 
 

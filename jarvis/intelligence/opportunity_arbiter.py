@@ -177,7 +177,7 @@ def is_exec_ready(candidate: Any, d_action: str, failing_cnt: int) -> bool:
         and dobj
         and getattr(candidate, "bias", "") in ("BUY", "SELL")
         and getattr(dobj, "bias", "") in ("BUY", "SELL")
-        and (order_type in ("MARKET", "LIMIT") or not isinstance(order_type, str))
+        and (order_type in ("MARKET", "LIMIT", "BUY_LIMIT", "SELL_LIMIT") or not isinstance(order_type, str))
         and d_action not in ("HOLD", "NO_TRADE")
         and (
             d_action == "EXECUTE"

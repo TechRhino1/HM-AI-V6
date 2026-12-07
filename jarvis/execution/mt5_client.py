@@ -6,13 +6,14 @@ import os
 import time
 import logging
 import math
+import threading
 from typing import Dict, List, Optional, Any, ClassVar, Tuple
 
 from jarvis.common.timeout_guard import TimeoutGuard
 from jarvis.data.broker_time import broker_utc_offset
 from jarvis.data.schemas import AccountSnapshot, PositionSnapshot
 from jarvis.data.symbol_registry import volume_decimals
-from jarvis.execution.broker_lock import DEFAULT_WAIT_SEC, TrackedRLock
+from jarvis.execution.broker_lock import DEFAULT_WAIT_SEC, SHARED, TrackedRLock
 
 logger = logging.getLogger("JARVIS_MT5Client")
 
@@ -26,6 +27,8 @@ except ImportError:
 class MT5Client:
     _shared_paper_positions: ClassVar[Dict[int, PositionSnapshot]] = {}
     _shared_paper_pending_orders: ClassVar[Dict[int, Dict[str, Any]]] = {}
+    _paper_closed_deals: ClassVar[Dict[int, Dict[str, Any]]] = {}
+    _paper_ticket_seq: ClassVar[int] = 0
     # P3: NOT a plain RLock. This lock is held ACROSS native broker calls, and a
     # native call that never returns cannot be interrupted — Python cannot kill a
     # thread blocked in C. A plain RLock therefore turned one hung call into a
@@ -34,7 +37,7 @@ class MT5Client:
     # serialisation (the MT5 bindings are not thread-safe, so removing it would be
     # a correctness bug) but bounds how long a waiter waits and records who holds
     # it, so the wedge is reported instead of absorbed.
-    _shared_lock = TrackedRLock("mt5_shared", default_wait_sec=DEFAULT_WAIT_SEC)
+    _shared_lock = SHARED  # broker_lock.SHARED: other modules take the same lock without importing the client
     _symbol_spec_cache: ClassVar[Dict[str, Tuple[float, Dict[str, Any]]]] = {}
     #: Live spec lookups that fell back to the registry (read by the system monitor's broker_specs check).
     spec_fallbacks: ClassVar[int] = 0
@@ -75,6 +78,47 @@ class MT5Client:
         self._lock = MT5Client._shared_lock
         if auto_init:
             self.init_connection()
+
+    def _run_locked_broker_call(
+        self,
+        task_name: str,
+        fn,
+        *,
+        timeout_sec: float = 5.0,
+        lock_timeout_sec: float = 3.5,
+        timeout_default: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Run a native MT5 operation under TimeoutGuard with cancellation + bounded lock wait."""
+        cancelled = threading.Event()
+
+        def _guarded():
+            acquired = False
+            try:
+                try:
+                    acquired = bool(self._lock.acquire(timeout=lock_timeout_sec))
+                except TypeError:
+                    acquired = bool(self._lock.acquire())
+                if not acquired or cancelled.is_set():
+                    return {
+                        "status": "FAILED",
+                        "reason": "Cancelled after timeout" if cancelled.is_set() else "Broker lock busy",
+                    }
+                return fn(cancelled)
+            finally:
+                if acquired:
+                    try:
+                        self._lock.release()
+                    except Exception:
+                        pass
+
+        res = TimeoutGuard.run_sync(
+            _guarded,
+            timeout_sec=timeout_sec,
+            default=timeout_default,
+            task_name=task_name,
+        )
+        cancelled.set()
+        return res
 
     @property
     def is_paper_or_offline(self) -> bool:
@@ -178,8 +222,11 @@ class MT5Client:
         logger.error("MT5 link lost (%s); broker calls will reconnect with backoff.", why)
 
     def resolve_symbol_name(self, symbol: str) -> str:
-        if symbol in self.symbol_alias_cache:
-            return self.symbol_alias_cache[symbol]
+        # Cache reads/writes stay off the broker lock: single dict ops are atomic, and the broker
+        # lock raises BrokerLockBusy while a hung broker call holds it, which broke cached lookups.
+        cached_name = self.symbol_alias_cache.get(symbol)
+        if cached_name is not None:
+            return cached_name
 
         if self.is_paper_or_offline or not MT5_AVAILABLE or not self.is_connected:
             return symbol
@@ -254,7 +301,7 @@ class MT5Client:
         """Fetches live broker trading specifications for a symbol with fallback to symbol registry."""
         resolved = self.resolve_symbol_name(symbol)
         now_ts = time.time()
-        cached = self._symbol_spec_cache.get(resolved)
+        cached = self._symbol_spec_cache.get(resolved)  # atomic read; see resolve_symbol_name
         if cached is not None and (now_ts - cached[0]) < 3600.0:
             return dict(cached[1])
 
@@ -465,28 +512,20 @@ class MT5Client:
     def get_open_positions(self, symbol: Optional[str] = None) -> List[PositionSnapshot]:
         # [] means "flat" only when last_positions_ok is True; a failed broker read
         # also returns [] (callers iterate) but flags it so the synchronizer can skip.
-        self.last_positions_ok = False
-
+        self.last_positions_ok = False  # before anything that can raise: a failed read is never "flat"
         self._reconnect_if_needed()
 
         if self.is_paper_or_offline:
-            self.last_positions_ok = True
             with self._lock:
+                self.last_positions_ok = True
                 if symbol:
                     resolved = self.resolve_symbol_name(symbol)
                     return [p for p in self._paper_positions.values() if p.symbol == resolved or p.symbol == symbol]
                 return list(self._paper_positions.values())
 
         if not self.is_connected or not MT5_AVAILABLE:
-            # A live/demo session with no broker link has UNKNOWN positions - not
-            # the paper book. `_paper_positions` is aliased to a CLASS-level dict
-            # (see `_shared_paper_positions`) that is never cleared, so returning
-            # it here put a stale simulated GOLD entry from an earlier paper run
-            # on the dashboard beside the real XM account: "Positions 1", a 2400.0
-            # entry against a 4328.88 market, and a BUY whose stop-loss sat ABOVE
-            # its entry. The MT5 service flag already reports DISCONNECTED, so an
-            # empty list is the honest answer.
             with self._lock:
+                self.last_positions_ok = False
                 withheld = len(self._paper_positions)
             if withheld:
                 logger.warning(
@@ -498,6 +537,7 @@ class MT5Client:
 
         try:
             with self._lock:
+                self.last_positions_ok = False
                 resolved = self.resolve_symbol_name(symbol) if symbol else None
                 positions = mt5.positions_get(symbol=resolved) if resolved else mt5.positions_get()
                 if positions is None:  # MT5 error; () is the real "no positions"
@@ -682,15 +722,6 @@ class MT5Client:
                     "status": "FAILED",
                     "reason": f"FAIL_CLOSED: MT5 broker disconnected in {requested_mode.upper()} mode"
                 }
-            acc = mt5.account_info()
-            if acc:
-                trade_mode = getattr(acc, "trade_mode", 0)
-                if requested_mode == "demo" and trade_mode == 2:
-                    logger.critical(f"SAFETY BLOCK: Refusing order in DEMO mode because connected MT5 account #{acc.login} is REAL!")
-                    return {"status": "BLOCKED", "reason": f"SAFETY_BLOCK: Connected to REAL MT5 account #{acc.login} while bot in DEMO mode"}
-                elif requested_mode == "live" and trade_mode == 0:
-                    logger.critical(f"SAFETY BLOCK: Refusing order in LIVE mode because connected MT5 account #{acc.login} is DEMO!")
-                    return {"status": "BLOCKED", "reason": f"SAFETY_BLOCK: Connected to DEMO MT5 account #{acc.login} while bot in LIVE mode"}
 
         if self.is_paper_or_offline or not MT5_AVAILABLE:
             # A simulated fill is what paper mode ASKED for, so the row is
@@ -710,7 +741,8 @@ class MT5Client:
                 return {"status": "FAILED", "reason": incoherent}
 
             with self._lock:
-                ticket = int(time.time() * 1000) % 100000000
+                MT5Client._paper_ticket_seq += 1
+                ticket = (int(time.time() * 1000) % 100000000) + MT5Client._paper_ticket_seq
                 pos = PositionSnapshot(
                     ticket=ticket,
                     symbol=resolved,
@@ -743,8 +775,18 @@ class MT5Client:
                     "comment": f"[PAPER] {comment}"
                 }
 
-        def _send():
+        def _send(cancelled: threading.Event):
             with self._lock:
+                if requested_mode in ("live", "demo"):
+                    acc = mt5.account_info()
+                    if acc:
+                        trade_mode = getattr(acc, "trade_mode", 0)
+                        if requested_mode == "demo" and trade_mode == 2:
+                            logger.critical(f"SAFETY BLOCK: Refusing order in DEMO mode because connected MT5 account #{acc.login} is REAL!")
+                            return {"status": "BLOCKED", "reason": f"SAFETY_BLOCK: Connected to REAL MT5 account #{acc.login} while bot in DEMO mode"}
+                        elif requested_mode == "live" and trade_mode == 0:
+                            logger.critical(f"SAFETY BLOCK: Refusing order in LIVE mode because connected MT5 account #{acc.login} is DEMO!")
+                            return {"status": "BLOCKED", "reason": f"SAFETY_BLOCK: Connected to DEMO MT5 account #{acc.login} while bot in LIVE mode"}
                 sym_info = mt5.symbol_info(resolved)
                 tick = mt5.symbol_info_tick(resolved)
                 if not tick or not sym_info:
@@ -817,6 +859,8 @@ class MT5Client:
                 _filling_rc = 10030  # INVALID_FILL (10031 is CONNECTION, not a filling error)
                 max_retries = 3
                 for attempt in range(max_retries):
+                    if cancelled.is_set():
+                        return {"status": "UNKNOWN", "reason": "Timeout cancelled before send"}
                     result = mt5.order_send(request)
                     if result is not None and result.retcode == _filling_rc:
                         request["type_filling"] = getattr(mt5, "ORDER_FILLING_FOK", 0)
@@ -826,7 +870,13 @@ class MT5Client:
                             result = mt5.order_send(request)
                     if result is None or result.retcode not in _reprice_codes or attempt >= max_retries - 1:
                         break
-                    time.sleep(0.1 * (2 ** attempt))
+                    try:
+                        self._lock.release()
+                        time.sleep(0.1 * (2 ** attempt))
+                    finally:
+                        self._lock.acquire()
+                    if cancelled.is_set():
+                        return {"status": "UNKNOWN", "reason": "Timeout cancelled during requote backoff"}
                     fresh_tick = mt5.symbol_info_tick(resolved)
                     if fresh_tick:
                         request["price"] = round(fresh_tick.ask if order_type == "BUY" else fresh_tick.bid, digits)
@@ -931,11 +981,11 @@ class MT5Client:
         # reservation and skip the cooldown, so the next sweep could re-send the
         # same order and DOUBLE the position. An indeterminate outcome is its own
         # category and must be reconciled against the broker before any retry.
-        return TimeoutGuard.run_sync(
+        return self._run_locked_broker_call(
+            f"MT5_SendOrder_{symbol}",
             _send,
             timeout_sec=5.0,
-            default={"status": "UNKNOWN", "reason": "Timeout"},
-            task_name=f"MT5_SendOrder_{symbol}",
+            timeout_default={"status": "UNKNOWN", "reason": "Timeout"},
         )
 
     def get_tick(self, symbol: str) -> Optional[Dict[str, float]]:
@@ -960,12 +1010,13 @@ class MT5Client:
 
     def get_broker_time(self) -> float:
         """Returns the current broker server time in seconds, or time.time() as fallback."""
-        if self.mode != "paper" and MT5_AVAILABLE and self.is_connected and mt5 is not None:
+        if not self.is_paper_or_offline and MT5_AVAILABLE and self.is_connected and mt5 is not None:
             try:
-                for cand in ("EURUSD#", "EURUSD", "GBPUSD#", "GBPUSD"):
-                    tick = mt5.symbol_info_tick(cand)
-                    if tick and getattr(tick, "time", 0) > 0:
-                        return float(tick.time)
+                with self._lock:
+                    for cand in ("EURUSD#", "EURUSD", "GBPUSD#", "GBPUSD"):
+                        tick = mt5.symbol_info_tick(cand)
+                        if tick and getattr(tick, "time", 0) > 0:
+                            return float(tick.time)
             except Exception:
                 pass
         return time.time()
@@ -1002,38 +1053,42 @@ class MT5Client:
                     "status": "FAILED",
                     "reason": f"FAIL_CLOSED: MT5 broker disconnected in {requested_mode.upper()} mode"
                 }
-            acc = mt5.account_info()
-            if acc:
-                trade_mode = getattr(acc, "trade_mode", 0)
-                if requested_mode == "demo" and trade_mode == 2:
-                    logger.critical(f"SAFETY BLOCK: Refusing pending order in DEMO mode because connected MT5 account #{acc.login} is REAL!")
-                    return {"status": "BLOCKED", "reason": f"SAFETY_BLOCK: Connected to REAL MT5 account #{acc.login} while bot in DEMO mode"}
-                elif requested_mode == "live" and trade_mode == 0:
-                    logger.critical(f"SAFETY BLOCK: Refusing pending order in LIVE mode because connected MT5 account #{acc.login} is DEMO!")
-                    return {"status": "BLOCKED", "reason": f"SAFETY_BLOCK: Connected to DEMO MT5 account #{acc.login} while bot in LIVE mode"}
 
         if self.is_paper_or_offline or not MT5_AVAILABLE:
-            ticket = int(time.time() * 1000) % 100000000
-            order_info = {
-                "status": "PLACED",
-                "ticket": ticket,
-                "symbol": resolved,
-                "type": order_type,
-                "volume": volume,
-                "price": price,
-                "price_open": price,
-                "sl": sl_price,
-                "tp": tp_price,
-                "comment": f"[PAPER] {comment}",
-                "time_setup": int(time.time())
-            }
             with self._lock:
+                MT5Client._paper_ticket_seq += 1
+                ticket = (int(time.time() * 1000) % 100000000) + MT5Client._paper_ticket_seq
+                order_info = {
+                    "status": "PLACED",
+                    "ticket": ticket,
+                    "symbol": resolved,
+                    "type": order_type,
+                    "volume": volume,
+                    "price": price,
+                    "price_open": price,
+                    "sl": sl_price,
+                    "tp": tp_price,
+                    "comment": f"[PAPER] {comment}",
+                    "time_setup": int(time.time())
+                }
                 self._paper_pending_orders[ticket] = order_info
             logger.info(f"[PAPER] Pending order PLACED: #{ticket} {order_type} {volume} {resolved} @ {price}")
             return order_info
 
-        def _send_pending():
+        def _send_pending(cancelled: threading.Event):
             with self._lock:
+                if requested_mode in ("live", "demo"):
+                    acc = mt5.account_info()
+                    if acc:
+                        trade_mode = getattr(acc, "trade_mode", 0)
+                        if requested_mode == "demo" and trade_mode == 2:
+                            logger.critical(f"SAFETY BLOCK: Refusing pending order in DEMO mode because connected MT5 account #{acc.login} is REAL!")
+                            return {"status": "BLOCKED", "reason": f"SAFETY_BLOCK: Connected to REAL MT5 account #{acc.login} while bot in DEMO mode"}
+                        elif requested_mode == "live" and trade_mode == 0:
+                            logger.critical(f"SAFETY BLOCK: Refusing pending order in LIVE mode because connected MT5 account #{acc.login} is DEMO!")
+                            return {"status": "BLOCKED", "reason": f"SAFETY_BLOCK: Connected to DEMO MT5 account #{acc.login} while bot in LIVE mode"}
+                if cancelled.is_set():
+                    return {"status": "UNKNOWN", "reason": "Timeout cancelled before send"}
                 sym_info = mt5.symbol_info(resolved)
                 if not sym_info:
                     return {"status": "FAILED", "reason": f"Symbol metadata unavailable for {resolved}"}
@@ -1074,10 +1129,10 @@ class MT5Client:
                     request.pop("expiration", None)
                     result = mt5.order_send(request)
 
-                if result and result.retcode in [10030, 10031]:
+                if result and result.retcode == 10030:
                     request["type_filling"] = getattr(mt5, "ORDER_FILLING_FOK", 0)
                     result = mt5.order_send(request)
-                    if result and result.retcode in [10030, 10031]:
+                    if result and result.retcode == 10030:
                         request["type_filling"] = getattr(mt5, "ORDER_FILLING_RETURN", 2)
                         result = mt5.order_send(request)
 
@@ -1099,7 +1154,12 @@ class MT5Client:
                 }
 
         # UNKNOWN, as for market orders: a timed-out send may have placed the order.
-        return TimeoutGuard.run_sync(_send_pending, timeout_sec=5.0, default={"status": "UNKNOWN", "reason": "Timeout"}, task_name=f"MT5_Pending_{symbol}")
+        return self._run_locked_broker_call(
+            f"MT5_Pending_{symbol}",
+            _send_pending,
+            timeout_sec=5.0,
+            timeout_default={"status": "UNKNOWN", "reason": "Timeout"},
+        )
 
     def get_pending_orders(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         """Returns active pending orders from MT5 with 1.0s fast caching."""
@@ -1111,12 +1171,10 @@ class MT5Client:
                 return list(self._paper_pending_orders.values())
 
         now_ts = time.time()
-        # Fast-path cache check for universal queries
-        if symbol is None and (now_ts - self._pending_orders_cache[0]) < 1.0:
-            return list(self._pending_orders_cache[1])
-
-        resolved = self.resolve_symbol_name(symbol) if symbol else None
         with self._lock:
+            if symbol is None and (now_ts - self._pending_orders_cache[0]) < 1.0:
+                return list(self._pending_orders_cache[1])
+            resolved = self.resolve_symbol_name(symbol) if symbol else None
             orders = mt5.orders_get(symbol=resolved) if resolved else mt5.orders_get()
             # None is an MT5 error; "no orders" is an empty tuple. Reading a failed lookup as "nothing
             # pending" let the stacking and duplicate-order guards pass (last_error 1 = success).
@@ -1170,8 +1228,13 @@ class MT5Client:
         """
         if self.is_paper_or_offline or not MT5_AVAILABLE or not self.is_connected:
             return None
+
+        def _fetch():
+            with self._lock:
+                return mt5.history_orders_get(ticket=int(position_ticket)) or []
+
         try:
-            orders = mt5.history_orders_get(ticket=int(position_ticket)) or []
+            orders = TimeoutGuard.run_sync(_fetch, timeout_sec=3.0, default=[], task_name=f"MT5_OpeningOrder_{position_ticket}")
         except Exception as e:
             logger.debug(f"Opening order lookup failed for #{position_ticket}: {e}")
             return None
@@ -1195,7 +1258,8 @@ class MT5Client:
 
     def cancel_pending_order(self, ticket: int) -> Dict[str, Any]:
         """Cancels a pending order by ticket."""
-        self._pending_orders_cache = (0.0, [])
+        with self._lock:
+            self._pending_orders_cache = (0.0, [])
         if self.is_paper_or_offline or not MT5_AVAILABLE or not self.is_connected:
             with self._lock:
                 self._paper_pending_orders.pop(ticket, None)
@@ -1205,8 +1269,10 @@ class MT5Client:
             "order": ticket
         }
 
-        def _cancel():
+        def _cancel(cancelled: threading.Event):
             with self._lock:
+                if cancelled.is_set():
+                    return {"status": "UNKNOWN", "reason": "Timeout cancelled before send"}
                 result = mt5.order_send(request)
             if result and result.retcode in [getattr(mt5, "TRADE_RETCODE_DONE", 10009), getattr(mt5, "TRADE_RETCODE_PLACED", 10008)]:
                 logger.info(f"⚡ PENDING ORDER CANCELLED: Ticket={ticket}")
@@ -1214,9 +1280,12 @@ class MT5Client:
             err_msg = result.comment if result else str(mt5.last_error())
             return {"status": "FAILED", "reason": err_msg}
 
-        # It was the one order_send with no timeout: a hung terminal froze the caller.
-        return TimeoutGuard.run_sync(_cancel, timeout_sec=5.0, default={"status": "UNKNOWN", "reason": "Timeout"},
-                                     task_name=f"MT5_Cancel_{ticket}")
+        return self._run_locked_broker_call(
+            f"MT5_Cancel_{ticket}",
+            _cancel,
+            timeout_sec=5.0,
+            timeout_default={"status": "UNKNOWN", "reason": "Timeout"},
+        )
 
     def cancel_all_pending_orders(self) -> List[Dict[str, Any]]:
         """Cancels all currently active pending orders."""
@@ -1268,8 +1337,10 @@ class MT5Client:
                     "price": order["price"], "sl": order["sl"], "tp": order["tp"],
                 }
 
-        def _modify_pending():
+        def _modify_pending(cancelled: threading.Event):
             with self._lock:
+                if cancelled.is_set():
+                    return {"status": "FAILED", "reason": "Timeout cancelled before modify"}
                 orders = mt5.orders_get(ticket=int(ticket))
                 if not orders:
                     return {"status": "FAILED", "reason": f"Order #{ticket} not found on MT5"}
@@ -1302,11 +1373,9 @@ class MT5Client:
                     request["expiration"] = orig_exp
 
                 result = mt5.order_send(request)
-                # 10030 = unsupported filling, 10031 = no quotes to process.
-                # Brokers disagree about which mode a pending order accepts, so
-                # walk the three modes rather than failing on the first.
+                # 10030 = unsupported filling. Never retry 10031 (CONNECTION) to avoid duplicate modifications.
                 for fallback in ("ORDER_FILLING_FOK", "ORDER_FILLING_RETURN"):
-                    if not (result and result.retcode in (10030, 10031)):
+                    if not (result and result.retcode == 10030):
                         break
                     request["type_filling"] = getattr(mt5, fallback, 0)
                     result = mt5.order_send(request)
@@ -1318,6 +1387,7 @@ class MT5Client:
                     logger.error("MT5 Pending Modify Failed for #%s: %s", ticket, err_msg)
                     return {"status": "FAILED", "reason": err_msg}
 
+                self._pending_orders_cache = (0.0, [])
                 logger.info(
                     "PENDING ORDER MODIFIED: #%s -> price=%s sl=%s tp=%s",
                     ticket, request["price"], request["sl"], request["tp"],
@@ -1327,10 +1397,11 @@ class MT5Client:
                     "price": request["price"], "sl": request["sl"], "tp": request["tp"],
                 }
 
-        return TimeoutGuard.run_sync(
-            _modify_pending, timeout_sec=5.0,
-            default={"status": "FAILED", "reason": "Timeout"},
-            task_name=f"MT5_ModifyPending_{ticket}",
+        return self._run_locked_broker_call(
+            f"MT5_ModifyPending_{ticket}",
+            _modify_pending,
+            timeout_sec=5.0,
+            timeout_default={"status": "FAILED", "reason": "Timeout"},
         )
 
     def close_position(self, ticket: int, volume: Optional[float] = None) -> Dict[str, Any]:
@@ -1340,8 +1411,10 @@ class MT5Client:
                 if ticket in self._paper_positions:
                     pos = self._paper_positions[ticket]
                     if volume is not None and 0 < volume < pos.volume:
-                        pos.volume = round(pos.volume - volume, 2)
-                        pnl = round(pos.profit * (volume / (pos.volume + volume)), 2)
+                        old_vol = pos.volume
+                        pos.volume = round(old_vol - volume, 4)
+                        pnl = round(pos.profit * (volume / old_vol), 2)
+                        pos.profit = round(pos.profit - pnl, 2)
                         logger.info(f"[PAPER] Partially closed position #{ticket} ({pos.symbol}) by {volume} lots. Remaining: {pos.volume}")
                         return {
                             "status": "PARTIALLY_CLOSED",
@@ -1353,13 +1426,20 @@ class MT5Client:
                         }
                     else:
                         pos = self._paper_positions.pop(ticket)
+                        self._paper_closed_deals[ticket] = {
+                            "symbol": pos.symbol,
+                            "pnl": float(pos.profit),
+                            "exit_price": float(pos.current_price),
+                        }
                         logger.info(f"[PAPER] Closed simulated position #{ticket} ({pos.symbol})")
                         return {"status": "CLOSED", "ticket": ticket, "pnl": pos.profit, "price": pos.current_price}
                 logger.info(f"[PAPER] Position #{ticket} not found or already closed")
                 return {"status": "CLOSED", "ticket": ticket, "pnl": 0.0, "price": 0.0}
 
-        def _close():
+        def _close(cancelled: threading.Event):
             with self._lock:
+                if cancelled.is_set():
+                    return {"status": "FAILED", "reason": "Timeout cancelled before close"}
                 positions = mt5.positions_get(ticket=ticket)
                 if not positions or len(positions) == 0:
                     return {"status": "FAILED", "reason": f"Position #{ticket} not found on MT5"}
@@ -1374,10 +1454,10 @@ class MT5Client:
                 # Calculate volume to close with strict broker step quantization
                 vol_step = getattr(sym_info, "volume_step", 0.01) or 0.01
                 vol_min = getattr(sym_info, "volume_min", 0.01) or 0.01
+                digits_vol = volume_decimals(vol_step)
                 if volume is not None and 0 < volume < p.volume:
-                    steps = round((volume - vol_min) / vol_step)
+                    steps = math.floor((volume - vol_min) / vol_step + 1e-9)
                     close_volume = min(float(p.volume), max(vol_min, vol_min + steps * vol_step))
-                    digits_vol = max(0, min(4, int(round(-math.log10(vol_step))))) if vol_step < 1.0 else 0
                     close_volume = round(close_volume, digits_vol)
                 else:
                     close_volume = float(p.volume)
@@ -1403,9 +1483,9 @@ class MT5Client:
                 }
 
                 result = mt5.order_send(request)
-                # Fallback to FOK and RETURN if IOC filling is rejected
+                # Fallback to FOK and RETURN only on 10030 (INVALID_FILL), never 10031 (CONNECTION)
                 for filling in (getattr(mt5, "ORDER_FILLING_FOK", 0), getattr(mt5, "ORDER_FILLING_RETURN", 2)):
-                    if result and result.retcode in (10030, 10031):
+                    if result and result.retcode == 10030:
                         request["type_filling"] = filling
                         result = mt5.order_send(request)
                     else:
@@ -1415,7 +1495,13 @@ class MT5Client:
                 retries = 0
                 while result and result.retcode == 10004 and retries < 2:
                     retries += 1
-                    time.sleep(0.1)
+                    try:
+                        self._lock.release()
+                        time.sleep(0.1)
+                    finally:
+                        self._lock.acquire()
+                    if cancelled.is_set():
+                        return {"status": "FAILED", "reason": "Timeout cancelled during close requote"}
                     fresh_tick = mt5.symbol_info_tick(symbol)
                     if fresh_tick:
                         request["price"] = round(fresh_tick.bid if is_buy else fresh_tick.ask, sym_info.digits)
@@ -1439,11 +1525,16 @@ class MT5Client:
                     "status": status_code,
                     "ticket": ticket,
                     "closed_volume": close_volume,
-                    "remaining_volume": round(p.volume - close_volume, 2) if is_partial else 0.0,
+                    "remaining_volume": round(p.volume - close_volume, digits_vol) if is_partial else 0.0,
                     "price": result.price
                 }
 
-        return TimeoutGuard.run_sync(_close, timeout_sec=5.0, default={"status": "FAILED", "reason": "Timeout"}, task_name=f"MT5_Close_{ticket}")
+        return self._run_locked_broker_call(
+            f"MT5_Close_{ticket}",
+            _close,
+            timeout_sec=5.0,
+            timeout_default={"status": "FAILED", "reason": "Timeout"},
+        )
 
     def partial_close(self, ticket: int, volume: float) -> Dict[str, Any]:
         """Convenience method to partially close an open position by ticket and volume."""
@@ -1460,8 +1551,10 @@ class MT5Client:
                     return {"status": "MODIFIED", "ticket": ticket, "sl": sl, "tp": tp}
                 return {"status": "FAILED", "reason": f"Position #{ticket} not found in paper positions"}
 
-        def _modify():
+        def _modify(cancelled: threading.Event):
             with self._lock:
+                if cancelled.is_set():
+                    return {"status": "FAILED", "reason": "Timeout cancelled before modify"}
                 positions = mt5.positions_get(ticket=ticket)
                 if not positions or len(positions) == 0:
                     return {"status": "FAILED", "reason": f"Position #{ticket} not found on MT5"}
@@ -1520,7 +1613,12 @@ class MT5Client:
                 logger.info(f"⚡ LIVE SL/TP MODIFIED: Ticket=#{ticket} {symbol} -> New SL={round(final_sl, digits)}, TP={round(final_tp, digits)}")
                 return {"status": "MODIFIED", "ticket": ticket, "sl": round(final_sl, digits), "tp": round(final_tp, digits)}
 
-        return TimeoutGuard.run_sync(_modify, timeout_sec=5.0, default={"status": "FAILED", "reason": "Timeout"}, task_name=f"MT5_Modify_{ticket}")
+        return self._run_locked_broker_call(
+            f"MT5_Modify_{ticket}",
+            _modify,
+            timeout_sec=5.0,
+            timeout_default={"status": "FAILED", "reason": "Timeout"},
+        )
 
     def close_all_positions(self) -> List[Dict[str, Any]]:
         """Closes all currently open MT5 positions."""

@@ -28,6 +28,7 @@ degradation is visible rather than buried.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Iterable, Optional
@@ -59,6 +60,7 @@ _CACHE_TTL_SEC = 600
 # one extra round-trip only when the first attempt already failed.
 _FALLBACK_OFFSET_SYMBOLS = ("EURUSD", "GBPUSD", "USDJPY", "US500", "US30", "AUDUSD")
 
+_CACHE_LOCK = threading.Lock()
 _cache: dict = {"offset": None, "at": 0.0, "warned": False}
 
 
@@ -202,37 +204,37 @@ def broker_utc_offset(mt5_module=None, symbols: Iterable[str] = (), now: Optiona
     `now` is injectable for tests.
     """
     clock = time.time() if now is None else now
-    if _cache["offset"] is not None and (clock - _cache["at"]) < _CACHE_TTL_SEC:
-        return _cache["offset"]
+    with _CACHE_LOCK:
+        if _cache["offset"] is not None and (clock - _cache["at"]) < _CACHE_TTL_SEC:
+            return _cache["offset"]
 
     if mt5_module is None:
         try:
             import MetaTrader5 as mt5_module  # type: ignore
         except Exception:
-            return _cache["offset"] or 0
+            with _CACHE_LOCK:
+                return _cache["offset"] or 0
 
     offset = _derive_offset(mt5_module, list(symbols), clock)
     if offset is None:
-        # Retry across liquid majors. The offset is server-wide, so a fresh tick
-        # from any instrument answers the same question, and a single slow symbol
-        # should not be able to degrade the whole platform to offset 0.
         extra = [s for s in _FALLBACK_OFFSET_SYMBOLS if s not in set(symbols)]
         if extra:
             offset = _derive_offset(mt5_module, extra, clock)
 
-    if offset is None:
-        if not _cache["warned"]:
-            _cache["warned"] = True
-            logger.warning(
-                "Could not derive the broker UTC offset from any tick. Times will be "
-                "treated as UTC, which under-reports holding durations by the broker's "
-                "offset (2-3h for XM). Passing the position symbols usually fixes this."
-            )
-        return _cache["offset"] or 0
+    with _CACHE_LOCK:
+        if offset is None:
+            if not _cache["warned"]:
+                _cache["warned"] = True
+                logger.warning(
+                    "Could not derive the broker UTC offset from any tick. Times will be "
+                    "treated as UTC, which under-reports holding durations by the broker's "
+                    "offset (2-3h for XM). Passing the position symbols usually fixes this."
+                )
+            return _cache["offset"] or 0
 
-    _cache["offset"] = offset
-    _cache["at"] = clock
-    return offset
+        _cache["offset"] = offset
+        _cache["at"] = clock
+        return offset
 
 
 def server_epoch_to_utc(server_epoch: float, mt5_module=None, symbols: Iterable[str] = ()) -> datetime:
@@ -250,6 +252,7 @@ def server_epoch_to_utc_str(server_epoch: float, mt5_module=None, symbols: Itera
 
 def reset_cache() -> None:
     """Drop the cached offset. For tests and for a broker/server change."""
-    _cache["offset"] = None
-    _cache["at"] = 0.0
-    _cache["warned"] = False
+    with _CACHE_LOCK:
+        _cache["offset"] = None
+        _cache["at"] = 0.0
+        _cache["warned"] = False

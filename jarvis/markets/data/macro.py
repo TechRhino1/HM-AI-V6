@@ -56,11 +56,15 @@ def _epoch(iso: str) -> float:
 
 
 def _cached(key: str, ttl: float, fn):
-    hit = _cache.get(key)
-    if hit and time.time() - hit[0] < ttl:
-        return hit[1]
+    now = time.time()
+    with _lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
     v = fn()
     with _lock:
+        if len(_cache) >= 256:
+            _cache.pop(min(_cache, key=lambda k: _cache[k][0]), None)
         _cache[key] = (time.time(), v)
     return v
 

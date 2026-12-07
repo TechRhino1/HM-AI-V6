@@ -7,6 +7,7 @@ States: TRENDING, PULLBACK, BREAKOUT, RANGE, CHOP, LIQUIDITY_EVENT.
 from enum import Enum
 from dataclasses import dataclass, field
 from typing import Dict, Any, Optional, List
+import math
 import numpy as np
 import pandas as pd
 import logging
@@ -56,8 +57,16 @@ class MicrostructureEngine:
         if df.empty or len(df) < 5:
             return 0.0
         try:
-            typical_price = (df["high"] + df["low"] + df["close"]) / 3.0
-            volume = df["volume"] if "volume" in df.columns and df["volume"].sum() > 0 else pd.Series(1.0, index=df.index)
+            work = df
+            if "time" in df.columns:
+                t = pd.to_datetime(df["time"], utc=True, errors="coerce")
+                if t.notna().any():
+                    latest_day = t.iloc[-1].normalize()
+                    day_mask = t >= latest_day
+                    if day_mask.any():
+                        work = df[day_mask]
+            typical_price = (work["high"] + work["low"] + work["close"]) / 3.0
+            volume = work["volume"] if "volume" in work.columns and work["volume"].sum() > 0 else pd.Series(1.0, index=work.index)
             cum_vol = volume.cumsum()
             cum_pv = (typical_price * volume).cumsum()
             vwap_series = cum_pv / (cum_vol + 1e-9)
@@ -100,7 +109,8 @@ class MicrostructureEngine:
 
         # 2. Tick Velocity & Short-term ATR
         tr = np.maximum(high - low, np.maximum(np.abs(high - close.shift(1)), np.abs(low - close.shift(1))))
-        atr_14 = float(tr.rolling(14, min_periods=5).mean().iloc[-1]) or (c_price * 0.001)
+        raw_atr = float(tr.rolling(14, min_periods=5).mean().iloc[-1])
+        atr_14 = raw_atr if (math.isfinite(raw_atr) and raw_atr > 0.0) else (c_price * 0.001)
         recent_ranges = (high.iloc[-5:] - low.iloc[-5:]).values
         avg_recent_range = float(np.mean(recent_ranges))
         tick_velocity = round(avg_recent_range / (atr_14 + 1e-9), 2)
@@ -162,6 +172,7 @@ class MicrostructureEngine:
         # Check for CHOP (whipsawing, overlapping candles, no displacement, alternating directions)
         consecutive_alternations = 0
         diffs = np.sign(close.diff().dropna().iloc[-6:].values)
+        diffs = diffs[diffs != 0]
         for i in range(1, len(diffs)):
             if diffs[i] != diffs[i - 1]:
                 consecutive_alternations += 1

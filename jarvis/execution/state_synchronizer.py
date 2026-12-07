@@ -47,15 +47,22 @@ class MT5StateSynchronizer:
     def _emit_trade_closed(self, t: int, account) -> bool:
         """Publish trade_closed for ticket t; False = exit deal not visible yet, retry later."""
         deals = None
-        if self.mt5_client.mode != "paper":
-            import MetaTrader5 as mt5
-            with self.mt5_client._shared_lock:
-                deals = mt5.history_deals_get(position=t)
+        is_paper_or_offline = bool(getattr(self.mt5_client, "is_paper_or_offline", self.mt5_client.mode == "paper"))
+        if not is_paper_or_offline and getattr(self.mt5_client, "is_connected", True):
+            try:
+                import MetaTrader5 as mt5
+            except ImportError:
+                mt5 = None
+            if mt5 is not None:
+                with self.mt5_client._shared_lock:
+                    deals = mt5.history_deals_get(position=t)
         exit_deals = [d for d in (deals or []) if getattr(d, "entry", 0) in (1, 3)]
         expired = (time.time() - self._pending_closes.get(t, time.time())) >= self.CLOSE_RETRY_SEC
-        if not exit_deals and self.mt5_client.mode != "paper" and not expired:
+        if not exit_deals and not is_paper_or_offline and not expired:
             return False
         payload = {"ticket": t, "equity": getattr(account, "equity", 0.0)}
+        paper_deals = getattr(self.mt5_client, "_paper_closed_deals", None)
+        paper_info = paper_deals.pop(t, None) if isinstance(paper_deals, dict) else None
         if exit_deals:
             payload.update({
                 "symbol": deals[0].symbol,
@@ -72,9 +79,16 @@ class MT5StateSynchronizer:
                 TRADE_DB.set_exit_reason(t, reason)
             except Exception as e:
                 logger.warning(f"Could not record exit reason for #{t}: {e}")
+        elif isinstance(paper_info, dict):
+            payload.update({
+                "symbol": paper_info.get("symbol", ""),
+                "pnl": float(paper_info.get("pnl", 0.0)),
+                "exit_price": float(paper_info.get("exit_price", 0.0)),
+            })
+            payload["is_win"] = 1 if payload["pnl"] > 0 else (0 if payload["pnl"] < 0 else None)
+            payload["exit_reason"] = "PAPER_CLOSE"
         else:
-            # Paper mode, or MT5 never published the exit deal: close it with an UNMEASURED
-            # outcome (pnl=None) so the journal closes and nothing learns a fake value.
+            # Paper mode without recorded deal, or MT5 never published the exit deal: close with UNMEASURED P&L.
             logger.warning(f"Position #{t}: no exit deal available; closing with unmeasured P&L.")
         self.event_bus.publish_sync("trade_closed", payload)
         return True
@@ -129,9 +143,13 @@ class MT5StateSynchronizer:
                         partial_deal_pnl = 0.0
                         exit_price = p.current_price
                         try:
-                            import MetaTrader5 as mt5
-                            with self.mt5_client._shared_lock:
-                                deals = mt5.history_deals_get(position=t) if self.mt5_client.mode != "paper" else None
+                            is_paper_or_offline = bool(getattr(self.mt5_client, "is_paper_or_offline", self.mt5_client.mode == "paper"))
+                            from jarvis.execution.mt5_client import MT5_AVAILABLE
+                            deals = None
+                            if not is_paper_or_offline and MT5_AVAILABLE and getattr(self.mt5_client, "is_connected", False):
+                                import MetaTrader5 as mt5
+                                with self.mt5_client._shared_lock:
+                                    deals = mt5.history_deals_get(position=t)
                             if deals:
                                 exit_deals = [d for d in deals if getattr(d, "entry", 0) in (1, 3)]
                                 if exit_deals:
@@ -166,12 +184,14 @@ class MT5StateSynchronizer:
             # Emit trade_closed once the exit deal is visible. MT5 publishes deal history
             # with a lag; the old code dropped the ticket on an empty/entry-only history,
             # so the close never reached the journal, learners or circuit breaker.
+            reappeared_tickets: Set[int] = set()
             for t in list(self._pending_closes):
                 if t in current_tickets:
                     # It dropped out of one snapshot and came back: still open, not closed
                     # (2026-11-18: four open FT positions were journaled closed this way).
                     logger.warning(f"Position #{t} reappeared on the broker terminal; cancelling its pending close.")
                     self._pending_closes.pop(t, None)
+                    reappeared_tickets.add(t)
                     continue
                 try:
                     if self._emit_trade_closed(t, account):
@@ -179,8 +199,8 @@ class MT5StateSynchronizer:
                 except Exception as e:
                     logger.error(f"Failed to resolve close for position #{t}: {e}")
 
-            # Detect newly opened positions
-            opened_tickets = current_tickets - self._last_position_tickets
+            # Detect newly opened positions (suppress spurious reopen if ticket just reappeared)
+            opened_tickets = (current_tickets - self._last_position_tickets) - reappeared_tickets
             for t in opened_tickets:
                 logger.info(f"State Reconciliation: Position #{t} discovered on broker terminal.")
                 self.event_bus.publish_sync("POSITION_OPENED", {"ticket": t})

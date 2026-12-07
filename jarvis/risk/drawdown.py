@@ -20,10 +20,11 @@ genuine withdrawal or deposit is re-anchored explicitly via `reset_baselines()`.
 Failing closed costs a day of trading; failing open costs the account.
 """
 import sqlite3
+import threading
 from typing import Dict, Any, Optional, Callable
 from datetime import datetime, timedelta, timezone
 
-from jarvis.config.paths import resolve_db_path
+from jarvis.config.paths import ensure_data_dir, resolve_db_path
 from jarvis.data.schema_version import migrate
 
 # D3: 1 = `drawdown_state` as it exists today.
@@ -62,7 +63,8 @@ DAILY_RECOVERY_MAX_PCT = 6.5
 def _default_broker_clock() -> datetime:
     try:
         import MetaTrader5 as mt5
-        ts = mt5.time_current()
+        from jarvis.execution.broker_lock import locked
+        ts = locked(mt5.time_current)
         if ts and ts > 0:
             return datetime.fromtimestamp(ts, tz=timezone.utc)
     except Exception:
@@ -103,11 +105,13 @@ class DrawdownGuard:
         # holding size down once it ages out. The hard halt in check_limits stays on the all-time peak.
         self.lookback_days = int(lookback_days or 0)
         self._highs: Dict[str, float] = {}  # day -> highest equity seen that day
+        self._lock = threading.RLock()
         self.db_path = db_path
         # Day the in-memory baselines belong to; a change rolls the daily cap over.
         self._last_seen_date = self._today()
         self._last_seen_week = self._week()
         if self.db_path:
+            ensure_data_dir()
             self._init_db()
             self._load_state()
 
@@ -232,9 +236,10 @@ class DrawdownGuard:
         Use ``reset_baselines`` only for a verified deposit/withdrawal/demo
         reset, where the equity level itself legitimately changed.
         """
-        self.daily_start_equity = float(current_equity)
-        self._last_seen_date = self._today()
-        self._save_state()
+        with self._lock:
+            self.daily_start_equity = float(current_equity)
+            self._last_seen_date = self._today()
+            self._save_state()
 
     def reset_baselines(self, current_equity: float) -> None:
         """Re-anchor both baselines to `current_equity` after a real deposit/withdrawal.
@@ -243,56 +248,58 @@ class DrawdownGuard:
         docstring: the guard cannot tell a withdrawal from a crash, so it does not
         try, and an operator who just moved money must say so explicitly.
         """
-        self.daily_start_equity = float(current_equity)
-        self.weekly_start_equity = float(current_equity)
-        self.peak_equity = float(current_equity)
-        self._highs = {}  # highs from before a deposit/withdrawal describe another account size
-        if self.db_path:
-            conn = self._connect()
-            try:
-                with conn:
-                    conn.execute("DELETE FROM equity_daily_high")
-            finally:
-                conn.close()
-        self._save_state()
+        with self._lock:
+            self.daily_start_equity = float(current_equity)
+            self.weekly_start_equity = float(current_equity)
+            self.peak_equity = float(current_equity)
+            self._highs = {}  # highs from before a deposit/withdrawal describe another account size
+            if self.db_path:
+                conn = self._connect()
+                try:
+                    with conn:
+                        conn.execute("DELETE FROM equity_daily_high")
+                finally:
+                    conn.close()
+            self._save_state()
 
     def update_equity_benchmarks(self, current_equity: float, current_balance: float):
-        changed = False
+        with self._lock:
+            changed = False
 
-        # True daily reset check in case process stays open across midnight.
-        current_date = self._today()
-        if current_date != self._last_seen_date:
-            self._last_seen_date = current_date
-            self.daily_start_equity = 0.0
-            changed = True
-        current_week = self._week()
-        if current_week != self._last_seen_week:
-            self._last_seen_week = current_week
-            self.weekly_start_equity = 0.0
-            changed = True
+            # True daily reset check in case process stays open across midnight.
+            current_date = self._today()
+            if current_date != self._last_seen_date:
+                self._last_seen_date = current_date
+                self.daily_start_equity = 0.0
+                changed = True
+            current_week = self._week()
+            if current_week != self._last_seen_week:
+                self._last_seen_week = current_week
+                self.weekly_start_equity = 0.0
+                changed = True
 
-        # No automatic re-anchoring: a 40% loss and a 40% withdrawal are
-        # indistinguishable in a flat account, so guessing erased real losses
-        # (and the daily baseline with them). Use reset_baselines() explicitly
-        # when an operator has confirmed a deposit/withdrawal or demo reset.
+            # No automatic re-anchoring: a 40% loss and a 40% withdrawal are
+            # indistinguishable in a flat account, so guessing erased real losses
+            # (and the daily baseline with them). Use reset_baselines() explicitly
+            # when an operator has confirmed a deposit/withdrawal or demo reset.
 
-        # Daily-loss baseline must be tracked on EQUITY consistently (not balance),
-        # otherwise open positions make the daily-loss figure wrong.
-        #
-        # Both baselines move UP only (or from an unset/zeroed state).
-        if self.daily_start_equity <= 0:
-            self.daily_start_equity = current_equity
-            changed = True
-        if self.weekly_start_equity <= 0:
-            self.weekly_start_equity = current_equity
-            changed = True
-        if self.peak_equity <= 0 or current_equity > self.peak_equity:
-            self.peak_equity = current_equity
-            changed = True
-            
-        if changed and self.db_path:
-            self._save_state()
-        self._note_high(current_date, current_equity)
+            # Daily-loss baseline must be tracked on EQUITY consistently (not balance),
+            # otherwise open positions make the daily-loss figure wrong.
+            #
+            # Both baselines move UP only (or from an unset/zeroed state).
+            if self.daily_start_equity <= 0:
+                self.daily_start_equity = current_equity
+                changed = True
+            if self.weekly_start_equity <= 0:
+                self.weekly_start_equity = current_equity
+                changed = True
+            if self.peak_equity <= 0 or current_equity > self.peak_equity:
+                self.peak_equity = current_equity
+                changed = True
+
+            if changed and self.db_path:
+                self._save_state()
+            self._note_high(current_date, current_equity)
 
     def _note_high(self, day: str, equity: float) -> None:
         """Record the day's highest equity. The first row ever is the all-time peak, so switching the
@@ -389,7 +396,8 @@ class DrawdownGuard:
         allow_recovery: bool = False,
         recovery_max_pct: float = DAILY_RECOVERY_MAX_PCT,
     ) -> Dict[str, Any]:
-        self.update_equity_benchmarks(current_equity, current_balance)
+        with self._lock:
+            self.update_equity_benchmarks(current_equity, current_balance)
 
         # Daily loss check
         daily_loss_pct = 0.0

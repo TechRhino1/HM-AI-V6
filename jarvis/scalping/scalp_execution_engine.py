@@ -96,7 +96,8 @@ class ScalpExecutionEngine:
           - London Open: 07:00 - 10:30 UTC
           - NY Open: 12:30 - 16:30 UTC
         """
-        now = dt or datetime.now(timezone.utc)
+        raw_dt = dt or datetime.now(timezone.utc)
+        now = raw_dt.astimezone(timezone.utc) if raw_dt.tzinfo else raw_dt.replace(tzinfo=timezone.utc)
         minute_of_day = now.hour * 60 + now.minute
         
         is_asian = (0 <= minute_of_day <= 180)
@@ -439,18 +440,20 @@ class ScalpExecutionEngine:
 
         rr_ratio = round(abs(tp2 - c_price) / max(risk_dist, 1e-9), 2) if risk_dist > 0 else 0.0
 
-        # 7. Spread & Cost Friction Gate (< 25% of gross profit)
+        # 7. Spread & Cost Friction Gate (< MAX_FRICTION_PCT of gross profit)
         expected_profit_pips = round(abs(tp1 - c_price) / pip_size, 1) if pip_size > 0 else 0.0
         slippage_pips = round(spread_pips * 0.35, 1)  # Realistic slippage estimate
-        commission_pips = 0.4  # Realistic commission in pips equivalent
+        is_fx = getattr(spec, "asset_class", "FOREX") == "FOREX"
+        commission_pips = 0.4 if is_fx else round(spread_pips * 0.15, 1)
         total_friction_pips = round(spread_pips + slippage_pips + commission_pips, 1)
 
         friction_ratio = round(total_friction_pips / max(expected_profit_pips, 0.1), 3)
         passed_cost_gate = friction_ratio <= self.MAX_FRICTION_PCT
 
         if not passed_cost_gate:
+            limit_pct = int(round(self.MAX_FRICTION_PCT * 100))
             failing_reasons.append(
-                f"Cost Friction Gate Failed: Total friction ({total_friction_pips:.1f} pips) exceeds 25% of expected scalp profit ({expected_profit_pips:.1f} pips, ratio={friction_ratio*100:.1f}% > 25%)."
+                f"Cost Friction Gate Failed: Total friction ({total_friction_pips:.1f} pips) exceeds {limit_pct}% of expected scalp profit ({expected_profit_pips:.1f} pips, ratio={friction_ratio*100:.1f}% > {limit_pct}%)."
             )
 
         # 8. Scalp Quality AI Scoring

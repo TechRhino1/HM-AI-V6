@@ -259,7 +259,8 @@ class JarvisCopilot:
 
         focus = None
         if isinstance(context, dict):
-            focus = str(context.get("symbol") or "").upper() or None
+            raw_sym = "".join(ch for ch in str(context.get("symbol") or "").upper() if ch.isalnum() or ch in "._:^-")[:24]
+            focus = raw_sym or None
 
         carried = self.memory.recall(session_id) if session_id else None
         intent, text, sym = self._route(q, focus=focus, carried=carried)

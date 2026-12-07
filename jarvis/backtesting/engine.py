@@ -160,6 +160,7 @@ class BacktestEngine:
                 0.10,   # 28. cvd_divergence_signal
             ], dtype=float)
             neutral_ml.step = 10
+            neutral_ml.training_steps = 10
             neutral_ml.is_fitted = False
 
             neutral_self_learning = SelfLearningEngine()
@@ -534,8 +535,13 @@ class BacktestEngine:
                 # Phase 2: Pass structural levels for trailing (match live position monitor)
                 # Same filter as live (higher lows / lower highs, beyond entry): it used the raw swing.
                 from jarvis.execution.exit_policy import struct_level_for
-                struct_level = struct_level_for(open_trade["type"], float(open_trade["entry"]),
-                                                getattr(context, "structure", None))
+                _live_struct = getattr(context, "structure", None)
+                if hasattr(self.context_engine, "structure_analyzer"):
+                    try:
+                        _live_struct = self.context_engine.structure_analyzer.analyze(history_slice)
+                    except Exception:
+                        pass
+                struct_level = struct_level_for(open_trade["type"], float(open_trade["entry"]), _live_struct)
 
                 exit_dec = evaluate_exit(
                     side=open_trade["type"],

@@ -203,8 +203,10 @@ class SMCLeadForwardTest(_LeadBase):
 
     def _trail(self, pos, df: pd.DataFrame) -> None:
         side = 1 if str(pos.type).upper() == "BUY" else -1
-        opened = pd.Timestamp(pos.open_time).tz_localize(None) if pd.Timestamp(pos.open_time).tzinfo else pd.Timestamp(pos.open_time)
-        since = df[pd.to_datetime(df["time"]) >= opened.floor(f"{TF_MIN[self.TF]}min")]
+        opened = pd.Timestamp(pos.open_time)
+        opened = opened.tz_localize("UTC") if opened.tzinfo is None else opened.tz_convert("UTC")
+        df_times = pd.to_datetime(df["time"], utc=True)
+        since = df[df_times >= opened.floor(f"{TF_MIN[self.TF]}min")]
         if since.empty or not pos.sl:
             return
         best = float(since["high"].max()) if side == 1 else float(since["low"].min())

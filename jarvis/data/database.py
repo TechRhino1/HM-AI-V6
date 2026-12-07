@@ -377,6 +377,8 @@ class SQLiteTradeDB:
         if self.db_path and self.db_path != ":memory:":
             ensure_data_dir()
         self._local = threading.local()
+        self._sync_lock = threading.Lock()
+        self._write_lock = threading.RLock()
         #: Read paths call `sync_mt5_history`; this keeps a read from turning
         #: into a broker round-trip on every request. PER INSTANCE on purpose —
         #: class-level state leaked the window across unrelated databases, so a
@@ -389,6 +391,7 @@ class SQLiteTradeDB:
         if not hasattr(self._local, "conn"):
             self._local.conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10.0)
             self._local.conn.execute("PRAGMA journal_mode=WAL;")
+            self._local.conn.execute("PRAGMA busy_timeout=5000;")
             self._local.conn.execute("PRAGMA synchronous=NORMAL;")
             self._local.conn.execute("PRAGMA cache_size=-64000;")
             self._local.conn.execute("PRAGMA temp_store=MEMORY;")
@@ -733,9 +736,10 @@ class SQLiteTradeDB:
         # `/api/history` call re-read 30 days of deals; the throttle keeps the
         # read cheap and leaves the polling to the background synchroniser.
         now = time.time()
-        if now - self._last_mt5_sync < _MT5_SYNC_MIN_INTERVAL_SEC:
-            return
-        self._last_mt5_sync = now
+        with self._sync_lock:
+            if now - self._last_mt5_sync < _MT5_SYNC_MIN_INTERVAL_SEC:
+                return
+            self._last_mt5_sync = now
 
         try:
             mt5 = (
@@ -759,7 +763,6 @@ class SQLiteTradeDB:
             deal_symbols = sorted({str(d.symbol) for d in deals if getattr(d, "symbol", None)})
             broker_offset = broker_utc_offset(mt5_module=mt5, symbols=deal_symbols)
 
-            conn = self._get_conn()
             try:
                 _acct = mt5.account_info()
                 acct_login = int(getattr(_acct, "login", 0) or 0) or None
@@ -769,6 +772,16 @@ class SQLiteTradeDB:
             except Exception:
                 acct_login = acct_server = None
                 acct_mode = "unknown"
+
+            # Pre-fetch terminal order history before taking the DB write lock.
+            hist_orders = []
+            try:
+                hist_orders = mt5.history_orders_get(from_date, to_date) or []
+            except Exception as e:
+                logger.debug(f"Pending-order reconciliation could not read order history: {e}")
+
+            with self._write_lock:
+                conn = self._get_conn()
             pos_map = {}
             for d in deals:
                 pid = d.position_id
@@ -1071,44 +1084,29 @@ class SQLiteTradeDB:
             # was missing, so every expired limit order stayed "open" forever.
             TERMINAL_NON_FILL_STATES = {2, 5, 6}  # CANCELED, REJECTED, EXPIRED
             order_map: dict = {}
-            try:
-                hist_orders = mt5.history_orders_get(from_date, to_date) or []
-                for ho in hist_orders:
-                    order_map[int(ho.ticket)] = (int(getattr(ho, "state", -1)), getattr(ho, "time_done", 0))
-            except Exception as e:
-                logger.debug(f"Pending-order reconciliation could not read order history: {e}")
+            for ho in hist_orders:
+                order_map[int(ho.ticket)] = (int(getattr(ho, "state", -1)), getattr(ho, "time_done", 0))
             if order_map:
-                open_cur = conn.cursor()
-                open_cur.execute(
-                    "SELECT id, ticket, position_id FROM executed_trades "
-                    "WHERE closed_at IS NULL AND ticket IS NOT NULL "
-                    "AND (position_id IS NULL OR position_id = ticket)"
-                )
-                off_orders_touched = 0
-                for row_id, row_ticket, row_pos in open_cur.fetchall():
+                with self._write_lock:
+                    open_rows = conn.execute(
+                        "SELECT id, ticket, position_id FROM executed_trades "
+                        "WHERE closed_at IS NULL AND ticket IS NOT NULL "
+                        "AND (position_id IS NULL OR position_id = ticket)"
+                    ).fetchall()
+                off_updates = []
+                for row_id, row_ticket, row_pos in open_rows:
                     st_done = order_map.get(int(row_ticket))
                     if not st_done:
                         continue
                     state, time_done = st_done
                     if state not in TERMINAL_NON_FILL_STATES:
                         continue
-                    # Deals must agree with the order: a row whose position
-                    # really traded (deals exist) was filled — verify before
-                    # declaring an open row a ghost. Measured on this build:
-                    # `history_deals_get(from, to, position=num)` ignores the
-                    # `position=` argument when a date window is also given
-                    # (it returned every deal in the window, for every other
-                    # position, so the probe said "has deals" for rows that
-                    # never traded and the stamping loop was dead). The
-                    # position-only form is the documented signature and
-                    # answers correctly for both cases: an unfilled order's
-                    # ticket has no deals, a filled position has them.
+                    # Deals must agree with the order: see position-only signature note above.
                     try:
                         deals_probe = mt5.history_deals_get(
                             position=int(row_pos or row_ticket)
                         ) or []
                     except Exception:
-                        # Cannot verify — treat like "has deals" and leave the row alone.
                         deals_probe = None
                     if deals_probe:
                         continue
@@ -1117,28 +1115,30 @@ class SQLiteTradeDB:
                         cancel_dt = datetime.fromtimestamp(
                             float(time_done) - broker_offset, timezone.utc
                         ).isoformat()
-                    conn.execute(
-                        "UPDATE executed_trades "
-                        "SET closed_at = COALESCE(closed_at, ?), "
-                        "    exit_price = COALESCE(exit_price, NULL), "
-                        "    exit_reason = COALESCE(exit_reason, 'UNFILLED') "
-                        "WHERE id = ? AND closed_at IS NULL",
-                        (cancel_dt or datetime.now(timezone.utc).isoformat(), row_id),
-                    )
-                    off_orders_touched += 1
+                    off_updates.append((cancel_dt or datetime.now(timezone.utc).isoformat(), row_id))
+                with self._write_lock:
+                    for cdt, row_id in off_updates:
+                        conn.execute(
+                            "UPDATE executed_trades "
+                            "SET closed_at = COALESCE(closed_at, ?), "
+                            "    exit_price = COALESCE(exit_price, NULL), "
+                            "    exit_reason = COALESCE(exit_reason, 'UNFILLED') "
+                            "WHERE id = ? AND closed_at IS NULL",
+                            (cdt, row_id),
+                        )
+                    off_orders_touched = len(off_updates)
                 if off_orders_touched:
                     logger.info(
                         f"Pending-order reconciliation: stamped {off_orders_touched} "
                         "never-filled-order row(s) closed (terminal order state, no deals)."
                     )
-            # Label rows stamped before 2026-11-27 too (idempotent, no schema bump): a never-filled
-            # order is closed with no outcome, so no reader can mistake it for a traded position.
-            conn.execute(
-                "UPDATE executed_trades SET exit_reason = 'UNFILLED' "
-                "WHERE closed_at IS NOT NULL AND realized_pnl IS NULL AND exit_price IS NULL "
-                "AND (position_id IS NULL OR position_id = ticket) AND exit_reason IS NULL"
-            )
-            conn.commit()
+            with self._write_lock:
+                conn.execute(
+                    "UPDATE executed_trades SET exit_reason = 'UNFILLED' "
+                    "WHERE closed_at IS NOT NULL AND realized_pnl IS NULL AND exit_price IS NULL "
+                    "AND (position_id IS NULL OR position_id = ticket) AND exit_reason IS NULL"
+                )
+                conn.commit()
 
         except Exception as e:
             logger.error(f"Failed to sync MT5 history: {e}")

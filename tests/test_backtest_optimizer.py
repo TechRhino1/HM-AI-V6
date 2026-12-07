@@ -430,12 +430,17 @@ class TestTimeframeMapping:
 # ─────────────────────────────────────────────────────────────────────────────
 # Data-gated tests — real MT5 cache
 # ─────────────────────────────────────────────────────────────────────────────
-HAS_DATA = os.path.isdir(os.path.join("data", "market", "real")) and os.path.isdir(
-    os.path.join("data", "signals")
+HAS_DATA = (
+    os.path.exists(os.path.join("data", "market", "real", "EURUSD", "EURUSD_H1_183d.parquet"))
+    and os.path.exists(os.path.join("data", "signals", "EURUSD_H1_183d_candidates.parquet"))
 )
 needs_data = pytest.mark.skipif(not HAS_DATA, reason="real MT5 market cache not present")
 # data/signals/ is a gitignored derived cache; the H1 scan existing says nothing about M5.
-HAS_M5_SCAN = os.path.exists(os.path.join("data", "signals", "scan_manifest_M5.json"))
+HAS_M5_SCAN = (
+    os.path.exists(os.path.join("data", "signals", "scan_manifest_M5.json"))
+    and os.path.exists(os.path.join("data", "market", "real", "EURUSD", "EURUSD_M5_183d.parquet"))
+    and os.path.exists(os.path.join("data", "signals", "EURUSD_M5_183d_candidates.parquet"))
+)
 needs_m5_scan = pytest.mark.skipif(
     not HAS_M5_SCAN, reason="M5 scan cache missing: python tools/scan_signals.py --timeframe M5 --days 183")
 

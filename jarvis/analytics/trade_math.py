@@ -57,7 +57,8 @@ def ev_r(p: float, rr: float, c_r: float) -> float:
 
 def order_profit_ccy(mt5, side: int, symbol: str, lots: float, open_px: float, close_px: float) -> float:
     """Signed account-currency P&L of opening at open_px and closing at close_px (MT5 does the conversion)."""
-    v = mt5.order_calc_profit(side, symbol, float(lots), float(open_px), float(close_px))
+    from jarvis.execution.broker_lock import locked
+    v = locked(mt5.order_calc_profit, side, symbol, float(lots), float(open_px), float(close_px))
     if v is None:
         raise RuntimeError(f"order_calc_profit failed for {symbol}: {getattr(mt5, 'last_error', lambda: '')()}")
     return float(v)

@@ -20,9 +20,10 @@ MAX_RETRIES = 4  # the SDK itself retries 408/409/429/5xx/529 with exponential b
 class ClaudeProvider(Provider):
     name = "claude"
 
-    def __init__(self, model: str = "", client: Any = None) -> None:
+    def __init__(self, model: str = "", client: Any = None, purpose: str = "interactive", timeout: float = 45.0) -> None:
         self.model = model or os.environ.get("JARVIS_AI_MODEL") or DEFAULT_MODEL
         self._client = client
+        self.timeout = min(timeout, 20.0) if purpose == "background" else timeout
 
     def available(self) -> bool:
         if self._client is not None:
@@ -47,6 +48,7 @@ class ClaudeProvider(Provider):
 
     def _create(self, **kw):
         try:
+            kw.setdefault("timeout", self.timeout)
             resp = self.client.beta.messages.create(model=self.model, betas=BETAS, fallbacks="default",
                                                     thinking={"type": "adaptive"}, **kw)
         except ProviderError:
@@ -77,7 +79,10 @@ class ClaudeProvider(Provider):
         calls = []
         for b in resp.content:
             if getattr(b, "type", "") == "tool_use":
-                args = b.input if isinstance(b.input, dict) else json.loads(b.input or "{}")
+                try:
+                    args = b.input if isinstance(b.input, dict) else json.loads(b.input or "{}")
+                except ValueError as exc:
+                    raise ProviderError(f"claude malformed tool args: {exc}") from exc
                 calls.append(ToolCall(id=b.id, name=b.name, args=args))
         stop = resp.stop_reason if resp.stop_reason in ("max_tokens", "tool_use") else "end_turn"
         if stop == "max_tokens":

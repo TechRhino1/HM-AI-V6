@@ -12,7 +12,8 @@ from .providers.base import Provider, ProviderError
 PROMPT = ("You get a JSON list of account warnings already ranked by severity. Write ONE plain-English sentence (under 35 words) "
           "telling the trader what matters most right now. Use only the figures given; add no numbers; give no trade advice.")
 _RANK = {"danger": 0, "warn": 1, "info": 2}
-_cache: Dict[Tuple, Tuple[str, str]] = {}
+_cache: Dict[Tuple, Tuple[str, str, float]] = {}
+_INSIGHTS_TTL_S = 300.0
 _lock = threading.Lock()
 
 
@@ -85,11 +86,12 @@ def overview(provider: Optional[Provider] = None, use_provider: bool = True) -> 
     else:
         more = len(items) - 1
         headline, used = items[0]["title"] + (f", plus {more} more item{'s' if more > 1 else ''}." if more else "."), "template"
-        key = tuple((i["id"], i["title"]) for i in items)
+        key = tuple((i["id"], i["title"], i["detail"]) for i in items)
+        now = time.time()
         with _lock:
             hit = _cache.get(key)
-        if hit:
-            headline, used = hit
+        if hit and (now - hit[2]) < _INSIGHTS_TTL_S:
+            headline, used = hit[0], hit[1]
         else:
             p = (provider or client.get_provider("background")) if use_provider else None
             if p:
@@ -100,7 +102,7 @@ def overview(provider: Optional[Provider] = None, use_provider: bool = True) -> 
                         with _lock:
                             if len(_cache) > 200:
                                 _cache.clear()
-                            _cache[key] = (headline, used)
+                            _cache[key] = (headline, used, now)
                 except ProviderError:
                     pass
     src = (risk.get("prov") or {}).get("source", "risk engine")

@@ -28,8 +28,23 @@ def _path() -> str:
     return os.path.join(DATA_DIR, "markets.db")
 
 
+class _AutoCloseConn(sqlite3.Connection):
+    """Connection that commits/rolls back on context exit and closes immediately."""
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            return super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
+
+
 def _db() -> sqlite3.Connection:
-    con = sqlite3.connect(_path(), timeout=10)
+    path = _path()
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    con = sqlite3.connect(path, timeout=10, factory=_AutoCloseConn)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA busy_timeout=5000")
     con.executescript("""
         CREATE TABLE IF NOT EXISTS chain_snapshots (symbol TEXT, expiry TEXT, ts REAL, spot REAL, payload BLOB,
             PRIMARY KEY (symbol, expiry, ts));

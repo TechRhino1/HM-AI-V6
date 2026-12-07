@@ -29,6 +29,7 @@ from jarvis.application.event_bus import EventBus, GLOBAL_EVENT_BUS
 from jarvis.market.market_context import MarketContextEngine
 from jarvis.market.data_feed import DataFeedEngine
 from jarvis.common.phases import PhaseDone
+from jarvis.data.symbol_registry import volume_decimals
 
 
 def _style_from_comment(comment) -> str:
@@ -53,8 +54,9 @@ def _can_split(volume: float, pct: float, vol_min: float, vol_step: float) -> bo
     """True when a pct partial leaves both legs >= the broker min lot."""
     vol_min = vol_min if isinstance(vol_min, (int, float)) and vol_min > 0 else 0.01
     vol_step = vol_step if isinstance(vol_step, (int, float)) and vol_step > 0 else 0.01
-    close = round(round((volume * pct) / vol_step) * vol_step, 2)
-    return close >= vol_min and round(volume - close, 2) >= vol_min
+    v_dec = volume_decimals(vol_step)
+    close = round(round((volume * pct) / vol_step) * vol_step, v_dec)
+    return close >= vol_min and round(volume - close, v_dec) >= vol_min
 
 
 def _decision_first_target(decision, pos_type: str, pos_style: str, open_price: float) -> Optional[float]:
@@ -366,6 +368,7 @@ class PositionMonitorEngine:
         self._initial_sl = {t: v for t, v in self._initial_sl.items() if t in active_tickets}
         self._exit_policy = {t: v for t, v in self._exit_policy.items() if t in active_tickets}
         self._be_locked = {t for t in self._be_locked if t in active_tickets}
+        self._no_ctx_warned = {t for t in self._no_ctx_warned if t in active_tickets}
         self._lowest_adverse_price = {t: v for t, v in self._lowest_adverse_price.items() if t in active_tickets}
         self._position_milestones = {t: v for t, v in self._position_milestones.items() if t in active_tickets}
         self._manual_trade_modes = {t: m for t, m in self._manual_trade_modes.items() if t in active_tickets}
@@ -1022,7 +1025,12 @@ class PositionMonitorEngine:
 
                 if cancel_reason:
                     logger.info(f"⏳ Auto-cancelling pending limit order #{ticket} ({sym} {otype}): {cancel_reason}")
-                    self.mt5_client.cancel_pending_order(ticket)
+                    cancel_res = self.mt5_client.cancel_pending_order(ticket)
+                    if cancel_res and cancel_res.get("status") in ("CANCELLED", "SUCCESS", True) and getattr(self, "event_bus", None):
+                        try:
+                            self.event_bus.publish("PENDING_ORDER_CANCELLED", {"ticket": ticket, "symbol": sym, "reason": cancel_reason})
+                        except Exception:
+                            pass
 
             for old_t in list(self._pending_best_gap):
                 if old_t not in active_tickets:
@@ -1084,7 +1092,8 @@ class PositionMonitorEngine:
         self._bar_peak_at[pos.ticket] = now
         try:
             import pandas as pd
-            opened = pd.Timestamp(pos.open_time, tz="UTC")
+            opened = pd.Timestamp(pos.open_time)
+            opened = opened.tz_localize("UTC") if opened.tzinfo is None else opened.tz_convert("UTC")
             minutes = int(max(2, min(1440, (pd.Timestamp.now(tz="UTC") - opened).total_seconds() // 60 + 2)))
             df = self.data_feed.fetch_rates(symbol, timeframe="M1", num_bars=minutes, include_current_bar=True)
             if df is None or len(df) == 0 or "high" not in df or "low" not in df:
@@ -1397,8 +1406,8 @@ class PositionMonitorEngine:
                 # Pure manual override: telemetry computed, but no auto-modifications
                 pass
             else:
-                missing_sl = (pos.sl == 0 or pos.sl < 0.0001)
-                missing_tp = (pos.tp == 0 or pos.tp < 0.0001) and (missing_sl or effective_manual_mode != "PROTECT_ONLY")
+                missing_sl = (pos.sl <= 0 or pos.sl < 0.0001)
+                missing_tp = (pos.tp <= 0 or pos.tp < 0.0001) and (missing_sl or effective_manual_mode != "PROTECT_ONLY")
                 dangerously_wide_sl = False
 
                 if not missing_sl:
@@ -1432,13 +1441,14 @@ class PositionMonitorEngine:
                     if manual_modified and (target_sl != pos.sl or target_tp != pos.tp):
                         now_ts = time.time()
                         last_mod = self._last_modify_time.get(pos.ticket, 0.0)
-                        if (now_ts - last_mod) >= 2.0 or missing_sl or missing_tp:
+                        if ((now_ts - last_mod) >= 2.0 or missing_sl or missing_tp) and self._modify_allowed(pos.ticket):
                             logger.info(
                                 f"🎯 MASTER TRADER AI: Auto-placed SL/TP on Manual Trade #{pos.ticket} "
                                 f"({pos.symbol} {pos.type}) -> SL: {pos.sl:.{digits}f}→{target_sl:.{digits}f} | "
                                 f"TP: {pos.tp:.{digits}f}→{target_tp:.{digits}f} | Reason: {ai_reason}"
                             )
                             res = self.mt5_client.modify_position(ticket=pos.ticket, sl=target_sl, tp=target_tp)
+                            self._note_modify_result(pos.ticket, res)
                             if res and res.get("status") in ("MODIFIED", "SUCCESS", True):
                                 pos.sl = target_sl
                                 pos.tp = target_tp
@@ -1514,12 +1524,15 @@ class PositionMonitorEngine:
                     vol_min = 0.01
                 if not isinstance(vol_step, (int, float)) or vol_step <= 0:
                     vol_step = 0.01
-                close_volume = round(round((pos.volume * target_pct) / vol_step) * vol_step, 2)
-                remaining_volume = round(pos.volume - close_volume, 2)
+                v_dec = volume_decimals(vol_step)
+                close_volume = round(round((pos.volume * target_pct) / vol_step) * vol_step, v_dec)
+                remaining_volume = round(pos.volume - close_volume, v_dec)
                 if close_volume >= vol_min and remaining_volume >= vol_min:
                     p_res = self.mt5_client.close_position(pos.ticket, volume=close_volume)
                     if p_res and p_res.get("status") in ("PARTIALLY_CLOSED", "CLOSED"):
                         self._partially_closed_tickets.add(pos.ticket)
+                        if p_res.get("status") == "PARTIALLY_CLOSED":
+                            pos.volume = remaining_volume
                         # CRITICAL FIX: Do NOT set self._be_locked here!
                         # Locking full breakeven (+buffer) immediately upon partial take chokes 40% of runners on minor pullbacks.
                         # Instead, de-risk the remaining runner by moving SL to -0.25R cushion (75% risk reduction).
@@ -1570,8 +1583,8 @@ class PositionMonitorEngine:
                         f"🛡️ ADVERSARIAL ORDER FLOW SHIELD: Closing underwater/flat #{pos.ticket} ({pos.symbol} {pos.type}) "
                         f"to prevent full stop-out."
                     )
-                    self._execute_exit(pos, reason="ADVERSARIAL_ORDER_FLOW_SHIELD")
-                    return
+                    if self._execute_exit(pos, reason="ADVERSARIAL_ORDER_FLOW_SHIELD"):
+                        return
                 elif shield_action is not None and isinstance(shield_action, (int, float)):
                     shield_sl = float(shield_action)
                     if pos.type == "BUY" and shield_sl > new_sl and shield_sl < c_price:
@@ -1738,11 +1751,15 @@ class PositionMonitorEngine:
                 _spec = self.mt5_client.get_symbol_trading_spec(pos.symbol) if hasattr(self.mt5_client, "get_symbol_trading_spec") else {}
                 _vmin = float((_spec or {}).get("volume_min", 0.01) or 0.01) if isinstance(_spec, dict) else 0.01
                 _vstep = float((_spec or {}).get("volume_step", 0.01) or 0.01) if isinstance(_spec, dict) else 0.01
-                _close = round(int(pos.volume * exit_dec.partial_close_pct / _vstep + 1e-9) * _vstep, 8)
-                if _close >= _vmin and pos.volume - _close >= _vmin - 1e-9:
+                _v_dec = volume_decimals(_vstep)
+                _close = round(int(pos.volume * exit_dec.partial_close_pct / _vstep + 1e-9) * _vstep, _v_dec)
+                _rem = round(pos.volume - _close, _v_dec)
+                if _close >= _vmin and _rem >= _vmin - 1e-9:
                     _res = self.mt5_client.close_position(pos.ticket, volume=_close)
                     if _res and _res.get("status") in ("PARTIALLY_CLOSED", "CLOSED"):
                         self._partially_closed_tickets.add(pos.ticket)
+                        if _res.get("status") == "PARTIALLY_CLOSED":
+                            pos.volume = _rem
                         actions.append(f"LOCK_PARTIAL_CLOSED_{_close}")
             else:
                 # evaluate_exit signals *that* a partial is due; the actual lot
@@ -1840,7 +1857,8 @@ class PositionMonitorEngine:
                 last_bar_close = 0.0
                 try:
                     now_mono = time.monotonic()
-                    cached_entry = self._m5_bar_cache.get(canon_sym)
+                    with self._ctx_lock:
+                        cached_entry = self._m5_bar_cache.get(canon_sym)
                     if cached_entry and (now_mono - cached_entry[0] < 15.0):
                         _, last_bar_open, last_bar_close = cached_entry
                     elif self.data_feed:
@@ -1849,7 +1867,11 @@ class PositionMonitorEngine:
                                 and "SYNTHETIC" not in str(df_m5.attrs.get("data_source", ""))):
                             last_bar_open = float(df_m5["open"].iloc[-1])
                             last_bar_close = float(df_m5["close"].iloc[-1])
-                            self._m5_bar_cache[canon_sym] = (now_mono, last_bar_open, last_bar_close)
+                            with self._ctx_lock:
+                                if len(self._m5_bar_cache) >= 256:
+                                    oldest_k = min(self._m5_bar_cache, key=lambda k: self._m5_bar_cache[k][0])
+                                    self._m5_bar_cache.pop(oldest_k, None)
+                                self._m5_bar_cache[canon_sym] = (now_mono, last_bar_open, last_bar_close)
                 except Exception:
                     pass
 
@@ -2063,21 +2085,21 @@ class PositionMonitorEngine:
                 pass
             # Day: 14 hours (full session) max hold without progress (R < 0.10R) -> Close position
             elif style in ("DAY_TRADING", "DAY", "INTRADAY") and open_dur_sec >= 50400.0 and current_r < 0.10:
-                self._execute_exit(pos, reason="DAY_STAGNATION")
-                return
+                if self._execute_exit(pos, reason="DAY_STAGNATION"):
+                    return
 
             # Swing: 48 hours max hold in compression -> Close position
             elif style == "SWING" and open_dur_sec >= 172800.0:
                 is_comp = (
-                    getattr(ctx.volatility, "state", "").upper() == "COMPRESSION"
+                    (getattr(ctx.volatility, "state", None) or "").upper() == "COMPRESSION"
                     or (regime and hasattr(regime, "primary_regime") and regime.primary_regime in (
                         MarketRegime.COMPRESSION, MarketRegime.CONSOLIDATION, MarketRegime.LOW_VOLATILITY, MarketRegime.RANGE
                     ))
                     or getattr(ctx.momentum, "adx", 0.0) < 18.0
                 )
                 if is_comp:
-                    self._execute_exit(pos, reason="SWING_COMPRESSION_STAGNATION")
-                    return
+                    if self._execute_exit(pos, reason="SWING_COMPRESSION_STAGNATION"):
+                        return
 
             # Fallback Regime-Adaptive Time-Decay Stale Trade Exit
             try:
@@ -2099,8 +2121,8 @@ class PositionMonitorEngine:
                         trend_score = getattr(ctx.momentum, "trend_score", 0.0)
                         profit_ratio = abs(pos.profit / (balance + 1e-9))
                         if profit_ratio < 0.005 and abs(trend_score) < 20.0:
-                            self._execute_exit(pos, reason=f"REGIME_TIME_DECAY_{r_name}")
-                            return
+                            if self._execute_exit(pos, reason=f"REGIME_TIME_DECAY_{r_name}"):
+                                return
                         elif profit_ratio >= 0.005:
                             # Protect a stale-but-profitable trade with a breakeven floor
                             be_buffer = policy.buffer_distance(risk_dist)
@@ -2223,7 +2245,7 @@ class PositionMonitorEngine:
             pass
         elif sl_changed or tp_changed:
             new_sl = round(new_sl, digits)
-            new_tp = round(new_tp, digits)
+            new_tp = round(new_tp, digits) if tp_changed else pos.tp
             # Loosen-proof: an earlier step this tick (news/weekend floor, brake) may have
             # moved the broker stop; never send anything looser than the broker's latest SL.
             new_sl = self._one_way_vs_broker(pos, new_sl, digits)
@@ -2550,48 +2572,6 @@ class PositionMonitorEngine:
         rr = abs(target_tp - entry) / max(risk_dist, 1e-6)
         reason = f"MASTER_TRADER_AI(SL={final_sl}, TP={target_tp}, R:R={rr:.1f})"
         return final_sl, target_tp, reason
-
-    def _handle_manual_sl(
-        self,
-        pos: PositionSnapshot,
-        c_price: float,
-        atr: float,
-        current_sl: float,
-    ):
-        """Auto-set emergency SL for manual trades without one, or with dangerously wide SL."""
-        action = None
-
-        if pos.type == "BUY":
-            if pos.sl == 0 or pos.sl < 0.0001:
-                # No SL at all — set emergency at 2× ATR below entry
-                new_sl = pos.open_price - (atr * EMERGENCY_SL_ATR_MULT)
-                action = f"MANUAL_EMERGENCY_SL@{new_sl:.4f}"
-                logger.warning(f"🛑 Manual trade #{pos.ticket} has NO SL! Auto-setting emergency SL @ {new_sl:.4f}")
-                return new_sl, action
-            sl_distance = pos.open_price - pos.sl
-            if sl_distance > (atr * DANGEROUS_SL_ATR_MULT):
-                # SL too wide — tighten to 2× ATR
-                new_sl = pos.open_price - (atr * EMERGENCY_SL_ATR_MULT)
-                if new_sl > current_sl:
-                    action = f"MANUAL_TIGHTEN_SL@{new_sl:.4f}"
-                    logger.warning(f"⚠️ Manual trade #{pos.ticket} SL too wide ({sl_distance:.2f} > {atr*DANGEROUS_SL_ATR_MULT:.2f}). Tightening to {new_sl:.4f}")
-                    return new_sl, action
-
-        elif pos.type == "SELL":
-            if pos.sl == 0 or pos.sl < 0.0001:
-                new_sl = pos.open_price + (atr * EMERGENCY_SL_ATR_MULT)
-                action = f"MANUAL_EMERGENCY_SL@{new_sl:.4f}"
-                logger.warning(f"🛑 Manual trade #{pos.ticket} has NO SL! Auto-setting emergency SL @ {new_sl:.4f}")
-                return new_sl, action
-            sl_distance = pos.sl - pos.open_price
-            if sl_distance > (atr * DANGEROUS_SL_ATR_MULT):
-                new_sl = pos.open_price + (atr * EMERGENCY_SL_ATR_MULT)
-                if new_sl == 0 or new_sl < current_sl:
-                    action = f"MANUAL_TIGHTEN_SL@{new_sl:.4f}"
-                    logger.warning(f"⚠️ Manual trade #{pos.ticket} SL too wide. Tightening to {new_sl:.4f}")
-                    return new_sl, action
-
-        return current_sl, None
 
     # ─── Regime Invalidation ────────────────────────────────────────────────────
 
@@ -3007,14 +2987,16 @@ class PositionMonitorEngine:
             if c_price <= pos.open_price:
                 return current_sl
             be = pos.open_price + (atr * 0.05)
-            return min(c_price - (atr * 0.1), max(be, current_sl))
+            cand = min(c_price - (atr * 0.1), max(be, current_sl))
+            return max(cand, current_sl) if current_sl > 0 else cand
         else:
             # If trade is underwater, setting SL to entry-buffer places SL below current price!
             if c_price >= pos.open_price:
                 return current_sl
             be = pos.open_price - (atr * 0.05)
             target = min(be, current_sl) if current_sl > 0 else be
-            return max(c_price + (atr * 0.1), target)
+            cand = max(c_price + (atr * 0.1), target)
+            return min(cand, current_sl) if current_sl > 0 else cand
 
     # ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -3190,6 +3172,9 @@ class PositionMonitorEngine:
                 base, mtf_data, current_spread_pips=spread_pips, trade_style=style
             )
             with self._ctx_lock:
+                if len(self._ctx_cache) >= 256:
+                    oldest_k = min(self._ctx_cache, key=lambda k: self._ctx_cache[k][1])
+                    self._ctx_cache.pop(oldest_k, None)
                 self._ctx_cache[canon] = (ctx, now)
                 self._ctx_cache[symbol] = (ctx, now)
             self.__dict__.setdefault("_ctx_fail_warned", set()).discard(canon)

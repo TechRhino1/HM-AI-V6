@@ -102,7 +102,7 @@ class TrackedRLock:
 
     def release(self) -> None:
         with self._book:
-            if self._depth > 0:
+            if self._lock._is_owned() and self._depth > 0:
                 self._depth -= 1
                 if self._depth == 0:
                     self._owner_ident = None
@@ -142,3 +142,15 @@ class TrackedRLock:
                 "depth": self._depth,
                 "name": self.name,
             }
+
+
+#: The one lock every MetaTrader5 call in this process must hold (the bindings are not
+#: thread-safe). MT5Client._shared_lock is this object; modules that cannot import the
+#: client without a cycle use it directly or through locked().
+SHARED = TrackedRLock("mt5_shared", default_wait_sec=DEFAULT_WAIT_SEC)
+
+
+def locked(fn, *args, **kwargs):
+    """Call a MetaTrader5 function under SHARED."""
+    with SHARED:
+        return fn(*args, **kwargs)

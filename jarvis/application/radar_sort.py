@@ -36,12 +36,12 @@ def radar_sort_key(item: Dict[str, Any]) -> Tuple[int, int, float, Any, Any]:
         conv = 3
     elif "WAIT" in act:
         conv = 2
-    elif "NO TRADE" in act or "INVALID" in act:
+    elif "NO TRADE" in act or "NO_TRADE" in act or "INVALID" in act:
         conv = 1
     else:
         conv = 0
     dyn_prio = float(item.get("dynamic_priority_score", 0.0) or 0.0)
     util = dyn_prio if dyn_prio > 0.0 else float(item.get("utility_score", 0.0) or 0.0)
-    prob = item.get("win_prob", 0) or item.get("score", 0) or 0
-    ev = item.get("ev", 0) or 0
+    prob = float(item.get("win_prob", 0) or item.get("score", 0) or 0)
+    ev = float(item.get("ev", 0) or 0)
     return (is_open, conv, util, prob, ev)

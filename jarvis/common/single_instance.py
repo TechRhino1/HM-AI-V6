@@ -14,7 +14,10 @@ class AlreadyRunningError(RuntimeError):
     pass
 
 
-def acquire_engine_lock(mode: str, lock_dir: str = "data") -> None:
+def acquire_engine_lock(mode: str, lock_dir: str = None) -> None:
+    if lock_dir is None:
+        from jarvis.config.paths import DATA_DIR
+        lock_dir = DATA_DIR
     os.makedirs(lock_dir, exist_ok=True)
     path = os.path.join(lock_dir, f".engine_{mode}.lock")
     fh = open(path, "a+")

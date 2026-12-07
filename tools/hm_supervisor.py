@@ -22,6 +22,9 @@ from urllib import error as urllib_error
 from urllib import request as urllib_request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+from jarvis.common.envfile import load_env
 LONG_RUN_S = 600  # a run this long counts as healthy and resets the backoff
 STARTUP_GRACE_S = 300.0
 PROBE_EVERY_S = 30.0
@@ -48,9 +51,10 @@ def fetch_health(url: str):
             return json.loads(resp.read().decode("utf-8"))
     except urllib_error.HTTPError as exc:
         try:
-            return json.loads(exc.read().decode("utf-8"))
+            body = json.loads(exc.read().decode("utf-8"))
+            return body if isinstance(body, dict) and body else None
         except Exception:
-            return {}
+            return None
     except Exception:
         return None
 
@@ -85,12 +89,20 @@ def run_with_probe(cmd, cwd, url, fetch=fetch_health, sleep=time.sleep, clock=ti
             try:
                 proc.wait(timeout=30)
             except Exception:
+                if sys.platform == "win32" and getattr(proc, "pid", None):
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                        check=False,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
                 proc.kill()
             return SimpleNamespace(returncode=HUNG_EXIT)
     return SimpleNamespace(returncode=proc.returncode)
 
 
 def supervise(argv, run=None, sleep=time.sleep, clock=time.monotonic) -> int:
+    load_env()
     url = health_url(argv)
     if run is None:
         def run(cmd, cwd):

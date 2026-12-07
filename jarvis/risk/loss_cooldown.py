@@ -15,8 +15,9 @@ class LossCooldownManager:
     _PERSISTED = ("cooldown_expiry_global", "cooldown_expiry_by_symbol", "consecutive_losses",
                   "consecutive_losses_by_symbol", "consecutive_wins")
 
-    def __init__(self, drawdown_guard=None, state_path: Optional[str] = None):
+    def __init__(self, drawdown_guard=None, state_path: Optional[str] = None, clock=None, execution_mode: Optional[str] = None):
         self._state_path = state_path
+        self.execution_mode = execution_mode
         self.consecutive_losses = 0
         self.consecutive_wins = 0
         self.consecutive_losses_by_symbol: Dict[str, int] = {}
@@ -41,8 +42,15 @@ class LossCooldownManager:
         # daily loss never halted anything. RiskEngine passes its own guard.
         self.drawdown_guard = drawdown_guard
         # Injectable clock for backtest (bar time) vs live (wall time)
-        self._clock = None
+        self._clock = clock
         self._load_state()
+
+    def _now_ts(self) -> float:
+        import time
+        if callable(self._clock):
+            val = self._clock()
+            return float(val.timestamp()) if hasattr(val, "timestamp") else float(val)
+        return time.time()
 
     # ── Persistence (2026-11-27): a restart used to clear the 15/30-min loss-streak cooldowns ──
     def _load_state(self) -> None:
@@ -127,25 +135,27 @@ class LossCooldownManager:
                 return
             self.consecutive_losses += 1
             self.consecutive_wins = 0
+            now_ts = self._now_ts()
             if sym_key:
                 cur_sym_losses = self.consecutive_losses_by_symbol.get(sym_key, 0) + 1
                 self.consecutive_losses_by_symbol[sym_key] = cur_sym_losses
-                if cur_sym_losses == 3:
-                    self.cooldown_expiry_by_symbol[sym_key] = time.time() + 900.0  # 15 minutes cooldown
+                if 3 <= cur_sym_losses < 5:
+                    self.cooldown_expiry_by_symbol[sym_key] = now_ts + 900.0  # 15 minutes cooldown
                     self.cooldown_bars_by_symbol[sym_key] = 2
-                    logger.info(f"LossCooldownManager: 3 consecutive losses for {sym_key}. Pausing {sym_key} for 15 minutes / 2 bars.")
+                    logger.info(f"LossCooldownManager: {cur_sym_losses} consecutive losses for {sym_key}. Pausing {sym_key} for 15 minutes / 2 bars.")
                 elif cur_sym_losses >= 5:
-                    self.cooldown_expiry_by_symbol[sym_key] = time.time() + 1800.0  # 30 minutes cooldown
+                    self.cooldown_expiry_by_symbol[sym_key] = now_ts + 1800.0  # 30 minutes cooldown
                     self.cooldown_bars_by_symbol[sym_key] = 4
                     logger.info(f"LossCooldownManager: 5 consecutive losses for {sym_key}. Pausing {sym_key} for 30 minutes / 4 bars.")
             
         # Backtest bar tracking (only applies when tick_bar is actively called)
-        if self.consecutive_losses == 3:
+        now_ts = self._now_ts()
+        if 3 <= self.consecutive_losses < 5 and not is_win:
             self.cooldown_bars_remaining = 2
-            self.cooldown_expiry_global = time.time() + 900.0
-        elif self.consecutive_losses >= 5:
+            self.cooldown_expiry_global = now_ts + 900.0
+        elif self.consecutive_losses >= 5 and not is_win:
             self.cooldown_bars_remaining = 4
-            self.cooldown_expiry_global = time.time() + 1800.0
+            self.cooldown_expiry_global = now_ts + 1800.0
 
     def should_skip_trade(self, symbol: str = "") -> Tuple[bool, str]:
         """Check if we should skip the next trade.
@@ -162,9 +172,10 @@ class LossCooldownManager:
             except Exception:
                 pass
 
+        now_ts = self._now_ts()
         live = not is_offline()
         if live:
-            today = datetime.now(timezone.utc).date().isoformat()
+            today = datetime.fromtimestamp(now_ts, tz=timezone.utc).date().isoformat()
             if self.current_date != today:
                 self._start_day(today)
 
@@ -172,8 +183,8 @@ class LossCooldownManager:
         # tick_bar() outside the backtester; the old bar counter never reached
         # zero and silently blocked every symbol until process restart.
         if live:
-            if self.cooldown_expiry_global > time.time():
-                remaining_sec = int(self.cooldown_expiry_global - time.time())
+            if self.cooldown_expiry_global > now_ts:
+                remaining_sec = int(self.cooldown_expiry_global - now_ts)
                 return True, f"Cooldown active: {remaining_sec}s remaining."
             self.cooldown_bars_remaining = 0
         elif self.cooldown_bars_remaining > 0:
@@ -183,14 +194,14 @@ class LossCooldownManager:
         # In offline/backtest mode, time.time() does not advance with historical bars,
         # so we MUST use bar-based cooldown (2-4 bars). In live trading, use 15-30m wall clock.
         if sym_key:
-            if is_offline():
+            if not live:
                 bars_left = self.cooldown_bars_by_symbol.get(sym_key, 0)
                 if bars_left > 0:
                     return True, f"Symbol {sym_key} loss cooldown active ({bars_left} bars remaining)."
             else:
                 expiry = self.cooldown_expiry_by_symbol.get(sym_key, 0.0)
-                if time.time() < expiry:
-                    remaining_sec = int(expiry - time.time())
+                if now_ts < expiry:
+                    remaining_sec = int(expiry - now_ts)
                     return True, f"Symbol {sym_key} loss cooldown active ({remaining_sec}s remaining)."
         
         # 2. Daily Drawdown safe guard (Max 4% daily drawdown)
@@ -313,7 +324,7 @@ class LossCooldownManager:
         if is_offline():
             return
         try:
-            pnl, n, by_sym = closed_today_from_history(day)
+            pnl, n, by_sym = closed_today_from_history(day, execution_mode=getattr(self, "execution_mode", None))
         except Exception as exc:  # noqa: BLE001 - an unreadable history keeps today's in-memory zero
             logger.warning("LossCooldownManager: could not rebuild %s from trade history (%s)", day, exc)
             return
@@ -333,7 +344,7 @@ class LossCooldownManager:
         logger.info(f"LossCooldownManager: Daily counters reset for {current_date}")
 
 
-def closed_today_from_history(day: str):
+def closed_today_from_history(day: str, execution_mode: Optional[str] = None):
     """(net P&L, trade count, {symbol: count}) of real (non-paper) trades closed on UTC `day`,
     read-only from executed_trades."""
     import sqlite3
@@ -342,10 +353,16 @@ def closed_today_from_history(day: str):
     nxt = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
     con = sqlite3.connect(f"file:{resolve_db_path('jarvis_history.db')}?mode=ro", uri=True)
     try:
-        rows = con.execute(
-            "SELECT symbol, realized_pnl FROM executed_trades WHERE realized_pnl IS NOT NULL "
-            "AND closed_at >= ? AND closed_at < ? AND COALESCE(execution_mode, '') != 'paper'",
-            (day, nxt)).fetchall()
+        if execution_mode:
+            rows = con.execute(
+                "SELECT symbol, realized_pnl FROM executed_trades WHERE realized_pnl IS NOT NULL "
+                "AND closed_at >= ? AND closed_at < ? AND lower(COALESCE(execution_mode, 'demo')) = ?",
+                (day, nxt, str(execution_mode).lower().strip())).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT symbol, realized_pnl FROM executed_trades WHERE realized_pnl IS NOT NULL "
+                "AND closed_at >= ? AND closed_at < ? AND COALESCE(execution_mode, '') != 'paper'",
+                (day, nxt)).fetchall()
     finally:
         con.close()
     by_sym: Dict[str, int] = {}

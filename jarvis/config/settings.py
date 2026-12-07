@@ -2,6 +2,7 @@
 import os
 import json
 import logging
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
@@ -622,6 +623,7 @@ def persist_allowed_symbols(symbols: List[str]) -> bool:
     return True
 
 
+_SETTINGS_LOCK = threading.RLock()
 _OVERRIDES_SEEN: Dict[str, Any] = {"mtime": None}
 
 
@@ -641,79 +643,81 @@ def reload_deployment_overrides() -> bool:
     """Re-read gates.deployment_overrides and trading.exit_cells when config/settings.json changed
     on disk, so an override or an approved per-cell exit applies without a restart. Audited; True
     when either changed. A half-written or invalid file keeps what is already loaded."""
-    try:
-        mt = os.path.getmtime(_LIVE_SETTINGS_PATH)
-    except OSError:
-        return False
-    if _OVERRIDES_SEEN["mtime"] is None or mt == _OVERRIDES_SEEN["mtime"]:
-        _OVERRIDES_SEEN["mtime"] = _OVERRIDES_SEEN["mtime"] or mt
-        return False
-    _OVERRIDES_SEEN["mtime"] = mt
-    try:
-        with open(_LIVE_SETTINGS_PATH, "r", encoding="utf-8") as f:
-            doc = json.load(f)
-        new = (doc.get("gates") or {}).get("deployment_overrides", [])
-        cells = (doc.get("trading") or {}).get("exit_cells", {})
-    except (OSError, ValueError, AttributeError):
-        return False
-    changed = False
-    if isinstance(cells, dict):
-        cells = _valid_exit_cells(cells)
-        if cells != dict(SETTINGS.trading.exit_cells or {}):
-            old_cells = dict(SETTINGS.trading.exit_cells or {})
-            SETTINGS.trading.exit_cells = cells
-            changed = True
-            logger.warning("trading.exit_cells reloaded from settings.json: %s", cells)
-            try:
-                from jarvis.learning.model_registry import audit
-                audit("exit_cells_reloaded", old=old_cells, new=cells)
-            except Exception:
-                pass
-    if not isinstance(new, list) or not all(isinstance(o, dict) for o in new):
-        return changed
-    old = list(SETTINGS.gates.deployment_overrides or [])
-    if new == old:
-        return changed
-    SETTINGS.gates.deployment_overrides = new
-    try:
-        from jarvis.learning.model_registry import audit
-        audit("deployment_overrides_reloaded", old=old, new=new)
-    except Exception:
-        pass
-    logger.warning("gates.deployment_overrides reloaded from settings.json: %d override(s)", len(new))
-    return True
+    with _SETTINGS_LOCK:
+        try:
+            mt = os.path.getmtime(_LIVE_SETTINGS_PATH)
+        except OSError:
+            return False
+        if _OVERRIDES_SEEN["mtime"] is None or mt == _OVERRIDES_SEEN["mtime"]:
+            _OVERRIDES_SEEN["mtime"] = _OVERRIDES_SEEN["mtime"] or mt
+            return False
+        _OVERRIDES_SEEN["mtime"] = mt
+        try:
+            with open(_LIVE_SETTINGS_PATH, "r", encoding="utf-8") as f:
+                doc = json.load(f)
+            new = (doc.get("gates") or {}).get("deployment_overrides", [])
+            cells = (doc.get("trading") or {}).get("exit_cells", {})
+        except (OSError, ValueError, AttributeError):
+            return False
+        changed = False
+        if isinstance(cells, dict):
+            cells = _valid_exit_cells(cells)
+            if cells != dict(SETTINGS.trading.exit_cells or {}):
+                old_cells = dict(SETTINGS.trading.exit_cells or {})
+                SETTINGS.trading.exit_cells = cells
+                changed = True
+                logger.warning("trading.exit_cells reloaded from settings.json: %s", cells)
+                try:
+                    from jarvis.learning.model_registry import audit
+                    audit("exit_cells_reloaded", old=old_cells, new=cells)
+                except Exception:
+                    pass
+        if not isinstance(new, list) or not all(isinstance(o, dict) for o in new):
+            return changed
+        old = list(SETTINGS.gates.deployment_overrides or [])
+        if new == old:
+            return changed
+        SETTINGS.gates.deployment_overrides = new
+        try:
+            from jarvis.learning.model_registry import audit
+            audit("deployment_overrides_reloaded", old=old, new=new)
+        except Exception:
+            pass
+        logger.warning("gates.deployment_overrides reloaded from settings.json: %d override(s)", len(new))
+        return True
 
 
 def _persist(section: str, updates: Dict[str, Any], author: str = "dashboard") -> bool:
     """Atomically write <section>.<key> = value for every item of `updates` back to config/settings.json,
     as one governed version (versioned, audited, rollback-able via model_registry "settings")."""
-    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    json_path = os.path.join(base_dir, "config", "settings.json")
-    what = ", ".join(f"{section}.{k}" for k in updates)
-    try:
-        data = {}
-        if os.path.exists(json_path):
-            with open(json_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        if section not in data or not isinstance(data[section], dict):
-            data[section] = {}
-        data[section].update(updates)
+    with _SETTINGS_LOCK:
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        json_path = os.path.join(base_dir, "config", "settings.json")
+        what = ", ".join(f"{section}.{k}" for k in updates)
+        try:
+            data = {}
+            if os.path.exists(json_path):
+                with open(json_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            if section not in data or not isinstance(data[section], dict):
+                data[section] = {}
+            data[section].update(updates)
 
-        # An operator/dashboard action is the approval; parameter bounds still apply.
-        if os.path.normcase(os.path.abspath(json_path)) == _LIVE_SETTINGS_PATH:
-            from jarvis.learning.model_registry import governed_write
-            governed_write("settings", json_path, json.dumps(data, indent=2),
-                           reason=f"persist {what}", author=author, approve=True)
-        else:  # a non-live path (tests/tools): plain atomic write, nothing registered
-            temp_path = json_path + ".tmp"
-            with open(temp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-            os.replace(temp_path, json_path)
-        logger.info(f"💾 SETTINGS: Persisted {what} to {json_path}")
-        return True
-    except Exception as e:
-        logger.error(f"Failed to persist {what} to {json_path}: {e}")
-        return False
+            # An operator/dashboard action is the approval; parameter bounds still apply.
+            if os.path.normcase(os.path.abspath(json_path)) == _LIVE_SETTINGS_PATH:
+                from jarvis.learning.model_registry import governed_write
+                governed_write("settings", json_path, json.dumps(data, indent=2),
+                               reason=f"persist {what}", author=author, approve=True)
+            else:  # a non-live path (tests/tools): plain atomic write, nothing registered
+                temp_path = json_path + ".tmp"
+                with open(temp_path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=2)
+                os.replace(temp_path, json_path)
+            logger.info(f"💾 SETTINGS: Persisted {what} to {json_path}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to persist {what} to {json_path}: {e}")
+            return False
 
 
 def _persist_trading(key: str, value: object) -> bool:

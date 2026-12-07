@@ -45,8 +45,10 @@ def rotate_journals(directory: str, today: datetime, retention_days: int, delete
             continue
         if name.endswith(".jsonl") and day < keep_after:
             before = os.path.getsize(path)
-            with open(path, "rb") as src, gzip.open(path + ".gz", "wb") as dst:
+            tmp_gz = path + ".gz.tmp"
+            with open(path, "rb") as src, gzip.open(tmp_gz, "wb") as dst:
                 shutil.copyfileobj(src, dst)
+            os.replace(tmp_gz, path + ".gz")
             os.remove(path)
             out["compressed"] += 1
             out["freed_bytes"] += before - os.path.getsize(path + ".gz")
@@ -64,14 +66,17 @@ def backup_database(db_path: str, backup_dir: str, today: datetime, keep: int) -
     os.makedirs(backup_dir, exist_ok=True)
     target = os.path.join(backup_dir, f"{base}_{today:%Y%m%d}.db")
     src = sqlite3.connect(db_path, timeout=10.0)
+    src.execute("PRAGMA busy_timeout=5000")
     try:
         check = src.execute("PRAGMA quick_check").fetchone()[0]
         if not os.path.exists(target):
-            dst = sqlite3.connect(target)
+            tmp_target = target + ".tmp"
+            dst = sqlite3.connect(tmp_target)
             try:
                 src.backup(dst)
             finally:
                 dst.close()
+            os.replace(tmp_target, target)
         src.execute("PRAGMA wal_checkpoint(PASSIVE)")
     finally:
         src.close()

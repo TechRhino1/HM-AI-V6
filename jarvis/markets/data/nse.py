@@ -55,9 +55,10 @@ class _Client:
 
     def get_json(self, path: str, ttl: float, referer: str = "/option-chain") -> Tuple[Any, str]:
         """GET `path` from the first host that answers with JSON. Returns (payload, host)."""
-        hit = self._cache.get(path)
-        if hit and time.time() - hit[0] < ttl:
-            return hit[1], hit[2]
+        with self._lock:
+            hit = self._cache.get(path)
+            if hit and time.time() - hit[0] < ttl:
+                return hit[1], hit[2]
         errors = []
         for host in HOSTS:
             for attempt in (0, 1):
@@ -70,7 +71,10 @@ class _Client:
                         errors.append(f"{host} {r.status_code}")
                         break
                     data = r.json()
-                    self._cache[path] = (time.time(), data, host)
+                    with self._lock:
+                        if len(self._cache) >= 256:
+                            self._cache.pop(min(self._cache, key=lambda k: self._cache[k][0]), None)
+                        self._cache[path] = (time.time(), data, host)
                     return data, host
                 except Exception as exc:  # network, TLS, JSON
                     errors.append(f"{host} {type(exc).__name__}")
@@ -81,9 +85,10 @@ class _Client:
     def get_archive(self, path: str, ttl: float = 0) -> Tuple[bytes, str]:
         """GET a report file from the NSE archives. A 404 means the file does not exist (raises NotPublished)."""
         key = "archive:" + path
-        hit = self._cache.get(key)
-        if hit and time.time() - hit[0] < ttl:
-            return hit[1], hit[2]
+        with self._lock:
+            hit = self._cache.get(key)
+            if hit and time.time() - hit[0] < ttl:
+                return hit[1], hit[2]
         errors = []
         for arch, host in ARCHIVE_HOSTS:
             for attempt in (0, 1):
@@ -98,7 +103,10 @@ class _Client:
                         errors.append(f"{arch} {r.status_code}")
                         break
                     if ttl:
-                        self._cache[key] = (time.time(), r.content, arch)
+                        with self._lock:
+                            if len(self._cache) >= 256:
+                                self._cache.pop(min(self._cache, key=lambda k: self._cache[k][0]), None)
+                            self._cache[key] = (time.time(), r.content, arch)
                     return r.content, arch
                 except NotPublished:
                     raise

@@ -19,16 +19,23 @@ class EventBus:
     def subscribe(self, event_type: str, callback: Callable[[Any], Any]) -> None:
         """Subscribe a synchronous callback to an event channel."""
         with self._lock:
-            if event_type not in self._subscribers:
-                self._subscribers[event_type] = []
-            self._subscribers[event_type].append(callback)
+            subs = self._subscribers.setdefault(event_type, [])
+            if callback not in subs:
+                subs.append(callback)
+
+    def unsubscribe(self, event_type: str, callback: Callable[[Any], Any]) -> None:
+        """Remove a synchronous callback from an event channel."""
+        with self._lock:
+            subs = self._subscribers.get(event_type)
+            if subs and callback in subs:
+                subs.remove(callback)
 
     def subscribe_async(self, event_type: str, async_callback: Callable[[Any], Any]) -> None:
         """Subscribe an asynchronous callback to an event channel."""
         with self._lock:
-            if event_type not in self._async_subscribers:
-                self._async_subscribers[event_type] = []
-            self._async_subscribers[event_type].append(async_callback)
+            subs = self._async_subscribers.setdefault(event_type, [])
+            if async_callback not in subs:
+                subs.append(async_callback)
 
     def publish_sync(self, event_type: str, payload: Any) -> None:
         """Synchronously publish an event to all registered sync callbacks."""

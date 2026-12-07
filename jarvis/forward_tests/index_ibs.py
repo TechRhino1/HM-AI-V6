@@ -239,7 +239,8 @@ class IndexIBSForwardTest:
     def _symbol_info(self, sym: str):
         try:
             import MetaTrader5 as mt5
-            return mt5.symbol_info(sym)
+            from jarvis.execution.broker_lock import locked
+            return locked(mt5.symbol_info, sym)
         except Exception:  # noqa: BLE001
             return None
 

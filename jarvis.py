@@ -14,6 +14,7 @@ if BASE_DIR not in sys.path:
 
 from jarvis.common.envfile import load_env
 load_env()  # .env before any module reads the environment
+from jarvis.config.paths import DATA_DIR
 from jarvis.application.orchestrator import JarvisOrchestrator
 from jarvis.api.server import run_web_server
 from jarvis.application.state_manager import GLOBAL_STATE
@@ -22,12 +23,18 @@ import logging
 import logging.handlers
 import signal
 
+_LOG_DIR = os.path.join(DATA_DIR, "logs")
+os.makedirs(_LOG_DIR, exist_ok=True)
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s [%(name)s] %(levelname)s: %(message)s',
     handlers=[
         logging.StreamHandler(),
-        logging.handlers.RotatingFileHandler('jarvis_system.log', maxBytes=10*1024*1024, backupCount=3, encoding='utf-8')
+        logging.handlers.RotatingFileHandler(
+            os.path.join(_LOG_DIR, 'jarvis_system.log'),
+            maxBytes=10 * 1024 * 1024, backupCount=3, encoding='utf-8'
+        )
     ]
 )
 
@@ -39,7 +46,7 @@ def print_status_hud():
     print("=" * 60)
     print(f"STATUS:          {'🟢 OPERATIONAL' if not snap['safe_mode'] else '🟡 SAFE MODE'}")
     print(f"EXECUTION MODE:  {snap['execution_mode']}")
-    print(f"SERVER:          {acc.get('server', 'XMGlobal-MT5')} (#{acc.get('login', 345841337)})")
+    print(f"SERVER:          {acc.get('server', '—')} (#{acc.get('login', '—')})")
     print(f"BALANCE / EQ:    ${acc.get('balance', 10000):,.2f} / ${acc.get('equity', 10000):,.2f}")
     print(f"OPEN POSITIONS:  {snap['positions_count']} trades")
     print("-" * 60)

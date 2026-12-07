@@ -77,11 +77,12 @@ def explain(metric: str, value: Any, context: Optional[Dict[str, Any]] = None, p
     m = (metric or "").strip().lower().replace("-", "_").replace(" ", "_")
     m = ALIASES.get(m, m)
     definition = DEFINITIONS.get(m)
-    sym = str((context or {}).get("symbol") or "").upper()
+    sym = "".join(ch for ch in str((context or {}).get("symbol") or "").upper() if ch.isalnum() or ch in "._:^-")[:24]
+    val_clean = str(value).replace("\r", " ").replace("\n", " ").strip()[:60]
     key = (m, _bucket(value), sym)
     with _lock:
         if key in _cache:
-            return _cache[key]
+            return {**_cache[key], "value": value}
     try:
         fv: Optional[float] = float(value)
     except (TypeError, ValueError):
@@ -90,7 +91,7 @@ def explain(metric: str, value: Any, context: Optional[Dict[str, Any]] = None, p
     p = provider or client.get_provider()
     if p and definition:
         try:
-            prompt = (f"Metric: {m}\nDefinition: {definition}\nValue: {value}" + (f"\nSymbol: {sym}" if sym else "") +
+            prompt = (f"Metric: {m}\nDefinition: {definition}\nValue: {val_clean}" + (f"\nSymbol: {sym}" if sym else "") +
                       "\nIn exactly two plain-English sentences, say what this value means for a trader. Use only the value given; add no other numbers; give no trade advice.")
             res = p.chat([p.user(prompt)], [], "You explain market metrics briefly and accurately.", effort="low")
             if res.text and res.stop_reason != "refusal":

@@ -126,10 +126,12 @@ CANONICAL_SYNONYMS: Dict[str, str] = {
     "OIL": "WTI",
 }
 
+_CACHE_LOCK = threading.Lock()
+_FAILED_TTL_SEC = 300.0
 # cache: canonical -> broker name confirmed to exist
 _CACHE: Dict[str, str] = {}
-# cache: canonical -> False when nothing resolved (avoid rescanning)
-_FAILED: Dict[str, bool] = {}
+# cache: canonical -> timestamp when resolution failed (expires after TTL)
+_FAILED: Dict[str, Any] = {}
 
 
 def _mt5():
@@ -421,8 +423,9 @@ def reset_cache() -> None:
     another, and `_TERMINAL_READY` would suppress re-initialization.
     """
     global _TERMINAL_READY, _LAST_INIT_ATTEMPT, _NO_TERMINAL_WARNED
-    _CACHE.clear()
-    _FAILED.clear()
+    with _CACHE_LOCK:
+        _CACHE.clear()
+        _FAILED.clear()
     _TERMINAL_READY = False
     _LAST_INIT_ATTEMPT = 0.0
     _NO_TERMINAL_WARNED = False
@@ -465,10 +468,15 @@ def resolve_broker_symbol(symbol: str, verbose: bool = False, mt5_module=None) -
     sym = str(symbol or "").upper()
     if not sym:
         return None
-    if sym in _CACHE:
-        return _CACHE[sym]
-    if _FAILED.get(sym):
-        return None
+    if mt5_module is None:
+        with _CACHE_LOCK:
+            if sym in _CACHE:
+                return _CACHE[sym]
+            _fail = _FAILED.get(sym)
+            if _fail:
+                if not isinstance(_fail, (int, float)) or isinstance(_fail, bool) or (time.time() - float(_fail)) < _FAILED_TTL_SEC:
+                    return None
+                _FAILED.pop(sym, None)
 
     # An uninitialized terminal makes every probe fail, and a failed probe is
     # indistinguishable from "this broker has no such symbol". Ask for the
@@ -488,7 +496,9 @@ def resolve_broker_symbol(symbol: str, verbose: bool = False, mt5_module=None) -
     # Pass 1: find candidate with active trading enabled (trade_mode > 0)
     for cand in candidates:
         if probe_symbol(cand, mt5_module=mt5_module, require_tradable=True):
-            _CACHE[sym] = cand
+            if mt5_module is None:
+                with _CACHE_LOCK:
+                    _CACHE[sym] = cand
             if verbose and cand != sym:
                 print(f"  [broker-symbol] {sym} -> {cand}")
             return cand
@@ -496,25 +506,21 @@ def resolve_broker_symbol(symbol: str, verbose: bool = False, mt5_module=None) -
     # Pass 2: fallback if trade_mode is not enforced (e.g. test mock or weekend)
     for cand in candidates:
         if probe_symbol(cand, mt5_module=mt5_module, require_tradable=False):
-            _CACHE[sym] = cand
+            if mt5_module is None:
+                with _CACHE_LOCK:
+                    _CACHE[sym] = cand
             if verbose and cand != sym:
                 print(f"  [broker-symbol] {sym} -> {cand}")
             return cand
 
-    # Nothing configured worked: try a fuzzy scan of the broker's own list.
-    # PREFIX ONLY, and logged loudly. A bare substring scan resolved COPPER to
-    # `SouthernCopper` -- Southern Copper Corp, an EQUITY -- and handed it back
-    # as the copper commodity. Nothing downstream could tell: the frame was
-    # stamped LIVE_MT5 and the freshness gate certified it FRESH, so the
-    # platform would have analysed (and could have traded) the wrong instrument
-    # with a clean bill of health. A wrong instrument that looks healthy is far
-    # worse than an unresolved symbol, which callers already handle.
     try:
         mt5 = mt5_module or _mt5()
         for info in (mt5.symbols_get() or []):
             n = str(info.name)
             if len(sym) >= 3 and n.upper().startswith(sym) and probe_symbol(n, mt5_module=mt5_module):
-                _CACHE[sym] = n
+                if mt5_module is None:
+                    with _CACHE_LOCK:
+                        _CACHE[sym] = n
                 logger.warning(
                     "Fuzzy broker-symbol match %s -> %s (not in BROKER_ALIASES). "
                     "Confirm this is the intended instrument; if it is, add it to "
@@ -527,7 +533,9 @@ def resolve_broker_symbol(symbol: str, verbose: bool = False, mt5_module=None) -
     except Exception as e:
         logger.warning("Fuzzy broker-symbol scan failed for %s: %s", sym, e)
 
-    _FAILED[sym] = True
+    if mt5_module is None:
+        with _CACHE_LOCK:
+            _FAILED[sym] = time.time()
     if verbose:
         print(f"  [broker-symbol] {sym} -> NOT AVAILABLE at this broker")
     return None

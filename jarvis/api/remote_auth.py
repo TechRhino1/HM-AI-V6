@@ -11,6 +11,7 @@ import hashlib
 import secrets
 import logging
 import sqlite3
+import threading
 from jarvis.config.paths import resolve_db_path, ensure_data_dir
 try:
     import bcrypt
@@ -51,6 +52,10 @@ def _get_or_create_secret_key() -> str:
     try:
         with open(key_file, "w", encoding="utf-8") as f:
             f.write(new_key)
+        try:
+            os.chmod(key_file, 0o600)
+        except OSError:
+            pass
     except Exception as e:
         logger.warning(f"Could not write persistent secret key file: {e}")
     return new_key
@@ -86,6 +91,10 @@ def _resolve_admin_password() -> str:
     try:
         with open(pass_file, "w", encoding="utf-8") as f:
             f.write(new_pass)
+        try:
+            os.chmod(pass_file, 0o600)
+        except OSError:
+            pass
     except Exception as e:
         logger.warning(f"Could not persist generated admin password: {e}")
     return new_pass
@@ -137,6 +146,7 @@ class RemoteAuthEngine:
     # In-memory user database with salted hashes and roles
     _users: ClassVar[Dict[str, Dict[str, Any]]] = {}
     _synced_admin_pass: ClassVar[Optional[str]] = None
+    _lock: ClassVar[threading.RLock] = threading.RLock()
 
     @classmethod
     def is_local_client(cls, client_ip: str) -> bool:
@@ -155,41 +165,44 @@ class RemoteAuthEngine:
         return ip in ("127.0.0.1", "::1", "localhost") or ip.startswith("192.168.") or ip.startswith("10.") or ip.startswith("172.16.")
 
     @classmethod
-    def check_rate_limit(cls, identifier: str, client_ip: str = "") -> Tuple[bool, int]:
+    def check_rate_limit(cls, identifier: str, client_ip: str = "", force_remote: bool = False) -> Tuple[bool, int]:
         """
         Checks if identifier (IP or username) is currently locked out.
         Returns (is_allowed, seconds_remaining).
         """
-        now = time.time()
-        key = (identifier or "client").strip().lower()
-        attempts = cls._failed_attempts.get(key, [])
-        # Retain attempts within last 300 seconds (5 mins)
-        attempts = [t for t in attempts if (now - t) < 300.0]
-        cls._failed_attempts[key] = attempts
+        with cls._lock:
+            now = time.time()
+            key = (identifier or "client").strip().lower()
+            attempts = cls._failed_attempts.get(key, [])
+            # Retain attempts within last 300 seconds (5 mins)
+            attempts = [t for t in attempts if (now - t) < 300.0]
+            cls._failed_attempts[key] = attempts
 
-        is_local = cls.is_local_client(key) or cls.is_local_client(client_ip)
-        max_allowed = 50 if is_local else cls._max_failed_attempts
-        if len(attempts) >= max_allowed:
-            last_attempt = max(attempts)
-            elapsed = now - last_attempt
-            if elapsed < cls._lockout_duration_sec:
-                remaining = max(1, int(cls._lockout_duration_sec - elapsed))
-                return False, remaining
+            is_local = (not force_remote) and (cls.is_local_client(key) or cls.is_local_client(client_ip))
+            max_allowed = 50 if is_local else cls._max_failed_attempts
+            if len(attempts) >= max_allowed:
+                last_attempt = max(attempts)
+                elapsed = now - last_attempt
+                if elapsed < cls._lockout_duration_sec:
+                    remaining = max(1, int(cls._lockout_duration_sec - elapsed))
+                    return False, remaining
 
-        return True, 0
+            return True, 0
 
     @classmethod
     def record_failed_attempt(cls, identifier: str):
-        now = time.time()
-        key = (identifier or "global").strip().lower()
-        if key not in cls._failed_attempts:
-            cls._failed_attempts[key] = []
-        cls._failed_attempts[key].append(now)
+        with cls._lock:
+            now = time.time()
+            key = (identifier or "global").strip().lower()
+            if key not in cls._failed_attempts:
+                cls._failed_attempts[key] = []
+            cls._failed_attempts[key].append(now)
 
     @classmethod
     def record_successful_login(cls, identifier: str):
-        key = (identifier or "global").strip().lower()
-        cls._failed_attempts.pop(key, None)
+        with cls._lock:
+            key = (identifier or "global").strip().lower()
+            cls._failed_attempts.pop(key, None)
 
     @classmethod
     def _init_default_users(cls):
@@ -210,75 +223,76 @@ class RemoteAuthEngine:
             }
 
         # 1. Primary Admin Account - dynamically sync with current resolved password
-        current_admin_pass = _resolve_admin_password()
-        admin_user = ADMIN_USERNAME.strip().lower()
-        # Called on every request: re-running bcrypt + SQLite each time let any bogus
-        # Bearer token burn CPU, and reverted an in-process admin password change.
-        # Only re-sync when the configured password actually changed.
-        if cls._synced_admin_pass == current_admin_pass and admin_user in cls._users:
-            return
-        if admin_user not in cls._users or not cls._verify_password(current_admin_pass, cls._users[admin_user].get("password_hash", "")):
-            cls._users[admin_user] = _make_user_record(admin_user, current_admin_pass, "ADMIN", "System Administrator", "ACTIVE")
+        with cls._lock:
+            current_admin_pass = _resolve_admin_password()
+            admin_user = ADMIN_USERNAME.strip().lower()
+            # Called on every request: re-running bcrypt + SQLite each time let any bogus
+            # Bearer token burn CPU, and reverted an in-process admin password change.
+            # Only re-sync when the configured password actually changed.
+            if cls._synced_admin_pass == current_admin_pass and admin_user in cls._users:
+                return
+            if admin_user not in cls._users or not cls._verify_password(current_admin_pass, cls._users[admin_user].get("password_hash", "")):
+                cls._users[admin_user] = _make_user_record(admin_user, current_admin_pass, "ADMIN", "System Administrator", "ACTIVE")
 
-        # Additional accounts are opt-in. Never create predictable credentials.
-        for username, password, role, full_name in (
-            (os.environ.get("JARVIS_TRADER_USER", "trader"), os.environ.get("JARVIS_TRADER_PASS"), "TRADER", "Senior Algo Trader"),
-            (os.environ.get("JARVIS_DEMO_USER", "demo"), os.environ.get("JARVIS_DEMO_PASS"), "VIEWER", "Demo Guest Account"),
-        ):
-            if password and len(password.strip()) >= 12 and username.strip().lower() not in cls._users:
-                cls._users[username.strip().lower()] = _make_user_record(username, password.strip(), role, full_name, "ACTIVE")
+            # Additional accounts are opt-in. Never create predictable credentials.
+            for username, password, role, full_name in (
+                (os.environ.get("JARVIS_TRADER_USER", "trader"), os.environ.get("JARVIS_TRADER_PASS"), "TRADER", "Senior Algo Trader"),
+                (os.environ.get("JARVIS_DEMO_USER", "demo"), os.environ.get("JARVIS_DEMO_PASS"), "VIEWER", "Demo Guest Account"),
+            ):
+                if password and len(password.strip()) >= 12 and username.strip().lower() not in cls._users:
+                    cls._users[username.strip().lower()] = _make_user_record(username, password.strip(), role, full_name, "ACTIVE")
 
-        # 2. Synchronize persistent SQLite user database
-        try:
-            conn = _get_user_db()
+            # 2. Synchronize persistent SQLite user database
             try:
-                with conn:
-                    conn.execute("""
-                        CREATE TABLE IF NOT EXISTS users (
-                            username TEXT PRIMARY KEY,
-                            password_hash TEXT NOT NULL,
-                            full_name TEXT NOT NULL,
-                            role TEXT NOT NULL DEFAULT 'TRADER',
-                            status TEXT NOT NULL DEFAULT 'ACTIVE',
-                            created_at REAL NOT NULL,
-                            approved_by TEXT,
-                            approved_at REAL
-                        );
-                    """)
-                    # Ensure admin exists in DB
-                    admin_rec = cls._users.get(admin_user)
-                    if admin_rec:
-                        row = conn.execute("SELECT password_hash FROM users WHERE username = ?", (admin_user,)).fetchone()
-                        if not row:
-                            conn.execute("""
-                                INSERT INTO users (username, password_hash, full_name, role, status, created_at, approved_by, approved_at)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                            """, (admin_user, admin_rec["password_hash"], admin_rec["full_name"], "ADMIN", "ACTIVE", admin_rec["created_at"], "SYSTEM", time.time()))
-                        elif not cls._verify_password(current_admin_pass, row["password_hash"]):
-                            conn.execute("UPDATE users SET password_hash = ?, status = 'ACTIVE' WHERE username = ?", (admin_rec["password_hash"], admin_user))
+                conn = _get_user_db()
+                try:
+                    with conn:
+                        conn.execute("""
+                            CREATE TABLE IF NOT EXISTS users (
+                                username TEXT PRIMARY KEY,
+                                password_hash TEXT NOT NULL,
+                                full_name TEXT NOT NULL,
+                                role TEXT NOT NULL DEFAULT 'TRADER',
+                                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                                created_at REAL NOT NULL,
+                                approved_by TEXT,
+                                approved_at REAL
+                            );
+                        """)
+                        # Ensure admin exists in DB (only seed when absent or when env/file password rotated)
+                        admin_rec = cls._users.get(admin_user)
+                        if admin_rec:
+                            row = conn.execute("SELECT password_hash FROM users WHERE username = ?", (admin_user,)).fetchone()
+                            if not row:
+                                conn.execute("""
+                                    INSERT INTO users (username, password_hash, full_name, role, status, created_at, approved_by, approved_at)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                """, (admin_user, admin_rec["password_hash"], admin_rec["full_name"], "ADMIN", "ACTIVE", admin_rec["created_at"], "SYSTEM", time.time()))
+                            elif not cls._verify_password(current_admin_pass, row["password_hash"]):
+                                conn.execute("UPDATE users SET password_hash = ?, status = 'ACTIVE' WHERE username = ?", (admin_rec["password_hash"], admin_user))
 
-                    # Load registered users from DB into in-memory store
-                    for r in conn.execute("SELECT * FROM users").fetchall():
-                        u_name = str(r["username"]).lower()
-                        if u_name not in cls._users:
-                            cls._users[u_name] = {
-                                "username": u_name,
-                                "role": r["role"],
-                                "full_name": r["full_name"],
-                                "password_hash": r["password_hash"],
-                                "status": r["status"] if "status" in r.keys() else "ACTIVE",
-                                "created_at": float(r["created_at"] or 0.0),
-                                "approved_by": r["approved_by"] if "approved_by" in r.keys() else None,
-                                "approved_at": float(r["approved_at"] or 0.0) if ("approved_at" in r.keys() and r["approved_at"]) else None,
-                            }
-                        else:
-                            if "status" not in cls._users[u_name]:
-                                cls._users[u_name]["status"] = r["status"] if "status" in r.keys() else "ACTIVE"
-            finally:
-                conn.close()
-            cls._synced_admin_pass = current_admin_pass
-        except Exception as e:
-            logger.warning(f"Could not initialize or sync persistent user DB: {e}")
+                        # Load registered users from DB into in-memory store
+                        for r in conn.execute("SELECT * FROM users").fetchall():
+                            u_name = str(r["username"]).lower()
+                            if u_name not in cls._users:
+                                cls._users[u_name] = {
+                                    "username": u_name,
+                                    "role": r["role"],
+                                    "full_name": r["full_name"],
+                                    "password_hash": r["password_hash"],
+                                    "status": r["status"] if "status" in r.keys() else "ACTIVE",
+                                    "created_at": float(r["created_at"] or 0.0),
+                                    "approved_by": r["approved_by"] if "approved_by" in r.keys() else None,
+                                    "approved_at": float(r["approved_at"] or 0.0) if ("approved_at" in r.keys() and r["approved_at"]) else None,
+                                }
+                            else:
+                                if "status" not in cls._users[u_name]:
+                                    cls._users[u_name]["status"] = r["status"] if "status" in r.keys() else "ACTIVE"
+                finally:
+                    conn.close()
+                cls._synced_admin_pass = current_admin_pass
+            except Exception as e:
+                logger.warning(f"Could not initialize or sync persistent user DB: {e}")
 
     @classmethod
     def _hash_password(cls, password: str, salt: str = None) -> str:
@@ -319,7 +333,7 @@ class RemoteAuthEngine:
         return False
 
     @classmethod
-    def verify_credentials(cls, username: str, password_raw: str, client_ip: str = "") -> Tuple[Optional[Dict[str, Any]], str]:
+    def verify_credentials(cls, username: str, password_raw: str, client_ip: str = "", force_remote: bool = False) -> Tuple[Optional[Dict[str, Any]], str]:
         """
         Strictly verifies provided username and password with rate limiting and account approval checks.
         Supports configured password, standard administrative aliases, and role-based accounts.
@@ -333,56 +347,67 @@ class RemoteAuthEngine:
         if not user_key or not pwd:
             return None, "Username and password required"
 
-        user_data = cls._users.get(user_key)
-        if not user_data:
-            # Check DB if not present in memory
-            try:
-                conn = _get_user_db()
+        with cls._lock:
+            # Lockout must be checked BEFORE user lookup/status/password so attackers cannot
+            # probe unknown or pending usernames past the rate limit.
+            allowed_ip, remaining_ip = cls.check_rate_limit(client_ip or "", force_remote=force_remote)
+            if not allowed_ip:
+                return None, f"Too many failed login attempts. Account temporarily locked for {remaining_ip}s."
+            allowed_user, remaining_user = cls.check_rate_limit(user_key, force_remote=force_remote)
+            if not allowed_user:
+                return None, f"Too many failed login attempts for user '{user_key}'. Locked for {remaining_user}s."
+
+            user_data = cls._users.get(user_key)
+            if not user_data:
+                # Check DB if not present in memory
                 try:
-                    r = conn.execute("SELECT * FROM users WHERE username = ?", (user_key,)).fetchone()
-                    if r:
-                        user_data = {
-                            "username": user_key,
-                            "role": r["role"],
-                            "full_name": r["full_name"],
-                            "password_hash": r["password_hash"],
-                            "status": r["status"] if "status" in r.keys() else "ACTIVE",
-                            "created_at": float(r["created_at"] or 0.0),
-                            "approved_by": r["approved_by"] if "approved_by" in r.keys() else None,
-                            "approved_at": float(r["approved_at"] or 0.0) if ("approved_at" in r.keys() and r["approved_at"]) else None,
-                        }
-                        cls._users[user_key] = user_data
-                finally:
-                    conn.close()
-            except Exception:
-                pass
+                    conn = _get_user_db()
+                    try:
+                        r = conn.execute("SELECT * FROM users WHERE username = ?", (user_key,)).fetchone()
+                        if r:
+                            user_data = {
+                                "username": user_key,
+                                "role": r["role"],
+                                "full_name": r["full_name"],
+                                "password_hash": r["password_hash"],
+                                "status": r["status"] if "status" in r.keys() else "ACTIVE",
+                                "created_at": float(r["created_at"] or 0.0),
+                                "approved_by": r["approved_by"] if "approved_by" in r.keys() else None,
+                                "approved_at": float(r["approved_at"] or 0.0) if ("approved_at" in r.keys() and r["approved_at"]) else None,
+                            }
+                            cls._users[user_key] = user_data
+                    finally:
+                        conn.close()
+                except Exception:
+                    pass
 
-        if not user_data:
-            cls.record_failed_attempt(client_ip or "")
-            cls.record_failed_attempt(user_key)
-            return None, "Invalid username or password"
+            if not user_data:
+                cls.record_failed_attempt(client_ip or "")
+                cls.record_failed_attempt(user_key)
+                return None, "Invalid username or password"
 
-        # Check approval status
-        status = user_data.get("status", "ACTIVE")
-        if status == "PENDING_APPROVAL":
-            return None, "Account registration is pending administrator approval."
-        if status == "REJECTED":
-            return None, "Account registration has been declined."
-        if status != "ACTIVE":
-            return None, "Account is inactive."
+            pw_hash = user_data.get("password_hash", "")
 
-        # Lockout must be checked BEFORE the password: checking it only after a
-        # wrong guess let a brute-forcer keep guessing and still log in on a hit.
-        allowed_ip, remaining_ip = cls.check_rate_limit(client_ip or "")
-        if not allowed_ip:
-            return None, f"Too many failed login attempts. Account temporarily locked for {remaining_ip}s."
-        allowed_user, remaining_user = cls.check_rate_limit(user_key)
-        if not allowed_user:
-            return None, f"Too many failed login attempts for user '{user_key}'. Locked for {remaining_user}s."
+        # Verify password before revealing approval/rejection status to prevent enumeration.
+        # Outside the lock: bcrypt takes ~100-300 ms and validate_token takes the same lock on
+        # every authenticated request, so login spam would otherwise stall the whole API.
+        is_valid = cls._verify_password(pwd, pw_hash)
 
-        is_valid = cls._verify_password(pwd, user_data.get("password_hash", ""))
+        with cls._lock:
+            if not is_valid:
+                cls.record_failed_attempt(client_ip or "")
+                cls.record_failed_attempt(user_key)
+                return None, "Invalid username or password"
 
-        if is_valid:
+            # Check approval status only after credentials verify
+            status = user_data.get("status", "ACTIVE")
+            if status == "PENDING_APPROVAL":
+                return None, "Account registration is pending administrator approval."
+            if status == "REJECTED":
+                return None, "Account registration has been declined."
+            if status != "ACTIVE":
+                return None, "Account is inactive."
+
             cls.record_successful_login(client_ip or "")
             cls.record_successful_login(user_key)
             return {
@@ -392,10 +417,6 @@ class RemoteAuthEngine:
                 "status": status
             }, ""
 
-        cls.record_failed_attempt(client_ip or "")
-        cls.record_failed_attempt(user_key)
-        return None, "Invalid username or password"
-
     @classmethod
     def create_session_token(cls, username: str) -> Dict[str, Any]:
         """
@@ -404,30 +425,31 @@ class RemoteAuthEngine:
         """
         cls._init_default_users()
         user_key = (username or "").strip().lower()
-        user_data = cls._users.get(user_key)
-        if not user_data:
-            raise ValueError("Cannot create a session for an unknown user")
+        with cls._lock:
+            user_data = cls._users.get(user_key)
+            if not user_data:
+                raise ValueError("Cannot create a session for an unknown user")
 
-        timestamp = str(time.time())
-        nonce = secrets.token_hex(16)
-        payload = f"{user_key}:{timestamp}:{nonce}"
-        signature = hmac.new(SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-        token = f"{payload}:{signature}"
+            timestamp = str(time.time())
+            nonce = secrets.token_hex(16)
+            payload = f"{user_key}:{timestamp}:{nonce}"
+            signature = hmac.new(SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+            token = f"{payload}:{signature}"
 
-        expires_at = time.time() + cls._token_ttl
-        cls._tokens[token] = expires_at
+            expires_at = time.time() + cls._token_ttl
+            cls._tokens[token] = expires_at
 
-        # Un-revoke token if previously in revoked set
-        cls._revoked_tokens.discard(token)
+            # Un-revoke token if previously in revoked set
+            cls._revoked_tokens.discard(token)
 
-        return {
-            "token": token,
-            "username": user_key,
-            "role": user_data["role"],
-            "full_name": user_data.get("full_name", user_key.title()),
-            "expires_at": expires_at,
-            "status": "AUTHENTICATED"
-        }
+            return {
+                "token": token,
+                "username": user_key,
+                "role": user_data["role"],
+                "full_name": user_data.get("full_name", user_key.title()),
+                "expires_at": expires_at,
+                "status": "AUTHENTICATED"
+            }
 
     @classmethod
     def validate_token(cls, token: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -444,66 +466,53 @@ class RemoteAuthEngine:
         if token.startswith("Bearer "):
             token = token[7:].strip()
 
-        now = time.time()
+        with cls._lock:
+            now = time.time()
 
-        # Sweep expired revocations BEFORE testing membership. Testing first meant
-        # a token whose revocation window had already closed was still refused —
-        # it only became usable again once some *other* call happened to trigger
-        # the sweep. A revocation is only meant to outlast the token, not to
-        # outlive its own expiry.
-        revoked = cls._revoked_tokens
-        if isinstance(revoked, dict):
-            for stale in [t for t, exp in revoked.items() if exp <= now]:
-                del revoked[stale]
+            revoked = cls._revoked_tokens
+            if isinstance(revoked, dict):
+                for stale in [t for t, exp in list(revoked.items()) if exp <= now]:
+                    revoked.pop(stale, None)
 
-        if token in cls._revoked_tokens:
+            if token in cls._revoked_tokens:
+                return None
+
+            for t in [t for t, exp in list(cls._tokens.items()) if exp <= now]:
+                cls._tokens.pop(t, None)
+            for key in list(cls._failed_attempts):
+                recent = [t for t in cls._failed_attempts[key] if (now - t) < 3600.0]
+                if recent:
+                    cls._failed_attempts[key] = recent
+                else:
+                    del cls._failed_attempts[key]
+            if token not in cls._tokens:
+                return None
+
+            try:
+                parts = token.split(":")
+                if len(parts) == 4:
+                    username, ts_str, nonce, signature = parts
+                    payload = f"{username}:{ts_str}:{nonce}"
+                    expected_sig = hmac.new(SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+                    if hmac.compare_digest(signature, expected_sig):
+                        ts = float(ts_str)
+                        if (now - ts) < cls._token_ttl:
+                            cls._tokens[token] = now + cls._token_ttl
+                            user_data = cls._users.get(username.lower())
+                            if not user_data or user_data.get("status", "ACTIVE") != "ACTIVE":
+                                return None
+                            return {
+                                "valid": True,
+                                "username": username.lower(),
+                                "role": user_data["role"],
+                                "full_name": user_data.get("full_name", username.title()),
+                                "expires_at": now + cls._token_ttl,
+                                "token": token
+                            }
+            except Exception:
+                pass
+
             return None
-
-        # Clean up expired tokens
-        # Prune in place: rebinding the dict raced concurrent logins (ThreadingHTTPServer)
-        # and could drop a just-issued token.
-        for t in [t for t, exp in list(cls._tokens.items()) if exp <= now]:
-            cls._tokens.pop(t, None)
-        # Sweep bookkeeping whose window has closed. A revoked token only needs to
-        # be remembered until it could no longer validate anyway, and a failed-login
-        # stamp only matters for an hour — neither is load-bearing forever, and
-        # both used to grow without bound.
-        for key in list(cls._failed_attempts):
-            recent = [t for t in cls._failed_attempts[key] if (now - t) < 3600.0]
-            if recent:
-                cls._failed_attempts[key] = recent
-            else:
-                del cls._failed_attempts[key]
-        # A valid signature alone is not a session.  Requiring the server-side
-        # allow-list makes logout effective and invalidates sessions on restart.
-        if token not in cls._tokens:
-            return None
-
-        try:
-            parts = token.split(":")
-            if len(parts) == 4:
-                username, ts_str, nonce, signature = parts
-                payload = f"{username}:{ts_str}:{nonce}"
-                expected_sig = hmac.new(SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-                if hmac.compare_digest(signature, expected_sig):
-                    ts = float(ts_str)
-                    if (now - ts) < cls._token_ttl:
-                        cls._tokens[token] = now + cls._token_ttl
-                        user_data = cls._users.get(username.lower())
-                        if not user_data or user_data.get("status", "ACTIVE") != "ACTIVE":
-                            return None
-                        return {
-                            "valid": True,
-                            "username": username.lower(),
-                            "role": user_data["role"],
-                            "full_name": user_data.get("full_name", username.title()),
-                            "expires_at": now + cls._token_ttl,
-                            "token": token
-                        }
-        except Exception:
-            pass
-
-        return None
 
     @classmethod
     def revoke_token(cls, token: Optional[str]) -> bool:
@@ -516,8 +525,9 @@ class RemoteAuthEngine:
         if token.startswith("Bearer "):
             token = token[7:].strip()
 
-        cls._revoked_tokens.add(token)
-        cls._tokens.pop(token, None)
+        with cls._lock:
+            cls._revoked_tokens.add(token)
+            cls._tokens.pop(token, None)
         return True
 
     @classmethod
@@ -554,7 +564,8 @@ class RemoteAuthEngine:
         # the next restart — and, for the admin account, by the next
         # `_init_default_users()` re-sync. Fixing that needs `.jarvis_admin_pass`
         # handling and is deliberately out of scope for this task.
-        cls._users[user_key]["password_hash"] = pwd_hash
+        with cls._lock:
+            cls._users[user_key]["password_hash"] = pwd_hash
         try:
             conn = _get_user_db()
             try:
@@ -593,9 +604,10 @@ class RemoteAuthEngine:
             return False, "Password must not exceed 72 characters"
 
         if client_ip:
-            allowed, remaining = cls.check_rate_limit(client_ip + "_reg", client_ip)
+            allowed, remaining = cls.check_rate_limit(client_ip + "_reg", client_ip, force_remote=True)
             if not allowed:
                 return False, f"Too many registration requests. Please wait {remaining}s."
+            cls.record_failed_attempt(client_ip + "_reg")
 
         if uname in cls._users:
             return False, "Username is already registered"
@@ -747,13 +759,14 @@ class RemoteAuthEngine:
     def revoke_user_sessions(cls, username: str):
         """Revokes all active session tokens associated with a given username."""
         uname = (username or "").strip().lower()
-        for token in list(cls._tokens):
-            try:
-                parts = token.split(":")
-                if len(parts) >= 1 and parts[0].lower() == uname:
-                    cls.revoke_token(token)
-            except Exception:
-                pass
+        with cls._lock:
+            for token in list(cls._tokens):
+                try:
+                    parts = token.split(":")
+                    if len(parts) >= 1 and parts[0].lower() == uname:
+                        cls.revoke_token(token)
+                except Exception:
+                    pass
 
 
 # Auto-initialize default users on module load

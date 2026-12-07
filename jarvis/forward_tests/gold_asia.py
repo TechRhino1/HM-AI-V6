@@ -211,7 +211,8 @@ class GoldAsiaForwardTest:
     def _symbol_info(self):
         try:
             import MetaTrader5 as mt5
-            return mt5.symbol_info(SYMBOL)
+            from jarvis.execution.broker_lock import locked
+            return locked(mt5.symbol_info, SYMBOL)
         except Exception:  # noqa: BLE001
             return None
 

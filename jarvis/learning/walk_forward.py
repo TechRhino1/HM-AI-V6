@@ -97,11 +97,12 @@ def walk_forward_optimize(
     y: np.ndarray,
     n_splits: int = 5,
     embargo_frac: float = 0.02,
+    fit_fn: Optional[Callable[[Dict[str, Any], np.ndarray, np.ndarray], Any]] = None,
 ) -> Dict[str, Any]:
     """Rolling walk-forward optimization.
 
-    For each parameter set, performs walk-forward CV (train on window, evaluate on
-    next) and scores with ``backtest_fn(params, X_test, y_test) -> oos_metric``.
+    For each parameter set, performs walk-forward CV (optionally fitting via
+    ``fit_fn(params, X_train, y_train)`` and scoring on out-of-sample ``X_test, y_test``).
     Returns the best params by *mean OOS metric* plus the per-fold record.
     """
     X = np.asarray(X)
@@ -112,9 +113,13 @@ def walk_forward_optimize(
     for params in param_grid:
         oos_scores: List[float] = []
         for tr, te in splits:
-            if len(te) == 0:
+            if len(tr) == 0 or len(te) == 0:
                 continue
-            score = backtest_fn(params, X[te], y[te])
+            if fit_fn is not None:
+                fitted = fit_fn(params, X[tr], y[tr])
+                score = backtest_fn(fitted, X[te], y[te])
+            else:
+                score = backtest_fn(params, X[te], y[te])
             if score is not None and not (isinstance(score, float) and np.isnan(score)):
                 oos_scores.append(float(score))
         mean_oos = float(np.mean(oos_scores)) if oos_scores else -np.inf

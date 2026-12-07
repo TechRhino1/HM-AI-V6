@@ -35,7 +35,6 @@ class OrderManager:
         # Guarded by `_state_lock`: the sweep calls in from a 32-thread pool.
         self._state_lock = threading.RLock()
         self._initial_sl: Dict[int, float] = {}
-        self._initial_volume: Dict[int, float] = {}
         self._exit_policy: Dict[int, ExitPolicy] = {}
         self._be_locked: set = set()
 
@@ -53,7 +52,11 @@ class OrderManager:
         context_map: Optional[Dict[str, MarketContext]] = None
     ) -> List[Dict[str, Any]]:
         """Scans pending orders and auto-cancels stale, structurally invalidated, or runaway orders."""
-        pending = self.mt5_client.get_pending_orders(symbol=symbol)
+        try:
+            pending = self.mt5_client.get_pending_orders(symbol=symbol)
+        except Exception as exc:
+            logger.warning("Pending order fetch failed during cleanup: %s", exc)
+            return []
         if not pending:
             return []
         
@@ -222,6 +225,9 @@ class OrderManager:
             elif position.type == "SELL" and getattr(st, "lower_highs", False) and getattr(st, "supply_zone", (0, 0))[1] > 0:
                 struct_level = float(st.supply_zone[1])
 
+        with self._state_lock:
+            be_locked_now = position.ticket in self._be_locked
+
         dec = evaluate_exit(
             side=position.type,
             entry=position.open_price,
@@ -233,7 +239,7 @@ class OrderManager:
             atr=atr,
             policy=policy,
             partial_already_taken=False,
-            be_already_locked=position.ticket in self._be_locked,
+            be_already_locked=be_locked_now,
             struct_level=struct_level,
             partial_executable=position.volume >= 0.02,
         )
@@ -248,9 +254,12 @@ class OrderManager:
             if old_sl > 0 and new_sl > old_sl:
                 new_sl = old_sl
         if dec.be_locked:
-            self._be_locked.add(position.ticket)
+            with self._state_lock:
+                self._be_locked.add(position.ticket)
 
-        modified = abs(new_sl - old_sl) > 0.0
+        rounded_sl = round(new_sl, policy.digits)
+        rounded_old = round(old_sl, policy.digits)
+        modified = rounded_sl != rounded_old
 
         if dec.actions:
             logger.info(

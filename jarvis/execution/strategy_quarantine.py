@@ -435,8 +435,12 @@ def quarantine_report(
     for (sym, strat), (n, exp_r) in stats.items():
         if symbol and sym != str(symbol).upper().strip():
             continue
+        q = is_quarantined(
+            sym, strat, min_trades=min_trades, min_expectancy_r=min_expectancy_r,
+            db_path=db_path, execution_mode=execution_mode,
+        )
         out[f"{sym}|{strat}"] = {"n": n, "expectancy_r": round(exp_r, 4),
-                                 "quarantined": bool(n >= min_trades and exp_r <= min_expectancy_r)}
+                                 "quarantined": bool(q)}
     return out
 
 

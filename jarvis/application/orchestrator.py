@@ -58,6 +58,24 @@ logger = logging.getLogger("JARVIS_Orchestrator")
 # broker sync shows the position or proves there is none).
 UNKNOWN_ORDER_HOLD_SEC = 600.0
 
+
+def _obj_sym(obj: Any) -> str:
+    return str(obj.get("symbol", "") if isinstance(obj, dict) else getattr(obj, "symbol", "") or "")
+
+
+def _same_canonical(sym_a: Any, sym_b: Any) -> bool:
+    """True when two broker/internal symbols map to the same canonical instrument."""
+    a = str(sym_a or "").upper().strip()
+    b = str(sym_b or "").upper().strip()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    try:
+        return str(_resolve_sym(a).canonical).upper() == str(_resolve_sym(b).canonical).upper()
+    except Exception:
+        return a == b
+
 # Styles fastest -> slowest. A faster style's bias younger than the window vetoes a slower
 # style entering the other way.
 def unsplit_rr_block(symbol: str, decision_rr: float) -> Optional[float]:
@@ -283,9 +301,11 @@ class JarvisOrchestrator:
         # Per-symbol regime tracking to eliminate cross-symbol contamination and race conditions
         self._regime_state: Dict[str, Dict[str, Any]] = {}
         self._regime_state_lock = threading.Lock()
+        self._style_bias_lock = threading.Lock()
 
         self.event_bus.subscribe('trade_closed', self._on_trade_closed)
         self.event_bus.subscribe('POSITION_OPENED', self._on_position_opened)
+        self.event_bus.subscribe('PENDING_ORDER_CANCELLED', lambda d: self._discard_pending_intent((d or {}).get("ticket")))
 
         # `auto_init=False`: connecting in the constructor is what stops the
         # platform from serving. Measured on `HM_start.py live` with the terminal
@@ -386,6 +406,8 @@ class JarvisOrchestrator:
         # monitored by limits from a different mode's file.
         try:
             open_positions = self.mt5_client.get_open_positions() or []
+            if not open_positions and getattr(self.mt5_client, "last_positions_ok", True) is False:
+                raise RuntimeError("broker positions read failed")
         except Exception as exc:
             return {
                 "status": "FAILED",
@@ -1211,13 +1233,16 @@ class JarvisOrchestrator:
         if not exec_res or exec_res.get("status") not in ("FILLED", "PARTIAL", "PLACED"):
             return
 
+        status = exec_res.get("status")
         ticket = exec_res.get("ticket")
-        if not ticket:
+        pos_key = exec_res.get("position_id") or ticket
+        if not pos_key:
             return
 
         fill_price = float(exec_res.get("price", decision.entry_price))
         actual_sl = float(exec_res.get("sl", decision.stop_loss))
         actual_tp = float(exec_res.get("tp", decision.take_profit))
+        eff_lots = float(exec_res.get("volume") or exec_res.get("filled_volume") or lots or 0.0) if status == "PARTIAL" else float(lots or 0.0)
         regime = decision.regime or getattr(context, "regime", None)
 
         try:
@@ -1238,7 +1263,7 @@ class JarvisOrchestrator:
             else (str(regime.primary_regime) if regime else "UNKNOWN")
         )
 
-        self._pending_features[ticket] = {
+        feat_rec = {
             "features": ml_feat,
             "strategy": decision.strategy,
             "regime": regime_str,
@@ -1248,17 +1273,20 @@ class JarvisOrchestrator:
             "sl": actual_sl,
             "risk_dist": abs(fill_price - actual_sl),
             "symbol": decision.symbol,
-            "volume": float(lots or 0.0),  # entry size: net R = P&L / (risk_dist x volume x $/unit)
+            "volume": eff_lots,  # entry size: net R = P&L / (risk_dist x volume x $/unit)
         }
+        self._pending_features[pos_key] = feat_rec
+        if ticket and ticket != pos_key:
+            self._pending_features[ticket] = dict(feat_rec)
 
         trade_payload = {
-            "ticket": ticket,
+            "ticket": pos_key,
             "symbol": decision.symbol,
             "type": decision.bias,
             "entry": fill_price,
             "sl": actual_sl,
             "tp": actual_tp,
-            "lots": lots,
+            "lots": eff_lots,
             "regime": regime_str,
             "strategy": decision.strategy,
             "model_confidence": float(decision.model_confidence) if isinstance(decision.model_confidence, (int, float)) else 0.5,
@@ -1269,17 +1297,17 @@ class JarvisOrchestrator:
             "ml_features": ml_feat.tolist() if hasattr(ml_feat, "tolist") else list(ml_feat)
         }
 
-        if exec_res.get("status") == "FILLED":
+        if status in ("FILLED", "PARTIAL"):
             self.trade_memory.record_trade(trade_payload)
-            logger.info(f"📝 Recorded open-time context for Trade #{ticket} ({decision.symbol} {decision.bias} {trade_style})")
+            logger.info(f"📝 Recorded open-time context for Trade #{pos_key} ({decision.symbol} {decision.bias} {trade_style})")
         else:
             # A pending order is an INTENT, not a trade. Hold the payload until
             # the broker confirms a position; `_on_position_opened` journals it.
             if not hasattr(self, "_pending_trade_memory") or self._pending_trade_memory is None:
                 self._pending_trade_memory = {}
-            self._pending_trade_memory[int(ticket)] = trade_payload
+            self._pending_trade_memory[int(pos_key)] = trade_payload
             logger.info(
-                f"📝 Pending order #{ticket} ({decision.symbol} {decision.bias} {trade_style}): "
+                f"📝 Pending order #{pos_key} ({decision.symbol} {decision.bias} {trade_style}): "
                 f"open-time context deferred until fill."
             )
 
@@ -1440,6 +1468,11 @@ class JarvisOrchestrator:
         new_equity = float(data.get("equity", 0.0))
 
         pending = self._pending_features.pop(ticket, None)
+        pos_id = data.get("position_id")
+        if pos_id is not None and pos_id != ticket:
+            pending_by_pos = self._pending_features.pop(pos_id, None)
+            if pending is None:
+                pending = pending_by_pos
         if pending is None:
             # AI6: `_pending_features` is process-local, so any trade that spans a
             # restart arrives here with nothing — and the learning loop below is
@@ -1521,8 +1554,10 @@ class JarvisOrchestrator:
             database.TRADE_DB.record_excursions(ticket, mfe, mae)
             # Each exit variant's virtual exit for this position (the shadow forward test).
             _shadow = getattr(self.position_monitor, "exit_shadow", None)
-            if _shadow is not None and exit_price > 0:
-                database.TRADE_DB.record_shadow_exits(_shadow.pop(ticket, exit_price), execution_mode=self.mode)
+            if _shadow is not None:
+                _shadow_rows = _shadow.pop(ticket, exit_price if exit_price > 0 else 0.0)
+                if exit_price > 0 and _shadow_rows:
+                    database.TRADE_DB.record_shadow_exits(_shadow_rows, execution_mode=self.mode)
             # A price of 0 means the event did not carry one; pass it as None so
             # the column stays NULL ("not recorded") rather than 0.0, which would
             # claim the trade exited at zero — the same reason the `executed_trades`
@@ -1749,13 +1784,15 @@ class JarvisOrchestrator:
         if not strategy:
             return ""
         try:
-            from jarvis.execution.strategy_quarantine import expectancy_state
+            from jarvis.execution.strategy_quarantine import expectancy_state, ledger_modes
             from jarvis.intelligence.auto_style import strat_name
 
             strat = strat_name(strategy)
-            st = expectancy_state(_resolve_sym(symbol).canonical, strat, execution_mode=self.mode)
-            if st.get("quarantined"):
-                return f"STRATEGY_QUARANTINE: {strat} n={st['n']} exp={float(st['expectancy_r']):+.2f}R"
+            canon = _resolve_sym(symbol).canonical
+            for _m in ledger_modes(self.mode):
+                st = expectancy_state(canon, strat, execution_mode=_m)
+                if st.get("quarantined"):
+                    return f"STRATEGY_QUARANTINE: {strat} n={st['n']} exp={float(st['expectancy_r']):+.2f}R"
         except Exception as exc:  # fail closed: an unverifiable ledger is not a clean bill
             logger.warning("Strategy quarantine check failed for %s: %s", symbol, exc)
             return f"STRATEGY_QUARANTINE: check failed ({type(exc).__name__})"
@@ -1923,21 +1960,29 @@ class JarvisOrchestrator:
             logger.debug(f"calibrated route check failed for {getattr(candidate, 'symbol', '?')}: {exc}")
             return False
 
+    def _sb_lock(self) -> threading.Lock:
+        lock = self.__dict__.get("_style_bias_lock")
+        if lock is None:
+            lock = self.__dict__.setdefault("_style_bias_lock", threading.Lock())
+        return lock
+
     def _calibrated_profile(self, symbol: str):
         """This symbol's calibrated profile, or None when none applies."""
         if not bool(getattr(SETTINGS.trading, "use_calibrated_entry_policy", False)):
             return None
-        first = self._wr_profiles is None
-        self._wr_profiles = load_profiles()  # mtime-cached: recalibrations apply without a restart
+        with self._sb_lock():
+            first = self._wr_profiles is None
+            self._wr_profiles = load_profiles()  # mtime-cached: recalibrations apply without a restart
+            profiles = self._wr_profiles
         if first:
             logger.info(
                 "calibrated entry policy ACTIVE: %d symbol profiles loaded",
-                len(self._wr_profiles),
+                len(profiles),
             )
-        if not self._wr_profiles:
+        if not profiles:
             return None
         canonical = str(_resolve_sym(symbol).canonical).upper()
-        return self._wr_profiles.get(canonical) or self._wr_profiles.get(str(symbol).upper())
+        return profiles.get(canonical) or profiles.get(str(symbol).upper())
 
     def _calibrated_entry_decision(self, symbol: str, decision: Any, regime: Any):
         """The calibrated policy's verdict, or None when it is not the authority.
@@ -2145,9 +2190,8 @@ class JarvisOrchestrator:
             f"Executing clean position reversal into {getattr(decision, 'bias', '')}."
         )
         close_res = self.mt5_client.close_position(opp_pos.ticket)
-        if close_res and close_res.get("status") in ("CLOSED", "PARTIALLY_CLOSED"):
+        if close_res and close_res.get("status") == "CLOSED":
             self._label_close({"ticket": opp_pos.ticket, **close_res}, "STOP_AND_REVERSE")
-            self.risk_engine.release_risk(canonical_sym)
             active_sym_positions = [p for p in active_sym_positions if p.ticket != opp_pos.ticket]
             positions = [p for p in positions if p.ticket != opp_pos.ticket]
             self._last_execution_time[canonical_sym] = 0.0
@@ -2222,11 +2266,12 @@ class JarvisOrchestrator:
         _decision_timer = DECISION_LATENCY.time(style=active_trade_style)
         _outcome = "error"
         try:
-            # Milestone-calibrated risk percentage for micro/nano accounts
+            # shortcut: unknown equity still scores the setup on a stand-in balance (dollar fields only);
+            # execution fails closed on unknown equity, so no order is sized from it.
             active_equity = float(account.equity if account and account.equity > 0 else 10000.0)
-            active_risk_pct = 2.0 if active_equity < 250.0 else (1.5 if active_equity < 500.0 else 0.5)
-            # The tier never exceeds the configured cap: EV and levels must use the risk the order takes.
-            active_risk_pct = min(active_risk_pct, float(getattr(self.risk_engine, "max_risk_per_trade_pct", active_risk_pct) or active_risk_pct))
+            # EV and levels use the risk the order takes. The old equity tiers (2% / 1.5% / 0.5%)
+            # disagreed with sizing above $500 (0.5% scored, up to 1% sent) — audit 2026-12-08, M4.
+            active_risk_pct = float(getattr(self.risk_engine, "max_risk_per_trade_pct", 1.0) or 1.0)
 
             with _decision_timer:
                 decision = self.decision_engine.evaluate(
@@ -2317,16 +2362,14 @@ class JarvisOrchestrator:
                     if not getattr(_prof, "premium_window_exception", False):
                         _sym_positions = [
                             p for p in self.state_manager.positions
-                            if symbol.upper() in str(p.symbol).upper()
-                            or ("XAUUSD" == symbol.upper() and "GOLD" in str(p.symbol).upper())
+                            if _same_canonical(p.symbol, symbol)
                         ]
                         _sym_pend = []
                         try:
                             for _o in (self.mt5_client.get_pending_orders() or []):
                                 # Pending orders are dicts; getattr() never matched, so a resting
                                 # order never kept the symbol in scan out of its session window.
-                                _o_sym = _o.get("symbol", "") if isinstance(_o, dict) else getattr(_o, "symbol", "")
-                                if symbol.upper() in str(_o_sym).upper():
+                                if _same_canonical(_obj_sym(_o), symbol):
                                     _sym_pend.append(_o)
                         except Exception:
                             _sym_pend = []
@@ -2419,12 +2462,16 @@ class JarvisOrchestrator:
                 if _tick is not None and float(_tick.get("age_s", 0.0)) > NO_QUOTES_CLOSED_SEC:
                     detail = f"market not quoting ({_tick['age_s']:.0f}s since last tick)"
                     _k = (symbol, "no_quotes")
-                    if _k not in self._no_quote_logged:
-                        self._no_quote_logged.add(_k)
+                    with self._sb_lock():
+                        _log_nq = _k not in self._no_quote_logged
+                        if _log_nq:
+                            self._no_quote_logged.add(_k)
+                    if _log_nq:
                         logger.info("Not deciding on %s: no quotes for %.0fs (market closed or holiday).",
                                     symbol, _tick["age_s"])
                 else:
-                    self._no_quote_logged.discard((symbol, "no_quotes"))
+                    with self._sb_lock():
+                        self._no_quote_logged.discard((symbol, "no_quotes"))
                     logger.warning(
                         "Refusing to decide on %s (%s): the %s timeframe frame is STALE "
                         "(%.0fs old) while the market is open.",
@@ -2471,11 +2518,15 @@ class JarvisOrchestrator:
         if terminal_live():
             bad_role, bad_source = self._first_unusable_frame(mtf_data)
             if not bad_role:
-                self._unusable_warned.discard((symbol, active_trade_style))  # warn again on the next episode
+                with self._sb_lock():
+                    self._unusable_warned.discard((symbol, active_trade_style))  # warn again on the next episode
             if bad_role:
                 _key = (symbol, active_trade_style)
-                if _key not in self._unusable_warned:
-                    self._unusable_warned.add(_key)
+                with self._sb_lock():
+                    _log_uu = _key not in self._unusable_warned
+                    if _log_uu:
+                        self._unusable_warned.add(_key)
+                if _log_uu:
                     logger.warning(
                         "Refusing to decide on %s (%s): the %s frame is %s, not real "
                         "market data: a data read timed out, or the broker does not offer this symbol. "
@@ -2747,12 +2798,11 @@ class JarvisOrchestrator:
 
         # Anti-Clustering Rule: Prevent stacking multiple simultaneous orders on same asset
         active_sym_positions = [
-            p for p in positions if (p.symbol == symbol or (symbol == "XAUUSD" and "GOLD" in p.symbol)
-                                      or canonical_sym in p.symbol.upper()) and not is_forward_test(p)
+            p for p in positions if _same_canonical(p.symbol, canonical_sym) and not is_forward_test(p)
         ]
         all_pending_orders = self.mt5_client.get_pending_orders() if hasattr(self.mt5_client, "get_pending_orders") else []
         active_sym_pending = [
-            o for o in all_pending_orders if (((o.get("symbol", "") if isinstance(o, dict) else getattr(o, "symbol", "")) == symbol) or (symbol == "XAUUSD" and "GOLD" in (o.get("symbol", "") if isinstance(o, dict) else getattr(o, "symbol", ""))) or canonical_sym in (o.get("symbol", "") if isinstance(o, dict) else getattr(o, "symbol", "")).upper()) and not is_forward_test(o)
+            o for o in all_pending_orders if _same_canonical(_obj_sym(o), canonical_sym) and not is_forward_test(o)
         ]
 
         # Asian Pre-Market Blackout Rule (00:00 to 06:00 UTC) & Rollover Spread Window (21:00 to 23:00 UTC)
@@ -2838,7 +2888,7 @@ class JarvisOrchestrator:
                     return False
                 sim_sym_cnt = sum(
                     1 for p in sim_positions
-                    if (p.symbol == symbol or (symbol == "XAUUSD" and "GOLD" in p.symbol) or canonical_sym in p.symbol.upper())
+                    if _same_canonical(p.symbol, canonical_sym)
                 )
                 if (sim_sym_cnt + len(active_sym_pending)) >= 2:
                     return False
@@ -2967,8 +3017,9 @@ class JarvisOrchestrator:
         # Timeframe-conflict backstop: a slower style must not enter against what a faster
         # style on the same symbol resolved minutes ago. BTCUSD #995648912 sold on the H1
         # engine while the SCALP engine had already read the M5 bounce as BUY (MFE 0).
-        _conflict = faster_style_conflict(self._style_bias.get(canonical_sym, {}), active_trade_style,
-                                          getattr(decision, "bias", None), time.time())
+        with self._sb_lock():
+            _conflict = faster_style_conflict(self._style_bias.get(canonical_sym, {}), active_trade_style,
+                                              getattr(decision, "bias", None), time.time())
         if _conflict and decision.decision == 'EXECUTE':
             decision.decision = 'WAIT'
             decision.execution_authorized = False
@@ -2985,13 +3036,14 @@ class JarvisOrchestrator:
             decision.execution_authorized = False
             auth_res = {'authorized': False, 'reason': _ladder_veto}
         # Only a read that passed the quality bar votes; a NO_TRADE read clears this style's vote.
-        _votes = self._style_bias.setdefault(canonical_sym, {})
-        if getattr(decision, "bias", None) in ("BUY", "SELL") and decision.decision in ("EXECUTE", "WAIT"):
-            # Actionable = could be traded: EXECUTE, or an authorized WAIT the arbiter may promote.
-            _votes[active_trade_style] = (decision.bias, time.time(), decision.decision == "EXECUTE"
-                                          or bool(getattr(decision, "execution_authorized", False)))
-        else:
-            _votes.pop(active_trade_style, None)
+        with self._sb_lock():
+            _votes = self._style_bias.setdefault(canonical_sym, {})
+            if getattr(decision, "bias", None) in ("BUY", "SELL") and decision.decision in ("EXECUTE", "WAIT"):
+                # Actionable = could be traded: EXECUTE, or an authorized WAIT the arbiter may promote.
+                _votes[active_trade_style] = (decision.bias, time.time(), decision.decision == "EXECUTE"
+                                              or bool(getattr(decision, "execution_authorized", False)))
+            else:
+                _votes.pop(active_trade_style, None)
 
         # Hard vetoes the arbiter dispatch must honour. The scan runs dry, and the
         # arbiter can promote a WAIT to EXECUTE, so these are computed whatever the
@@ -3035,7 +3087,6 @@ class JarvisOrchestrator:
             tick_s = float(sym_info.get("trade_tick_size", 0.0001) or 0.0001)
             dollar_risk_per_unit = tick_v / max(tick_s, 1e-9)
             est_risk_usd = lots * dollar_risk_per_unit * risk_dist
-            self.risk_engine.reserve_risk(canonical_sym, est_risk_usd)
 
             # Claim atomically. The guard ~90 lines above reads
             # `_execution_in_progress` and then RELEASES the lock, so two sweeps
@@ -3050,13 +3101,16 @@ class JarvisOrchestrator:
                     self._execution_in_progress.add(canonical_sym)
                     self._execution_claimed_at[canonical_sym] = time.time()
                     claimed = True
+            if claimed:
+                # Reserve only after winning the claim: the reservation is keyed by symbol, so a
+                # loser reserving then releasing would wipe the winner's in-flight reservation.
+                self.risk_engine.reserve_risk(canonical_sym, est_risk_usd)
 
             if not claimed:
                 logger.warning(
                     "%s was claimed by a concurrent sweep while this one was still "
                     "authorising; skipping to avoid a duplicate order.", canonical_sym,
                 )
-                self.risk_engine.release_risk(canonical_sym)
                 exec_res = None
             else:
                 try:
@@ -3544,12 +3598,11 @@ class JarvisOrchestrator:
                     cooldown_active = (time.time() - last_exec_time) < cand_cd
 
                 active_sym_positions = [
-                    p for p in positions if (p.symbol == sym or (sym == "XAUUSD" and "GOLD" in p.symbol)
-                                              or canonical_sym in p.symbol.upper()) and not is_forward_test(p)
+                    p for p in positions if _same_canonical(p.symbol, canonical_sym) and not is_forward_test(p)
                 ]
                 all_pending_orders = self.mt5_client.get_pending_orders() if hasattr(self.mt5_client, "get_pending_orders") else []
                 active_sym_pending = [
-                    o for o in all_pending_orders if (((o.get("symbol", "") if isinstance(o, dict) else getattr(o, "symbol", "")) == sym) or (sym == "XAUUSD" and "GOLD" in (o.get("symbol", "") if isinstance(o, dict) else getattr(o, "symbol", ""))) or canonical_sym in (o.get("symbol", "") if isinstance(o, dict) else getattr(o, "symbol", "")).upper()) and not is_forward_test(o)
+                    o for o in all_pending_orders if _same_canonical(_obj_sym(o), canonical_sym) and not is_forward_test(o)
                 ]
 
                 def _sar_pre_authorize(sim_positions: List[Any]) -> bool:
@@ -3559,7 +3612,7 @@ class JarvisOrchestrator:
                         return False
                     sim_sym_count = sum(
                         1 for p in sim_positions
-                        if (p.symbol == sym or (sym == "XAUUSD" and "GOLD" in p.symbol) or canonical_sym in p.symbol.upper())
+                        if _same_canonical(p.symbol, canonical_sym)
                         and not is_forward_test(p)
                     )
                     if (sim_sym_count + len(active_sym_pending)) >= 2:
@@ -3649,11 +3702,19 @@ class JarvisOrchestrator:
                     tick_s = float(sym_info.get("trade_tick_size", 0.0001) or 0.0001)
                     dollar_risk_per_unit = tick_v / max(tick_s, 1e-9)
                     est_risk_usd = lots * dollar_risk_per_unit * risk_dist
-                    self.risk_engine.reserve_risk(canonical_sym, est_risk_usd)
 
                     with self._execution_lock:
-                        self._execution_in_progress.add(canonical_sym)
-                        self._execution_claimed_at[canonical_sym] = time.time()
+                        if canonical_sym in self._execution_in_progress:
+                            _claimed = False
+                        else:
+                            self._execution_in_progress.add(canonical_sym)
+                            self._execution_claimed_at[canonical_sym] = time.time()
+                            _claimed = True
+                    if not _claimed:  # reserve only after winning the claim (see the sweep path)
+                        logger.warning(f"{canonical_sym} claimed concurrently; skipping duplicate arbiter dispatch.")
+                        decision.decision = d_action
+                        continue
+                    self.risk_engine.reserve_risk(canonical_sym, est_risk_usd)
 
                     exec_res = None
                     try:

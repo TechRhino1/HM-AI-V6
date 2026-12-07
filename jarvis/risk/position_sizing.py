@@ -46,7 +46,7 @@ class PositionSizer:
         trade_style: str = "",
     ) -> float:
         risk_distance = abs(entry_price - sl_price)
-        if risk_distance <= 0 or account_balance <= 0:
+        if risk_distance <= 0 or account_balance <= 0 or not risk_pct or risk_pct <= 0:
             return 0.0
         # The caller's risk_pct is the ceiling. Captured before vol_scalar (max 1.25x) can lift it.
         caller_cap = float(risk_pct) if risk_pct and risk_pct > 0 else 0.0

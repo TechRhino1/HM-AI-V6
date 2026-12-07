@@ -62,8 +62,9 @@ def _mark(model: str, **fields: Any) -> None:
 
 
 def _blocked_until(model: str) -> float:
-    h = _health.get(model) or {}
-    return max(float(h.get("exhausted_until") or 0.0), float(h.get("busy_until") or 0.0))
+    with _health_lock:
+        h = _health.get(model) or {}
+        return max(float(h.get("exhausted_until") or 0.0), float(h.get("busy_until") or 0.0))
 
 
 def model_health(now: Optional[float] = None) -> List[Dict[str, Any]]:
@@ -159,7 +160,12 @@ class GeminiProvider(Provider):
                 except requests.RequestException as exc:
                     r, code = None, ("timeout" if isinstance(exc, requests.Timeout) else type(exc).__name__)
                 if code == 200:
-                    data = r.json()
+                    try:
+                        data = r.json()
+                    except ValueError as exc:
+                        raise ProviderError(f"gemini invalid JSON response: {exc}") from exc
+                    if not isinstance(data, dict):
+                        raise ProviderError("gemini unexpected non-object response")
                     if data.get("status") == "failed" or data.get("errors"):
                         raise ProviderError(f"gemini failed: {json.dumps(data.get('errors'))[:300]}")
                     _mark(m, last_ok_at=time.time(), last_status=200, busy_until=0.0)
@@ -216,7 +222,10 @@ class GeminiProvider(Provider):
             if s.get("type") == "function_call":
                 args = s.get("arguments") or {}
                 if isinstance(args, str):
-                    args = json.loads(args or "{}")
+                    try:
+                        args = json.loads(args or "{}")
+                    except ValueError as exc:
+                        raise ProviderError(f"gemini malformed tool args: {exc}") from exc
                 calls.append(ToolCall(id=str(s.get("id") or s.get("name")), name=s["name"], args=args))
         stop = "tool_use" if calls else ("max_tokens" if data.get("status") == "incomplete" else "end_turn")
         return ChatResult(text=self._text(steps), tool_calls=calls, stop_reason=stop, native=steps)

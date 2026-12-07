@@ -261,20 +261,15 @@ _MT5_INITIALIZED = False
 
 
 def ensure_mt5_connection() -> bool:
-    """Initialise the MT5 terminal once per process. Returns True if usable.
-
-    Without this, a metadata query (`build_symbol_meta`) would silently see
-    ``symbol_info() is None`` for every symbol simply because nobody had called
-    ``initialize()`` yet — which looks identical to "broker has no such symbol"
-    and is very easy to misdiagnose.
-    """
+    """Initialise the MT5 terminal via broker_symbols.ensure_mt5_terminal."""
     global _MT5_INITIALIZED
     if not MT5_AVAILABLE:
         return False
     if _MT5_INITIALIZED:
         return True
     try:
-        if mt5.initialize():
+        from jarvis.data.broker_symbols import ensure_mt5_terminal
+        if ensure_mt5_terminal():
             _MT5_INITIALIZED = True
             return True
     except Exception as exc:  # pragma: no cover
@@ -389,7 +384,8 @@ def validate_real_market_data(df: pd.DataFrame, symbol: str,
     cat = category or _category_of(symbol)
     trades_weekends = cat == "CRYPTO"
 
-    ts = pd.to_datetime(df["time"], utc=True)
+    import pandas.api.types as ptypes
+    ts = pd.to_datetime(df["time"], unit="s", utc=True) if ptypes.is_numeric_dtype(df["time"]) else pd.to_datetime(df["time"], utc=True)
     rows = len(df)
 
     # 1. Time must be monotonic and unique.
@@ -496,8 +492,9 @@ class MT5HistoryFetcher:
                 "Install it with `pip install MetaTrader5` and run the MT5 terminal."
             )
         if not self._connected:
-            if not mt5.initialize():
-                raise MT5UnavailableError(f"mt5.initialize() failed: {mt5.last_error()}")
+            if not ensure_mt5_connection():
+                last_err = mt5.last_error() if hasattr(mt5, "last_error") else "terminal unavailable"
+                raise MT5UnavailableError(f"mt5.initialize() failed: {last_err}")
             self._connected = True
             ti = mt5.terminal_info()
             ai = mt5.account_info()
@@ -701,8 +698,11 @@ class MT5HistoryFetcher:
             "meta": asdict(meta),
             "fetched_at": datetime.now(timezone.utc).isoformat(),
         }
-        with open(path.replace(".parquet", ".manifest.json"), "w", encoding="utf-8") as f:
+        manifest_path = path.replace(".parquet", ".manifest.json")
+        tmp_path = manifest_path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(manifest, f, indent=2)
+        os.replace(tmp_path, manifest_path)
         return manifest
 
 

@@ -245,8 +245,9 @@ class ExecutionEngine:
             try:
                 from jarvis.risk.trade_guard import note_sent
                 note_sent(decision.symbol, getattr(decision, "bias", ""), str(getattr(decision, "origin", "") or "arbiter"))
-            except Exception:
-                pass
+            except Exception as exc:  # the duplicate-order rule cannot see this order: say so
+                logger.warning("note_sent failed for %s (%s); duplicate-order guard will not see this order.",
+                               decision.symbol, exc)
         return res
 
     def _pre_send_verify(self, decision: DecisionObject, lots: float,
@@ -268,13 +269,16 @@ class ExecutionEngine:
             positions = list(getattr(state_mgr, "positions", None) or [])
             if not positions and hasattr(self.mt5_client, "get_open_positions"):
                 positions = list(self.mt5_client.get_open_positions() or [])
+                if not positions and getattr(self.mt5_client, "last_positions_ok", True) is False:
+                    raise RuntimeError("broker positions read failed; cannot verify the book is flat")
             acct = getattr(state_mgr, "account", None)
             equity = float(getattr(acct, "equity", 0.0) or 0.0)
             tick = self.mt5_client.get_tick(decision.symbol) if hasattr(self.mt5_client, "get_tick") else None
+            _req_live = not bool(getattr(self.mt5_client, "is_paper_or_offline", True))  # a property, not a method
             res = _tg.verify_pre_send(_tg.PreSendContext(
                 decision=decision, lots=float(lots), spec=dict(sym_spec or {}),
                 tick=tick if isinstance(tick, dict) else None, positions=positions,
-                equity=equity, origin=origin), cfg)
+                equity=equity, origin=origin, require_live_tick=bool(_req_live)), cfg)
         except Exception as exc:  # fail closed
             res = {"outcome": _tg.BLOCKED_RISK, "ms": 0.0, "mode": cfg.mode,
                    "reasons": [{"rule": "verifier_error", "ok": False, "detail": f"{type(exc).__name__}: {exc}"}]}
@@ -335,6 +339,12 @@ class ExecutionEngine:
             ORDERS_SUBMITTED.inc(mode=self._execution_mode(), status="BLOCKED")
 
             return {"status": "BLOCKED", "reason": "Execution unauthorized"}
+
+        _orig_order_type = str(getattr(decision, "order_type", "MARKET") or "MARKET").upper()
+        _orig_is_limit = "LIMIT" in _orig_order_type or "PENDING" in _orig_order_type
+        _orig_sl = round(float(getattr(decision, "stop_loss", 0.0) or 0.0), 8)
+        _orig_tp = round(float(getattr(decision, "take_profit", 0.0) or 0.0), 8)
+        _orig_lots = float(lots)
 
 
 
@@ -461,6 +471,8 @@ class ExecutionEngine:
             decision.sl_distance = planned_sl_dist
             decision.tp_distance = _fixed_r * planned_sl_dist
         executable_tp_dist = abs(decision.take_profit - decision.entry_price) if decision.take_profit > 0 else 0.0
+        decision.sl_distance = executable_sl_dist
+        decision.tp_distance = executable_tp_dist
 
 
 
@@ -641,13 +653,7 @@ class ExecutionEngine:
                 if _risk_per_lot > 0 and float(lots) > _vol_min:
                     _safe_lots = _budget_usd / _risk_per_lot
                     _safe_lots = max(_vol_min, math.floor(_safe_lots / _vol_step) * _vol_step)
-                    _step_dec = 2
-                    _step_str = f"{_vol_step:.8f}".rstrip("0")
-                    if "." in _step_str:
-                        _step_dec = len(_step_str.split(".")[1])
-                    else:
-                        _step_dec = 0
-                    _safe_lots = round(_safe_lots, _step_dec)
+                    _safe_lots = round(_safe_lots, volume_decimals(_vol_step))
                     _safe_risk = _safe_lots * _risk_per_lot
                     if _safe_lots >= _vol_min and _safe_risk <= (_budget_usd * 1.01) + 0.01:
                         logger.info(
@@ -760,6 +766,14 @@ class ExecutionEngine:
         if not isinstance(ask_price, (int, float)):
 
             ask_price = cur_price
+
+        if hasattr(self.mt5_client, "get_tick"):
+            _live_q = self.mt5_client.get_tick(decision.symbol)
+            if isinstance(_live_q, dict):
+                if isinstance(_live_q.get("bid"), (int, float)) and _live_q["bid"] > 0:
+                    bid_price = float(_live_q["bid"])
+                if isinstance(_live_q.get("ask"), (int, float)) and _live_q["ask"] > 0:
+                    ask_price = float(_live_q["ask"])
 
 
 
@@ -933,7 +947,16 @@ class ExecutionEngine:
 
                         decision.take_profit = self._quantize_price(decision.entry_price - executable_tp_dist, tick_sz, digits)
 
-
+                decision.order_type = limit_dir
+                if (
+                    not _orig_is_limit
+                    or abs(round(float(decision.stop_loss or 0.0), 8) - _orig_sl) > tick_sz
+                    or abs(round(float(decision.take_profit or 0.0), 8) - _orig_tp) > tick_sz
+                    or float(lots) != _orig_lots
+                ):
+                    _recheck = self._pre_send_verify(decision, lots, sym_spec)
+                    if _recheck is not None:
+                        return _recheck
 
                 res = self.mt5_client.place_pending_order(
 
@@ -981,7 +1004,16 @@ class ExecutionEngine:
 
                         decision.take_profit = self._quantize_price(ref_mkt_entry - executable_tp_dist, tick_sz, digits)
 
-
+                decision.order_type = "MARKET"
+                if (
+                    _orig_is_limit
+                    or abs(round(float(decision.stop_loss or 0.0), 8) - _orig_sl) > tick_sz
+                    or abs(round(float(decision.take_profit or 0.0), 8) - _orig_tp) > tick_sz
+                    or float(lots) != _orig_lots
+                ):
+                    _recheck = self._pre_send_verify(decision, lots, sym_spec)
+                    if _recheck is not None:
+                        return _recheck
 
                 res = self.mt5_client.send_market_order(
 
@@ -1027,7 +1059,16 @@ class ExecutionEngine:
 
                     decision.take_profit = self._quantize_price(ref_mkt_entry - executable_tp_dist, tick_sz, digits)
 
-
+            decision.order_type = "MARKET"
+            if (
+                _orig_is_limit
+                or abs(round(float(decision.stop_loss or 0.0), 8) - _orig_sl) > tick_sz
+                or abs(round(float(decision.take_profit or 0.0), 8) - _orig_tp) > tick_sz
+                or float(lots) != _orig_lots
+            ):
+                _recheck = self._pre_send_verify(decision, lots, sym_spec)
+                if _recheck is not None:
+                    return _recheck
 
             res = self.mt5_client.send_market_order(
 

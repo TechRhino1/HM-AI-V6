@@ -20,9 +20,11 @@ _cache: Dict[str, Tuple[float, Any]] = {}
 
 def _get(url: str, ttl: float) -> Any:
     global _session
-    hit = _cache.get(url)
-    if hit and time.time() - hit[0] < ttl:
-        return hit[1]
+    now = time.time()
+    with _lock:
+        hit = _cache.get(url)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
     for attempt in (0, 1):
         try:
             with _lock:
@@ -34,7 +36,10 @@ def _get(url: str, ttl: float) -> Any:
             r = s.get(url, headers=HEADERS, timeout=12)
             if r.status_code == 200:
                 data = r.json()
-                _cache[url] = (time.time(), data)
+                with _lock:
+                    if len(_cache) >= 256:
+                        _cache.pop(min(_cache, key=lambda k: _cache[k][0]), None)
+                    _cache[url] = (time.time(), data)
                 return data
         except Exception:
             continue

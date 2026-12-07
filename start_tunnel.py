@@ -2,10 +2,9 @@
 HM Algo 2.0 — Automated Remote Access Tunnel Launcher Script.
 Connects with your authenticated localhost.run account or Serveo fallback.
 """
+import os
 import subprocess
-import urllib.request
 import socket
-import json
 import sys
 import time
 
@@ -36,9 +35,12 @@ def main():
     print(f"   ->  http://{local_ip}:{port}", flush=True)
     print("\n2. STARTING AUTHENTICATED GLOBAL HTTPS TUNNEL (For 4G/5G mobile access)...", flush=True)
 
+    known_hosts = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tunnel_known_hosts")
+    os.makedirs(os.path.dirname(known_hosts), exist_ok=True)
     cmd = [
         "ssh",
-        "-o", "StrictHostKeyChecking=no",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", f"UserKnownHostsFile={known_hosts}",
         "-o", "ServerAliveInterval=20",
         "-o", "ServerAliveCountMax=10",
         "-R", f"80:127.0.0.1:{port}",
@@ -46,7 +48,7 @@ def main():
     ]
 
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         tunnel_url = None
 
         for _ in range(25):

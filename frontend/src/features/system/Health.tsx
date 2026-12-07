@@ -3,6 +3,7 @@ import { api } from "../../lib/api";
 import { usePoll } from "../../lib/hooks";
 import { ago, fixed } from "../../lib/format";
 import { Badge, Card, Empty, ErrorNote, KV, Loading, Meter } from "../../components/ui";
+import { useFeedback } from "../../components/feedback";
 import { Gauge, HEALTH_TONE, levelOf, StatusStrip } from "../../components/viz";
 import type { Health as Level, Pass } from "../../components/viz";
 import { CHECK_LABEL, countByStatus, groupChecks } from "./logic";
@@ -67,14 +68,19 @@ export function Machine({ resources, latency }: { resources?: Check; latency?: C
 /** Monitor and self-heal alerts, newest first, kept across restarts (data/alerts). */
 function SystemAlerts() {
   const res = usePoll<{ alerts: SystemAlert[] }>("/api/alerts?limit=100", 15000);
+  const { toast } = useFeedback();
   const [acked, setAcked] = useState<Set<string>>(new Set());
   const [all, setAll] = useState(false);
   const rows = (res.data?.alerts || []).map((a) => ({ ...a, acknowledged: a.acknowledged || acked.has(a.id) }));
   const open = rows.filter((a) => !a.acknowledged && a.severity !== "INFO");
   const shown = all ? rows : open;
   const ack = async (ids: string[]) => {
-    await api.post("/api/system-alerts/ack", { ids });
-    setAcked((s) => new Set([...s, ...ids]));
+    try {
+      await api.post("/api/system-alerts/ack", { ids });
+      setAcked((s) => new Set([...s, ...ids]));
+    } catch (e: any) {
+      toast("down", "Could not acknowledge alert(s)", e?.message || "Request failed");
+    }
   };
   return (
     <Card title="Alerts" sub={`${open.length} to acknowledge · recoveries show as info · history survives restarts`}

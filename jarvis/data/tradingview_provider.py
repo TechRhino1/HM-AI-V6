@@ -235,6 +235,8 @@ class TradingViewDataProvider:
     def __init__(self, request_timeout: float = 1.0):
         self.request_timeout = request_timeout
         try:
+            # Process-wide safety net the engine has always run with: a network call that sets no
+            # timeout of its own fails after 1s instead of hanging a worker thread.
             socket.setdefaulttimeout(1.0)
         except Exception as exc:
             logger.warning("Could not set default socket timeout: %s", exc)
@@ -551,7 +553,7 @@ class TradingViewDataProvider:
                             "close": close_p,
                             "change_val": float(d[3]) if d[3] is not None else 0.0,
                             "change_pct": float(d[2]) if d[2] is not None else 0.0,
-                            "volume": int(d[4] or 0),
+                            "volume": int(float(d[4] or 0)),
                             "rsi": float(d[8]) if d[8] is not None else 50.0,
                             "macd": float(d[9]) if d[9] is not None else 0.0,
                             "recommendation": float(d[10]) if d[10] is not None else 0.0,
@@ -574,11 +576,20 @@ class TradingViewDataProvider:
         # price used to be synthesised here; it was invented data, so callers now see the
         # symbol as missing and report it unavailable instead.
 
-        # Update cache under lock
+        # Update cache under lock (bounded to 512 entries)
         with self._cache_lock:
             for k, v in quotes.items():
                 self._quote_cache[k] = v
                 self._quote_cache_time[k] = now
+            if len(self._quote_cache) > 512:
+                expired = [ck for ck, ts in self._quote_cache_time.items() if now - ts >= self._cache_ttl_sec]
+                for ck in expired:
+                    self._quote_cache.pop(ck, None)
+                    self._quote_cache_time.pop(ck, None)
+                while len(self._quote_cache) > 512:
+                    oldest = min(self._quote_cache_time, key=self._quote_cache_time.get)
+                    self._quote_cache.pop(oldest, None)
+                    self._quote_cache_time.pop(oldest, None)
 
         return quotes
 

@@ -11,12 +11,20 @@ Detects non-confirmation between correlated assets at key swing highs and lows:
 """
 import time
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional, Tuple, List
 import pandas as pd
 import numpy as np
 
 logger = logging.getLogger("JARVIS_SMTDivergence")
+
+
+def locked(fn, *args, **kwargs):
+    """Run a MetaTrader5 call under the process-wide broker lock (the bindings are not thread-safe).
+    Imported lazily: jarvis.execution imports this package, so a top-level import would be a cycle."""
+    from jarvis.execution.broker_lock import locked as _locked
+    return _locked(fn, *args, **kwargs)
 
 
 def _get_swings(df: pd.DataFrame) -> Tuple[List[Tuple[int, float]], List[Tuple[int, float]]]:
@@ -97,6 +105,7 @@ class MetalsSMTEngine:
     def __init__(self, cache_ttl_seconds: float = 20.0):
         self.cache_ttl = cache_ttl_seconds
         self._cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._lock = threading.Lock()
 
     @staticmethod
     def is_metal(symbol: str) -> bool:
@@ -120,10 +129,11 @@ class MetalsSMTEngine:
 
         now_t = time.time()
         cache_key = f"{symbol.upper()}"
-        if cache_key in self._cache:
-            c_time, c_val = self._cache[cache_key]
-            if (now_t - c_time) < self.cache_ttl:
-                return dict(c_val)
+        with self._lock:
+            if cache_key in self._cache:
+                c_time, c_val = self._cache[cache_key]
+                if (now_t - c_time) < self.cache_ttl:
+                    return dict(c_val)
 
         try:
             import MetaTrader5 as mt5
@@ -140,15 +150,16 @@ class MetalsSMTEngine:
                     "leader": "NONE",
                     "description": "Metals pair symbol unavailable at broker"
                 }
-                self._cache[cache_key] = (now_t, res)
+                with self._lock:
+                    self._cache[cache_key] = (now_t, res)
                 return res
 
-            rates_gold = mt5.copy_rates_from_pos(gold_sym, mt5.TIMEFRAME_M15, 0, 32)
-            rates_silver = mt5.copy_rates_from_pos(silver_sym, mt5.TIMEFRAME_M15, 0, 32)
+            rates_gold = locked(mt5.copy_rates_from_pos, gold_sym, mt5.TIMEFRAME_M15, 0, 32)
+            rates_silver = locked(mt5.copy_rates_from_pos, silver_sym, mt5.TIMEFRAME_M15, 0, 32)
 
             if rates_gold is None or rates_silver is None or len(rates_gold) < 15 or len(rates_silver) < 15:
-                rates_gold = mt5.copy_rates_from_pos(gold_sym, mt5.TIMEFRAME_H1, 0, 32)
-                rates_silver = mt5.copy_rates_from_pos(silver_sym, mt5.TIMEFRAME_H1, 0, 32)
+                rates_gold = locked(mt5.copy_rates_from_pos, gold_sym, mt5.TIMEFRAME_H1, 0, 32)
+                rates_silver = locked(mt5.copy_rates_from_pos, silver_sym, mt5.TIMEFRAME_H1, 0, 32)
 
             if rates_gold is None or rates_silver is None or len(rates_gold) < 15 or len(rates_silver) < 15:
                 res = {
@@ -158,7 +169,8 @@ class MetalsSMTEngine:
                     "leader": "NONE",
                     "description": "Insufficient MT5 broker rates for pair"
                 }
-                self._cache[cache_key] = (now_t, res)
+                with self._lock:
+                    self._cache[cache_key] = (now_t, res)
                 return res
 
             df_g = pd.DataFrame(rates_gold)
@@ -177,7 +189,8 @@ class MetalsSMTEngine:
                         "leader": "NONE",
                         "description": "Secondary metal (Silver) out of sync or market closed"
                     }
-                    self._cache[cache_key] = (now_t, res)
+                    with self._lock:
+                        self._cache[cache_key] = (now_t, res)
                     return res
 
             g_highs, g_lows = _get_swings(df_g)
@@ -194,7 +207,8 @@ class MetalsSMTEngine:
                 "score_bonus": score_bonus,
                 "description": desc
             }
-            self._cache[cache_key] = (now_t, res)
+            with self._lock:
+                self._cache[cache_key] = (now_t, res)
             return res
 
         except Exception as e:
@@ -206,7 +220,8 @@ class MetalsSMTEngine:
                 "leader": "NONE",
                 "description": f"Offline ({e})"
             }
-            self._cache[cache_key] = (now_t, res)
+            with self._lock:
+                self._cache[cache_key] = (now_t, res)
             return res
 
 
@@ -215,6 +230,7 @@ class IndicesSMTEngine:
     def __init__(self, cache_ttl_seconds: float = 20.0):
         self.cache_ttl = cache_ttl_seconds
         self._cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._lock = threading.Lock()
 
     @staticmethod
     def is_index(symbol: str) -> bool:
@@ -227,10 +243,11 @@ class IndicesSMTEngine:
 
         now_t = time.time()
         cache_key = "INDICES"
-        if cache_key in self._cache:
-            c_time, c_val = self._cache[cache_key]
-            if (now_t - c_time) < self.cache_ttl:
-                return dict(c_val)
+        with self._lock:
+            if cache_key in self._cache:
+                c_time, c_val = self._cache[cache_key]
+                if (now_t - c_time) < self.cache_ttl:
+                    return dict(c_val)
 
         try:
             import MetaTrader5 as mt5
@@ -250,12 +267,12 @@ class IndicesSMTEngine:
                 self._cache[cache_key] = (now_t, res)
                 return res
 
-            r_spx = mt5.copy_rates_from_pos(spx_sym, mt5.TIMEFRAME_M15, 0, 32)
-            r_ndx = mt5.copy_rates_from_pos(ndx_sym, mt5.TIMEFRAME_M15, 0, 32)
+            r_spx = locked(mt5.copy_rates_from_pos, spx_sym, mt5.TIMEFRAME_M15, 0, 32)
+            r_ndx = locked(mt5.copy_rates_from_pos, ndx_sym, mt5.TIMEFRAME_M15, 0, 32)
 
             if r_spx is None or r_ndx is None or len(r_spx) < 15 or len(r_ndx) < 15:
-                r_spx = mt5.copy_rates_from_pos(spx_sym, mt5.TIMEFRAME_H1, 0, 32)
-                r_ndx = mt5.copy_rates_from_pos(ndx_sym, mt5.TIMEFRAME_H1, 0, 32)
+                r_spx = locked(mt5.copy_rates_from_pos, spx_sym, mt5.TIMEFRAME_H1, 0, 32)
+                r_ndx = locked(mt5.copy_rates_from_pos, ndx_sym, mt5.TIMEFRAME_H1, 0, 32)
 
             if r_spx is None or r_ndx is None or len(r_spx) < 15 or len(r_ndx) < 15:
                 res = {"smt_active": False, "smt_type": "NONE", "score_bonus": 0.0, "leader": "NONE", "description": "Rates unavailable"}
@@ -320,6 +337,7 @@ class ForexSMTEngine:
     def __init__(self, cache_ttl_seconds: float = 20.0):
         self.cache_ttl = cache_ttl_seconds
         self._cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._lock = threading.Lock()
 
     @staticmethod
     def is_fx_major(symbol: str) -> bool:
@@ -332,10 +350,11 @@ class ForexSMTEngine:
 
         now_t = time.time()
         cache_key = "FOREX_MAJORS"
-        if cache_key in self._cache:
-            c_time, c_val = self._cache[cache_key]
-            if (now_t - c_time) < self.cache_ttl:
-                return self._adjust_for_symbol(symbol, c_val)
+        with self._lock:
+            if cache_key in self._cache:
+                c_time, c_val = self._cache[cache_key]
+                if (now_t - c_time) < self.cache_ttl:
+                    return self._adjust_for_symbol(symbol, c_val)
 
         try:
             import MetaTrader5 as mt5
@@ -355,12 +374,12 @@ class ForexSMTEngine:
                 self._cache[cache_key] = (now_t, res)
                 return res
 
-            r_eur = mt5.copy_rates_from_pos(eur_sym, mt5.TIMEFRAME_M15, 0, 32)
-            r_gbp = mt5.copy_rates_from_pos(gbp_sym, mt5.TIMEFRAME_M15, 0, 32)
+            r_eur = locked(mt5.copy_rates_from_pos, eur_sym, mt5.TIMEFRAME_M15, 0, 32)
+            r_gbp = locked(mt5.copy_rates_from_pos, gbp_sym, mt5.TIMEFRAME_M15, 0, 32)
 
             if r_eur is None or r_gbp is None or len(r_eur) < 15 or len(r_gbp) < 15:
-                r_eur = mt5.copy_rates_from_pos(eur_sym, mt5.TIMEFRAME_H1, 0, 32)
-                r_gbp = mt5.copy_rates_from_pos(gbp_sym, mt5.TIMEFRAME_H1, 0, 32)
+                r_eur = locked(mt5.copy_rates_from_pos, eur_sym, mt5.TIMEFRAME_H1, 0, 32)
+                r_gbp = locked(mt5.copy_rates_from_pos, gbp_sym, mt5.TIMEFRAME_H1, 0, 32)
 
             if r_eur is None or r_gbp is None or len(r_eur) < 15 or len(r_gbp) < 15:
                 res = {"smt_active": False, "smt_type": "NONE", "score_bonus": 0.0, "leader": "NONE", "description": "Rates unavailable"}

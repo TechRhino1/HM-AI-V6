@@ -78,11 +78,17 @@ data/snapshots/
 data/manifests/
 data/metadata/
 
-# Canonical runtime database directory (see jarvis/config/paths.py)
-!data/*.db
+# Runtime data in data/ (keep calibrated JSON/manifests in data/models/, keep runtime state untracked)
+data/*.db
 data/*_demo.db
 data/jarvis_users.db
 data/jarvis_live.db
+data/jarvis_loss_cooldown.json
+data/decisions/
+data/advisories/
+data/logs/
+data/forward_tests/
+data/tunnel_known_hosts
 data/news_*_cache.json
 data/*.db-shm
 data/*.db-wal

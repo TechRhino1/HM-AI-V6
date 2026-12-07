@@ -211,7 +211,8 @@ class ExposureManager:
         account: AccountSnapshot,
         is_second_trade_approved: bool = False,
         incoming_risk_usd: float = 0.0,
-        pending_risk_usd: float = 0.0
+        pending_risk_usd: float = 0.0,
+        trade_style: str = "",
     ) -> Dict[str, Any]:
         breaches = []
         target_canon = resolve_symbol(symbol).canonical
@@ -223,7 +224,7 @@ class ExposureManager:
         # use up the main engine's slots (2026-11-18: 4 FT trades filled all 4).
         main_positions = [p for p in positions if not is_forward_test(p)]
         for p in main_positions:
-            side = getattr(p, "side", getattr(p, "type", "")).upper()
+            side = str(getattr(p, "side", getattr(p, "type", "")) or "").upper()
             sl = float(getattr(p, "sl", 0.0) or 0.0)
             entry = float(getattr(p, "entry_price", getattr(p, "open_price", 0.0)) or 0.0)
             status = str(getattr(p, "milestone_status", "") or "")
@@ -280,7 +281,7 @@ class ExposureManager:
             # use its symbol's min-lot ceiling, but only as the single position at risk.
             if open_risk_usd <= 0:
                 from jarvis.risk.account_tier import min_lot_risk_cap
-                effective_portfolio_risk_cap = max(effective_portfolio_risk_cap, min_lot_risk_cap(account.equity, symbol)[1])
+                effective_portfolio_risk_cap = max(effective_portfolio_risk_cap, min_lot_risk_cap(account.equity, symbol, trade_style)[1])
             max_acceptable_dollar_risk = (effective_portfolio_risk_cap / 100.0) * account.equity
 
             if total_risk_pct > effective_portfolio_risk_cap + 1e-9:
@@ -313,7 +314,7 @@ class ExposureManager:
                     pos_notional = (pos.volume * contract_size * current_price) / max(usdjpy_rate, 1.0)
                 else:
                     pos_notional = pos.volume * contract_size * current_price
-                if getattr(pos, 'side', getattr(pos, 'type', '')).upper() in ('BUY', 'LONG', '0'):
+                if str(getattr(pos, 'side', getattr(pos, 'type', '')) or '').upper() in ('BUY', 'LONG', '0'):
                     long_notional += pos_notional
                 else:
                     short_notional += pos_notional

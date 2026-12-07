@@ -18,6 +18,13 @@ from jarvis.intelligence.order_flow import InstitutionalVolumeOrderFlowEngine
 from jarvis.market.candlestick_patterns import CandlestickPriceActionEngine
 
 
+def locked(fn, *args, **kwargs):
+    """Run a MetaTrader5 call under the process-wide broker lock (the bindings are not thread-safe).
+    Imported lazily: jarvis.execution imports this package, so a top-level import would be a cycle."""
+    from jarvis.execution.broker_lock import locked as _locked
+    return _locked(fn, *args, **kwargs)
+
+
 def _decision_time(df: pd.DataFrame, ts_col: Optional[str], bar_open: datetime) -> datetime:
     """When the decision is actually taken: min(now, last bar open + bar length).
 
@@ -87,8 +94,8 @@ class MarketContextEngine:
             b_sym = resolve_broker_symbol("BTCUSD")
             e_sym = resolve_broker_symbol("ETHUSD")
 
-            r_b = mt5.copy_rates_from_pos(b_sym, mt5.TIMEFRAME_H1, 0, 24)
-            r_e = mt5.copy_rates_from_pos(e_sym, mt5.TIMEFRAME_H1, 0, 24)
+            r_b = locked(mt5.copy_rates_from_pos, b_sym, mt5.TIMEFRAME_H1, 0, 24)
+            r_e = locked(mt5.copy_rates_from_pos, e_sym, mt5.TIMEFRAME_H1, 0, 24)
 
             if r_b is None or r_e is None or len(r_b) < 10 or len(r_e) < 10:
                 return {}

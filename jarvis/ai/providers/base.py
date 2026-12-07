@@ -11,7 +11,15 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-KEY_ENV_VARS = ("GEMINI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENROUTER_API_KEY")
+KEY_ENV_VARS = (
+    "GEMINI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENROUTER_API_KEY",
+    "JARVIS_COPILOT_API_KEY",
+    "JARVIS_SECRET_KEY",
+    "JARVIS_ADMIN_PASS",
+)
 
 
 def redact(text: Any) -> str:
@@ -21,6 +29,7 @@ def redact(text: Any) -> str:
         v = os.environ.get(var)
         if v and len(v) >= 4:
             s = s.replace(v, "[REDACTED]")
+    s = re.sub(r"(Bearer\s+)[A-Za-z0-9._:/+\-=]{12,}", r"\1[REDACTED]", s, flags=re.IGNORECASE)
     return re.sub(r"(key=|api[_-]?key[\"':= ]+)[A-Za-z0-9_\-]{8,}", r"\1[REDACTED]", s, flags=re.IGNORECASE)
 
 
@@ -99,7 +108,7 @@ def run_tool_loop(provider: Provider, system: str, messages: List[Any], tools: L
     Returns {text, stop_reason, calls: [{name, args, result}]}. `execute` returns a JSON-able payload.
     """
     start = len(messages)
-    for _ in range(8):  # bounded restarts: one per model fallback at most
+    for _ in range(3):  # bounded restarts across provider fallbacks
         del messages[start:]
         try:
             return _tool_loop(provider, system, messages, tools, execute, max_steps, effort, on_event)
@@ -111,13 +120,15 @@ def run_tool_loop(provider: Provider, system: str, messages: List[Any], tools: L
 def _tool_loop(provider, system, messages, tools, execute, max_steps, effort, on_event) -> Dict[str, Any]:
     calls: List[Dict[str, Any]] = []
     res = ChatResult(text="")
+    total_chars = 0
+    _MAX_TOTAL_CHARS = 60_000
     for _ in range(max_steps):
         res = provider.chat(messages, tools, system, effort=effort)
         if res.stop_reason == "refusal" or not res.tool_calls:
             break
         provider.append_turn(messages, res)
         outs = []
-        for tc in res.tool_calls:
+        for tc in res.tool_calls[:6]:
             if on_event:
                 on_event("tool", {"name": tc.name, "args": tc.args})
             try:
@@ -126,8 +137,15 @@ def _tool_loop(provider, system, messages, tools, execute, max_steps, effort, on
                 payload = {"error": redact(f"{type(exc).__name__}: {exc}")}
             calls.append({"name": tc.name, "args": tc.args, "result": payload})
             s = json.dumps(payload, default=str)
-            outs.append((tc, s if len(s) <= 24000 else s[:24000] + " …(truncated)"))
+            chunk = s if len(s) <= 24000 else s[:24000] + " …(truncated)"
+            remaining = max(0, _MAX_TOTAL_CHARS - total_chars)
+            if len(chunk) > remaining:
+                chunk = chunk[:remaining] + " …(budget capped)"
+            total_chars += len(chunk)
+            outs.append((tc, chunk))
         provider.append_tool_results(messages, outs)
+        if total_chars >= _MAX_TOTAL_CHARS:
+            break
     else:
         res = ChatResult(text=res.text, stop_reason="max_steps")
     return {"text": res.text, "stop_reason": res.stop_reason, "calls": calls}

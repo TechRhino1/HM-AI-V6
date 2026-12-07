@@ -39,7 +39,9 @@ where an ATR multiple was compared against a pip count.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
+import threading
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
@@ -72,6 +74,7 @@ DEFAULT_TIME_STOP_MINUTES = 120.0
 # (symbol, trade_style, regime, digits) -> ExitPolicy for O(1) zero-alloc lookups.
 _RESOLVED_POLICY_CACHE: dict = {}
 _ROUTE_FAILED: set = set()  # (symbol, style) whose exit routing already logged a traceback
+_POLICY_CACHE_LOCK = threading.Lock()
 
 @dataclass
 class ExitPolicy:
@@ -160,8 +163,9 @@ class ExitPolicy:
             # Live: fail closed onto the measured live exit, never the unlocked base policy; the hold
             # list keeps its hold variant. Traceback once per cell, not on every monitor tick.
             key = (str(symbol).upper(), str(trade_style).upper())
-            first = key not in _ROUTE_FAILED
-            _ROUTE_FAILED.add(key)
+            with _POLICY_CACHE_LOCK:
+                first = key not in _ROUTE_FAILED
+                _ROUTE_FAILED.add(key)
             logger.error("Exit-mode routing failed for %s %s (%s); using institutional_lock%s.",
                          symbol, trade_style, exc, " (hold)" if in_hold else "", exc_info=first)
             return institutional_lock(pol, hold=in_hold)
@@ -194,8 +198,9 @@ class ExitPolicy:
         except Exception:
             _fixed_key = None
         cache_key = (sym_str, style_str, reg_key, digits, _fixed_key)
-        if cache_key in _RESOLVED_POLICY_CACHE:
-            return _RESOLVED_POLICY_CACHE[cache_key]
+        with _POLICY_CACHE_LOCK:
+            if cache_key in _RESOLVED_POLICY_CACHE:
+                return _RESOLVED_POLICY_CACHE[cache_key]
 
         # Calibrated symbols exit on the geometry their out-of-sample expectancy was
         # measured with (same helper the BacktestEngine uses), not the style profile.
@@ -205,7 +210,8 @@ class ExitPolicy:
             pol = _geom.to_policy(symbol, spec)
             pol.trade_style = style_str
             pol.time_stop_minutes = float(_geom.max_bars) * 60.0  # max_bars is H1-calibrated
-            _RESOLVED_POLICY_CACHE[cache_key] = pol
+            with _POLICY_CACHE_LOCK:
+                _RESOLVED_POLICY_CACHE[cache_key] = pol
             return pol
 
         try:
@@ -269,11 +275,13 @@ class ExitPolicy:
                 pip_size=float(getattr(cfg, "pip_size", pip_size) or pip_size),
                 profit_locks=not fixed_target,
             )
-            _RESOLVED_POLICY_CACHE[cache_key] = pol
+            with _POLICY_CACHE_LOCK:
+                _RESOLVED_POLICY_CACHE[cache_key] = pol
             return pol
         except Exception:
             fallback_pol = cls(symbol=str(symbol), trade_style=trade_style, digits=digits, pip_size=pip_size)
-            _RESOLVED_POLICY_CACHE[cache_key] = fallback_pol
+            with _POLICY_CACHE_LOCK:
+                _RESOLVED_POLICY_CACHE[cache_key] = fallback_pol
             return fallback_pol
 
     def buffer_distance(self, risk_dist: float) -> float:
@@ -670,7 +678,7 @@ def _institutional_trail(dec, is_buy, entry, current_sl, price, risk_dist, peak_
         if dec.new_sl == 0 or sgn * (level - dec.new_sl) > 0:
             dec.new_sl = level
             dec.actions.append(f"{tag}@{level}")
-    dec.be_locked = sgn * (dec.new_sl - entry) >= 0
+    dec.be_locked = bool(dec.new_sl > 0 and sgn * (dec.new_sl - entry) >= 0)
     dec.trail_active = True
     return dec
 
@@ -702,7 +710,7 @@ def apply_exit_mode(pol: "ExitPolicy", mode: Optional[str], hold: bool = False) 
                                    lock_floor_r=None, trail_r=None, lock_partial_pct=0.0)
     if mode in EXIT_VARIANTS:
         return dataclasses.replace(institutional_lock(pol), **EXIT_VARIANTS[mode])
-    return pol
+    return dataclasses.replace(pol)
 
 
 _CELLS_CHECKED = [0.0]   # monotonic time of the last settings.json stat (one per second, not per lookup)

@@ -138,6 +138,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
     _CANDLES_CACHE: ClassVar[BoundedTTLCache] = BoundedTTLCache(
         max_entries=256, ttl_sec=1.0, name="server.candles"
     )
+    _CACHE_LOCK = threading.Lock()
     
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     root_dir = os.path.dirname(base_dir)
@@ -218,10 +219,61 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
     def _session_cookie(self, token: str, max_age: int) -> str:
         attrs = [f"jarvis_auth_token={token}", "Path=/", f"Max-Age={max_age}", "HttpOnly", "SameSite=Strict"]
         # The tunnel terminates HTTPS and forwards plain HTTP: honour its proto header.
-        via_https = (self.headers.get("X-Forwarded-Proto", "") if getattr(self, "headers", None) else "").lower() == "https"
+        hdrs = getattr(self, "headers", None) or {}
+        via_https = (hdrs.get("X-Forwarded-Proto", "")).lower() == "https" or bool(hdrs.get("CF-Ray"))
         if via_https or os.environ.get("JARVIS_COOKIE_SECURE", "").lower() in {"1", "true", "yes"}:
             attrs.append("Secure")
         return "; ".join(attrs)
+
+    def _effective_client_ip(self) -> Tuple[str, bool]:
+        """Return (client_ip, is_forwarded) so tunneled requests never inherit loopback rate-limit relaxations."""
+        raw_ip = str(self.client_address[0]) if hasattr(self, "client_address") and self.client_address else ""
+        hdrs = getattr(self, "headers", None) or {}
+        has_proxy_hdr = any(hdrs.get(h) for h in (
+            "X-Forwarded-For", "X-Forwarded-Host", "CF-Connecting-IP", "CF-Ray", "X-Real-IP", "Forwarded"
+        ))
+        if raw_ip in ("127.0.0.1", "::1", "localhost") and has_proxy_hdr:
+            cf_ip = (hdrs.get("CF-Connecting-IP") or "").strip()
+            # Rightmost entry: the one our tunnel appended. The leftmost is whatever the caller sent,
+            # so keying the lockout on it would let an attacker rotate it per attempt.
+            xff = (hdrs.get("X-Forwarded-For") or "").split(",")[-1].strip()
+            x_real = (hdrs.get("X-Real-IP") or "").strip()
+            return (cf_ip or xff or x_real or "tunneled"), True
+        return raw_ip, has_proxy_hdr
+
+    @staticmethod
+    def _parse_int(val: Any, default: Optional[int] = None, *, min_val: Optional[int] = None, max_val: Optional[int] = None, label: str = "value") -> int:
+        if val is None or (isinstance(val, str) and not val.strip()):
+            if default is not None:
+                return default
+            raise ValueError(f"Invalid {label}")
+        try:
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid {label}")
+            parsed = int(val)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid {label}") from exc
+        if min_val is not None:
+            parsed = max(min_val, parsed)
+        if max_val is not None:
+            parsed = min(max_val, parsed)
+        return parsed
+
+    @staticmethod
+    def _parse_float(val: Any, default: Optional[float] = None, *, label: str = "value") -> float:
+        if val is None or (isinstance(val, str) and not val.strip()):
+            if default is not None:
+                return default
+            raise ValueError(f"Invalid {label}")
+        try:
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid {label}")
+            parsed = float(val)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid {label}") from exc
+        if not math.isfinite(parsed):
+            raise ValueError(f"Invalid {label}")
+        return parsed
 
     def address_string(self):
         """Avoid blocking reverse DNS lookup on each request."""
@@ -233,19 +285,26 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         """Check if request originates locally on the host machine without reverse proxying, and block cross-site CSRF."""
         client_ip = self.client_address[0] if hasattr(self, "client_address") and self.client_address else ""
         if client_ip in ("127.0.0.1", "::1", "localhost"):
-            forwarded = self.headers.get("X-Forwarded-For") or self.headers.get("X-Forwarded-Host")
+            hdrs = getattr(self, "headers", None) or {}
+            forwarded = any(hdrs.get(h) for h in (
+                "X-Forwarded-For", "X-Forwarded-Host", "CF-Connecting-IP", "CF-Ray", "X-Real-IP", "Forwarded"
+            ))
             if not forwarded:
-                host = self.headers.get("Host", "").split(":")[0]
+                raw_host = hdrs.get("Host", "")
+                parsed_host = urlparse(f"//{raw_host}")
+                host = parsed_host.hostname or ""
                 if host in ("127.0.0.1", "localhost", "::1"):
                     # Cross-site CSRF check
-                    sec_fetch = self.headers.get("Sec-Fetch-Site", "")
-                    sec_mode = self.headers.get("Sec-Fetch-Mode", "")
+                    sec_fetch = hdrs.get("Sec-Fetch-Site", "")
+                    sec_mode = hdrs.get("Sec-Fetch-Mode", "")
                     if sec_fetch in ("cross-site",) and sec_mode not in ("navigate", "nested-navigate", ""):
                         return False
-                    origin = self.headers.get("Origin", "")
+                    origin = hdrs.get("Origin", "")
                     if origin:
-                        parsed_origin = urlparse(origin).netloc.split(":")[0]
-                        if parsed_origin not in ("127.0.0.1", "localhost", "::1"):
+                        parsed_origin = urlparse(origin)
+                        if parsed_origin.hostname not in ("127.0.0.1", "localhost", "::1"):
+                            return False
+                        if parsed_host.port and parsed_origin.port != parsed_host.port:
                             return False
                     return True
         return False
@@ -310,7 +369,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         micro account while the bot's own orders were capped at 0.5%. The same
         ceiling now applies to every route.
         """
-        cb = getattr(self.orchestrator, "circuit_breaker", None) if hasattr(self, "orchestrator") else None
+        has_inst_orch = "orchestrator" in getattr(self, "__dict__", {})
+        orch = self.__dict__["orchestrator"] if has_inst_orch else getattr(self, "orchestrator", None)
+        if orch is None and isinstance(self, JarvisRequestHandler) and not has_inst_orch:
+            orch = JarvisRequestHandler.orchestrator
+        cb = getattr(orch, "circuit_breaker", None) if orch is not None else None
         if cb and getattr(cb, "is_tripped", False):
             return f"Circuit breaker tripped: {getattr(cb, 'trip_reason', 'Active circuit breaker halt')}"
         
@@ -325,7 +388,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         else:
             equity = float(equity)
 
-        dg = getattr(self.orchestrator, "drawdown_guard", None) if hasattr(self, "orchestrator") else None
+        if equity <= 0:
+            return "Cannot verify account equity; order blocked until broker equity is readable."
+
+        dg = getattr(orch, "drawdown_guard", None) if orch is not None else None
         if dg and equity > 0:
             if isinstance(acc, dict):
                 balance = float(acc.get("balance", equity) or equity)
@@ -339,7 +405,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 return f"Drawdown limit reached: {'; '.join(str(b) for b in breaches)}"
 
         from jarvis.risk.position_sizing import PositionSizer
-        max_lot = PositionSizer.get_max_lot_cap(equity) if equity > 0 else 5.0
+        max_lot = PositionSizer.get_max_lot_cap(equity)
         if lots > max_lot:
             return f"Volume {lots} exceeds safety cap of {max_lot} lots for equity ${equity:.2f}"
 
@@ -362,7 +428,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             return "Cannot verify open-position count; manual order blocked until the broker state is readable."
 
         # Stop-distance monetary ceiling, identical to the dispatch ceiling.
-        if symbol and price and sl and equity > 0:
+        if symbol and sl and equity > 0:
+            if not price or float(price) <= 0:
+                return f"Cannot verify stop distance without a valid price for {symbol}; order blocked."
             try:
                 from jarvis.config.settings import SETTINGS
                 from jarvis.data.symbol_registry import get_dollar_risk_per_price_unit
@@ -723,10 +791,12 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._get_not_found()
         except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
             pass
+        except ValueError as e:
+            self._send_json({"status": "FAILED", "error": str(e)}, status_code=400)
         except Exception as e:
             logger.error(f"Error handling GET {path}: {e}", exc_info=True)
             try:
-                self._send_json({"error": str(e)}, status_code=500)
+                self._send_json({"error": "Internal server error"}, status_code=500)
             except Exception:
                 pass
         finally:
@@ -813,7 +883,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         # `alerts`/`count` are the system (observability) alerts as before; `rules` are user market alert rules.
         from jarvis.observability.alerting import ALERT_MANAGER
         from jarvis.markets import alerts as market_alerts
-        limit = int(query.get("limit", [50])[0])
+        limit = self._parse_int(query.get("limit", [50])[0], default=50, min_val=1, max_val=500, label="limit")
         alerts = ALERT_MANAGER.get_recent_alerts(limit=limit)
         self._send_json({"alerts": alerts, "count": len(alerts), "rules": market_alerts.list_rules(),
                          "rule_types": market_alerts.RULE_TYPES})
@@ -855,7 +925,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
         sym = query.get("symbol", ["XAUUSD"])[0]
         tf = query.get("timeframe", query.get("tf", ["H1"]))[0]
-        bars = max(1, min(5000, int(query.get("num_bars", query.get("bars", [200]))[0])))
+        bars = self._parse_int(query.get("num_bars", query.get("bars", [200]))[0], default=200, min_val=1, max_val=5000, label="bars")
         with_reg = query.get("with_regimes", ["false"])[0].lower() in ("true", "1")
         df = HISTORICAL_DATA_ENGINE.get_market_data(sym, tf, num_bars=bars, with_regimes=with_reg)
         records = df.to_dict(orient="records") if not df.empty else []
@@ -912,7 +982,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             bars = 500
         cache_key = f"{sym}_{tf}_{bars}"
         now = time.time()
-        cached = self._CANDLES_CACHE.get(cache_key)
+        with self._CACHE_LOCK:
+            cached = self._CANDLES_CACHE.get(cache_key)
         if cached and (now - cached[1] < 1.0):
             self._send_json(cached[0])
             return
@@ -925,7 +996,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         if not _broker_frame(df):
             # Never serve generated bars: the chart shows its empty/error state instead.
             payload = {"symbol": sym, "timeframe": tf, "candles": [], "prov": _bars_unavailable(df)}
-            self._CANDLES_CACHE[cache_key] = (payload, now)
+            with self._CACHE_LOCK:
+                self._CANDLES_CACHE[cache_key] = (payload, now)
             self._send_json(payload)
             return
         if df is not None and not df.empty:
@@ -946,14 +1018,16 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         payload = {"symbol": sym, "timeframe": tf, "candles": candles,
                    "prov": {"source": "mt5:copy_rates_from_pos", "kind": "live", "as_of": candles[-1]["time"] if candles else None,
                             "freshness": str(df.attrs.get("freshness"))}}
-        self._CANDLES_CACHE[cache_key] = (payload, now)
+        with self._CACHE_LOCK:
+            self._CANDLES_CACHE[cache_key] = (payload, now)
         self._send_json(payload)
 
     def _get_quote(self, query):
         """GET /api/quote: the broker's last bid and ask for one symbol, or 'unavailable'. Never derived."""
         sym = query.get("symbol", ["XAUUSD"])[0]
         key, now = f"quote_{sym}", time.time()
-        cached = self._CANDLES_CACHE.get(key)
+        with self._CACHE_LOCK:
+            cached = self._CANDLES_CACHE.get(key)
         if cached and (now - cached[1] < 0.5):
             self._send_json(cached[0])
             return
@@ -972,7 +1046,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             payload = {"symbol": sym, "bid": None, "ask": None, "time": None,
                        "prov": {"source": "mt5", "kind": "unavailable", "as_of": None,
                                 "note": "the broker returned no tick for this symbol; nothing is substituted"}}
-        self._CANDLES_CACHE[key] = (payload, now)
+        with self._CACHE_LOCK:
+            self._CANDLES_CACHE[key] = (payload, now)
         self._send_json(payload)
 
     def _get_rates(self, query):
@@ -980,7 +1055,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         sym = query.get("symbol", ["XAUUSD"])[0]
         tf = query.get("tf", query.get("timeframe", ["H1"]))[0]
         trade_style = query.get("trade_style", [None])[0]
-        bars = max(1, min(5000, int(query.get("num_bars", query.get("bars", [150]))[0])))
+        bars = self._parse_int(query.get("num_bars", query.get("bars", [150]))[0], default=150, min_val=1, max_val=5000, label="bars")
         if trade_style:
             mtf = self.data_feed.fetch_multi_timeframe(sym, trade_style=trade_style, num_bars=bars)
             res, prov = {}, {}
@@ -1204,7 +1279,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._send_json(trades[:limit])
         except Exception as e:
             logger.error(f"Error fetching trade history: {e}")
-            self._send_json({"error": str(e)})
+            self._send_json({"error": "Failed to fetch trade history"}, status_code=500)
 
     def _get_news(self):
         """GET /api/news"""
@@ -1498,7 +1573,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             })
         except Exception as e:
             logger.error(f"Error fetching symbols intelligence: {e}", exc_info=True)
-            self._send_json({"error": str(e)}, status_code=500)
+            self._send_json({"error": "Internal server error"}, status_code=500)
 
 
     def _get_not_found(self):
@@ -1527,26 +1602,27 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         _bind_token = bind(request_id=new_request_id(), route=_route)
 
         try:
-            content_length = int(self.headers.get("Content-Length", 0))
+            content_length = self._parse_int(self.headers.get("Content-Length", 0), default=0, label="Content-Length")
             if content_length < 0 or content_length > 1_048_576:
                 self._send_json({"status": "FAILED", "error": "Request body is too large"}, status_code=413)
                 return
             body = self.rfile.read(content_length).decode("utf-8") if content_length > 0 else "{}"
             try:
-                data = json.loads(body)
+                parsed = json.loads(body)
             except Exception:
-                data = {}
+                parsed = {}
+            data = parsed if isinstance(parsed, dict) else {}
 
             if path == "/api/auth/login":
-                username = data.get("username", "").strip()
-                password = data.get("password", "").strip()
-                client_ip = self.client_address[0] if hasattr(self, "client_address") and self.client_address else ""
-                user_info, err_msg = RemoteAuthEngine.verify_credentials(username, password, client_ip=client_ip)
+                username = str(data.get("username", "") or "").strip()
+                password = str(data.get("password", "") or "").strip()
+                client_ip, is_forwarded = self._effective_client_ip()
+                user_info, err_msg = RemoteAuthEngine.verify_credentials(username, password, client_ip=client_ip, force_remote=is_forwarded)
                 if user_info:
                     session_info = RemoteAuthEngine.create_session_token(username)
                     token = session_info["token"]
                     cookie_header = self._session_cookie(token, int(RemoteAuthEngine._token_ttl))
-                    public_session = dict(session_info)
+                    public_session = {k: v for k, v in session_info.items() if k != "token"}
                     self._send_json(public_session, cookies=[cookie_header])
                 else:
                     status_code = 429 if "locked" in (err_msg or "").lower() else 401
@@ -1590,10 +1666,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     self._send_json({"status": "FAILED", "error": msg}, status_code=400)
                 return
             elif path == "/api/auth/register":
-                username = data.get("username", "").strip()
-                password = data.get("password", "").strip()
-                full_name = data.get("full_name", "").strip()
-                client_ip = self.client_address[0] if hasattr(self, "client_address") and self.client_address else ""
+                username = str(data.get("username", "") or "").strip()
+                password = str(data.get("password", "") or "").strip()
+                full_name = str(data.get("full_name", "") or "").strip()
+                client_ip, _ = self._effective_client_ip()
                 ok, msg = RemoteAuthEngine.register_user(username, password, full_name, client_ip=client_ip)
                 status_code = 200 if ok else 400
                 self._send_json({"status": "SUCCESS" if ok else "FAILED", "message": msg, "error": msg if not ok else None}, status_code=status_code)
@@ -1633,22 +1709,35 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"status": "UNAUTHORIZED", "error": "Authentication required"}, status_code=401)
                 return
 
-            # Lifting a risk halt re-bases the daily-loss limit: operator (ADMIN) only.
-            if path in ("/api/action/resume_trading", "/api/action/reset_drawdown"):
+            # Operator / capital-risk configuration and kill controls: ADMIN only.
+            _ADMIN_ONLY_POSTS = (
+                "/api/action/resume_trading",
+                "/api/action/reset_drawdown",
+                "/api/action/set_mode",
+                "/api/action/emergency_stop",
+                "/api/action/set_strategy_mode",
+                "/api/action/reset_kill_switch",
+                "/api/action/rollback_settings",
+                "/api/action/set_governor_throttle",
+                "/api/action/engine_keepalive",
+                "/api/action/toggle_safe_mode",
+                "/api/action/batch_symbols",
+                "/api/action/toggle_symbol",
+            )
+            if path in _ADMIN_ONLY_POSTS:
                 ok, _ = self._require_role("ADMIN")
                 if not ok:
                     return
 
-            # Protected Action Endpoints — Require Authentication + appropriate role
+            # Protected Action / AI / Alert Endpoints — Require ADMIN or TRADER
             if (path.startswith("/api/action/")
                     or path.startswith("/api/historical/")
                     or path.startswith("/api/backtest/")
-                    or path.startswith("/api/intelligence/")):
+                    or path.startswith("/api/intelligence/")
+                    or path.startswith("/api/ai/")
+                    or path.startswith("/api/alerts")
+                    or path == "/api/system-alerts/ack"):
                 ok, _ = self._require_role("ADMIN", "TRADER")
-                if not ok:
-                    return
-            if path == "/api/action/set_mode":
-                ok, _ = self._require_role("ADMIN")
                 if not ok:
                     return
             elif path.startswith("/api/copilot/"):
@@ -1722,10 +1811,12 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._post_not_found()
         except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
             pass
+        except ValueError as e:
+            self._send_json({"status": "FAILED", "error": str(e)}, status_code=400)
         except Exception as e:
             logger.error(f"Error handling POST {path}: {e}", exc_info=True)
             try:
-                self._send_json({"error": str(e)}, status_code=500)
+                self._send_json({"error": "Internal server error"}, status_code=500)
             except Exception:
                 pass
         finally:
@@ -1937,7 +2028,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         from jarvis.historical.historical_engine import HISTORICAL_DATA_ENGINE
         sym = data.get("symbol", "XAUUSD").upper()
         tf = data.get("timeframe", "H1").upper()
-        months = int(data.get("months", 6))
+        months = self._parse_int(data.get("months", 6), default=6, min_val=1, max_val=120, label="months")
         from datetime import datetime, timezone, timedelta
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=months * 30)
@@ -1950,7 +2041,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         from jarvis.historical.replay_engine import MarketReplayEngine, RealisticExecutionSimulator
         sym = data.get("symbol", "XAUUSD").upper()
         tf = data.get("timeframe", "H1").upper()
-        bars = int(data.get("bars", 150))
+        bars = self._parse_int(data.get("bars", 150), default=150, min_val=25, max_val=5000, label="bars")
         df = HISTORICAL_DATA_ENGINE.get_market_data(sym, tf, num_bars=bars)
         sim = RealisticExecutionSimulator()
         engine = MarketReplayEngine(df, symbol=sym, timeframe=tf, simulator=sim)
@@ -1988,23 +2079,28 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
     def _post_action_close_position(self, data):
         """POST /api/action/close_position"""
-        ticket = int(data.get("ticket", 0))
+        ticket = self._parse_int(data.get("ticket", 0), default=0, label="ticket")
         if ticket <= 0:
             self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
             return
         res = self.mt5_client.close_position(ticket)
         # Re-sync positions in state manager immediately
-        fresh_pos = self.mt5_client.get_open_positions()
-        fresh_acc = self.mt5_client.get_account_snapshot()
-        self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
+        self._resync_broker_state()
         self._send_json(res)
+
+    def _resync_broker_state(self):
+        """Re-sync the state manager after an order action. A failed positions read returns []:
+        syncing it would wipe the known positions, so skip and let the synchronizer retry."""
+        fresh_pos = self.mt5_client.get_open_positions()
+        if not fresh_pos and getattr(self.mt5_client, "last_positions_ok", True) is False:
+            logger.warning("post-action re-sync skipped: broker positions could not be read")
+            return
+        self.state_manager.sync_broker_state(self.mt5_client.get_account_snapshot(), fresh_pos)
 
     def _post_action_close_all_positions(self):
         """POST /api/action/close_all_positions"""
         results = self.mt5_client.close_all_positions()
-        fresh_pos = self.mt5_client.get_open_positions()
-        fresh_acc = self.mt5_client.get_account_snapshot()
-        self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
+        self._resync_broker_state()
         self._send_json({"status": "SUCCESS", "closed_count": len(results), "details": results})
 
     def _account_mode(self) -> str:
@@ -2031,9 +2127,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             closed = self.mt5_client.close_all_positions() if (close_pos and hasattr(self, "mt5_client") and self.mt5_client) else []
             res = {"status": "SUCCESS", "circuit_breaker": "TRIPPED", "reason": reason, "orders_cancelled": len(cancelled), "positions_closed": len(closed)}
         if close_pos and hasattr(self, "mt5_client") and self.mt5_client:
-            fresh_pos = self.mt5_client.get_open_positions()
-            fresh_acc = self.mt5_client.get_account_snapshot()
-            self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
+            self._resync_broker_state()
         self._send_json(res)
 
     def _post_action_resume_trading(self):
@@ -2048,7 +2142,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
     def _post_action_cancel_pending_order(self, data):
         """POST /api/action/cancel_pending_order"""
-        ticket = int(data.get("ticket", 0))
+        ticket = self._parse_int(data.get("ticket", 0), default=0, label="ticket")
         if ticket <= 0:
             self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
             return
@@ -2082,8 +2176,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         # carry a protective stop for the same reason a market order does.
         # Leaving it blank meant the eventual position had unbounded risk
         # that no gate had measured.
-        sl = float(data.get("sl", data.get("sl_price", 0.0)) or 0.0)
-        tp = float(data.get("tp", data.get("tp_price", 0.0)) or 0.0)
+        sl = self._parse_float(data.get("sl", data.get("sl_price", 0.0)), default=0.0, label="sl")
+        tp = self._parse_float(data.get("tp", data.get("tp_price", 0.0)), default=0.0, label="tp")
         if not (math.isfinite(sl) and sl > 0):
             self._send_json({
                 "status": "FAILED",
@@ -2107,20 +2201,17 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
     def _post_action_modify_pending_order(self, data):
         """POST /api/action/modify_pending_order"""
-        ticket = int(data.get("ticket", 0) or 0)
+        ticket = self._parse_int(data.get("ticket", 0), default=0, label="ticket")
         if ticket <= 0:
             self._send_json({"status": "FAILED", "error": "Invalid ticket number"}, status_code=400)
             return
 
         def _level(key: str, *aliases: str) -> Optional[float]:
-            """None = leave alone; a number = set it (0 clears it)."""
+            """None = leave alone; a number = set it (0 clears TP only; SL cannot be cleared)."""
             for k in (key,) + aliases:
                 if k in data and data[k] not in (None, "", "null"):
-                    try:
-                        v = float(data[k])
-                    except (TypeError, ValueError):
-                        return None
-                    return v if math.isfinite(v) and v >= 0 else None
+                    v = self._parse_float(data[k], label=key)
+                    return v if v >= 0 else None
             return None
 
         price = _level("price")
@@ -2129,6 +2220,28 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         if price is None and sl is None and tp is None:
             self._send_json({"status": "FAILED", "error": "supply at least one of price, sl, tp"}, status_code=400)
             return
+        if sl is not None and sl <= 0:
+            self._send_json({"status": "FAILED", "error": "a pending order requires a positive stop-loss (sl)"}, status_code=400)
+            return
+        if price is not None or sl is not None:
+            existing = None
+            try:
+                for o in (self.mt5_client.get_pending_orders() or []):
+                    t = o.get("ticket") if isinstance(o, dict) else getattr(o, "ticket", None)
+                    if t == ticket:
+                        existing = o
+                        break
+            except Exception:
+                existing = None
+            sym = (existing.get("symbol") if isinstance(existing, dict) else getattr(existing, "symbol", None)) if existing else str(data.get("symbol", "") or "").strip().upper()
+            lots = float((existing.get("volume") if isinstance(existing, dict) else getattr(existing, "volume", 0.0)) or data.get("lots", 0.01) or 0.01) if existing else float(data.get("lots", 0.01) or 0.01)
+            eff_price = price if price is not None else float((existing.get("price") if isinstance(existing, dict) else getattr(existing, "price", 0.0)) or 0.0) if existing else 0.0
+            eff_sl = sl if sl is not None else float((existing.get("sl") if isinstance(existing, dict) else getattr(existing, "sl", 0.0)) or 0.0) if existing else 0.0
+            if eff_price > 0 and eff_sl > 0 and sym:
+                risk_err = self._validate_trade_risk(lots, symbol=sym, price=eff_price, sl=eff_sl)
+                if risk_err:
+                    self._send_json({"status": "FAILED", "reason": risk_err, "error": risk_err}, status_code=200)
+                    return
         res = self.mt5_client.modify_pending_order(ticket, price=price, sl=sl, tp=tp)
         self._send_json(res)
 
@@ -2142,6 +2255,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         try:
             client = self.mt5_client
             positions = list(client.get_open_positions() or [])
+            if not positions and getattr(client, "last_positions_ok", True) is False:
+                return [f"Open positions could not be read from the broker: the risk of this {sym} order could not be checked."]
             need = client.calc_margin(sym, action, float(lots), float(price)) if hasattr(client, "calc_margin") else None
             auth = risk_engine.authorize_forward_test(
                 sym, action, price, sl, lots, client.get_account_snapshot(), positions,
@@ -2155,13 +2270,13 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
     def _post_action_manual_trade(self, data):
         """POST /api/action/manual_trade, /api/action/place_order"""
-        sym = data.get("symbol", "XAUUSD")
-        action = data.get("action", data.get("order_type", data.get("side", "BUY"))).upper()
-        lots = float(data.get("lots", data.get("volume", 0.01)))
-        sl = float(data.get("sl", data.get("sl_price", 0.0)))
-        tp = float(data.get("tp", data.get("tp_price", 0.0)))
+        sym = str(data.get("symbol", "XAUUSD") or "XAUUSD")
+        action = str(data.get("action", data.get("order_type", data.get("side", "BUY"))) or "BUY").upper()
+        lots = self._parse_float(data.get("lots", data.get("volume", 0.01)), default=0.01, label="lots")
+        sl = self._parse_float(data.get("sl", data.get("sl_price", 0.0)), default=0.0, label="sl")
+        tp = self._parse_float(data.get("tp", data.get("tp_price", 0.0)), default=0.0, label="tp")
         comment = "HMAlgo2_ManualDesk"  # always the desk's own label: a caller's could pose as an engine or FT_ order
-        current_price = float(data.get("price", data.get("current_price", 0.0)))
+        current_price = self._parse_float(data.get("price", data.get("current_price", 0.0)), default=0.0, label="price")
         if action not in {"BUY", "SELL"}:
             self._send_json({"status": "FAILED", "error": "action must be BUY or SELL"}, status_code=400)
             return
@@ -2288,9 +2403,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             except Exception as ex:
                 logger.error(f"Error logging manual trade to DB: {ex}")
 
-        fresh_pos = self.mt5_client.get_open_positions()
-        fresh_acc = self.mt5_client.get_account_snapshot()
-        self.state_manager.sync_broker_state(fresh_acc, fresh_pos)
+        self._resync_broker_state()
         self._send_json(res)
 
     def _post_action_news_refresh(self):
@@ -2324,7 +2437,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
     def _post_action_set_manual_mode(self, data):
         """POST /api/action/set_manual_mode"""
         ticket_raw = data.get("ticket")
-        ticket = int(ticket_raw) if ticket_raw is not None and str(ticket_raw).strip() != "" else None
+        ticket = self._parse_int(ticket_raw, label="ticket") if ticket_raw is not None and str(ticket_raw).strip() != "" else None
         mode = str(data.get("mode", "AUTO_PILOT")).upper().strip()
         if mode not in ("AUTO_PILOT", "TRAIL", "PROTECT_ONLY", "OFF"):
             self._send_json({"status": "FAILED", "reason": f"Invalid mode '{mode}'. Choose AUTO_PILOT, TRAIL, PROTECT_ONLY, or OFF", "success": False}, status_code=200)
@@ -2506,7 +2619,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                                - datetime.fromisoformat(state["checked_at"])).total_seconds()
         except (TypeError, ValueError):
             monitor_age = None
-        monitor_stale = state != {} and (monitor_age is None or monitor_age > self._HEALTH_MONITOR_STALE_SEC)
+        monitor_stale = (state != {} and (monitor_age is None or monitor_age > self._HEALTH_MONITOR_STALE_SEC)) or (
+            bool(getattr(getattr(self, "orchestrator", None), "running", False))
+            and state == {}
+            and REGISTRY.uptime_seconds() > self._HEALTH_MONITOR_STALE_SEC
+        )
         workers = {k: (state.get("checks", {}).get(k) or {}).get("status")
                    for k in ("position_monitor", "state_sync", "symbol_feeds", "timeouts", "broker_account",
                              "unmanaged_positions")}
@@ -2657,9 +2774,15 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
         ctx = data.get("context") if isinstance(data.get("context"), dict) else None
-        out = ai_copilot.ask(str(data.get("message", "")), session_id=self._ai_session(data), context=ctx, on_event=emit)
-        emit("answer", out)
-        emit("done", {})
+        try:
+            out = ai_copilot.ask(str(data.get("message", "")), session_id=self._ai_session(data), context=ctx, on_event=emit)
+            emit("answer", out)
+        except Exception as exc:
+            from jarvis.ai.providers.base import redact
+            logger.warning("AI stream failed: %s", redact(exc))
+            emit("error", {"status": "ERROR", "error": "Assistant request failed"})
+        finally:
+            emit("done", {})
 
     # ── strategy modes (Phase C, reports/STYLE_REDESIGN_PREREG_2026-12-02.md) ──────────────────
     def _actor(self) -> str:
@@ -2761,7 +2884,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         except Exception as e:
             logger.debug(f"Socket write exception (non-fatal): {e}")
 
-    _STATIC_CACHE: ClassVar[Dict[str, Tuple[bytes, str, float]]] = {}
+    _STATIC_CACHE: ClassVar[BoundedTTLCache] = BoundedTTLCache(
+        max_entries=128, ttl_sec=3600.0, name="server.static"
+    )
 
     def _serve_static_file(self, req_path: str):
         now = time.time()
@@ -2792,13 +2917,14 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         rel = req_path.lstrip("/").replace("static/", "", 1)
         target_path = os.path.abspath(os.path.join(static_dir, rel))
         found_path = None
-        if target_path.startswith(static_dir) and os.path.exists(target_path) and os.path.isfile(target_path):
+        if os.path.commonpath([static_dir, target_path]) == static_dir and os.path.exists(target_path) and os.path.isfile(target_path):
             found_path = target_path
 
         if found_path:
             file_mtime = os.path.getmtime(found_path)
-            if req_path in self._STATIC_CACHE:
-                cached = self._STATIC_CACHE[req_path]
+            with self._CACHE_LOCK:
+                cached = self._STATIC_CACHE.get(req_path)
+            if cached:
                 if len(cached) == 4:
                     content, mime_type, ts, cached_mtime = cached
                 else:
@@ -2822,7 +2948,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             with open(found_path, "rb") as f:
                 content = f.read()
 
-            self._STATIC_CACHE[req_path] = (content, mime_type, now, file_mtime)
+            with self._CACHE_LOCK:
+                self._STATIC_CACHE[req_path] = (content, mime_type, now, file_mtime)
 
             try:
                 _send_static_bytes(content, mime_type)
@@ -2985,4 +3112,5 @@ def run_web_server(port: int = 8501, host: str = "127.0.0.1", mt5_client: Option
         server.serve_forever()
     except Exception as e:
         logger.error(f"Web server serve_forever error: {e}", exc_info=True)
+        raise
 

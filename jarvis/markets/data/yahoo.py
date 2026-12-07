@@ -37,9 +37,11 @@ def ticker(symbol: str, market: str) -> str:
 
 def _chart(t: str, interval: str, rng: str, ttl: float) -> Dict[str, Any]:
     key = f"{t}|{interval}|{rng}"
-    hit = _cache.get(key)
-    if hit and time.time() - hit[0] < ttl:
-        return hit[1]
+    now = time.time()
+    with _lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
     try:
         r = _session.get(BASE + t, params={"interval": interval, "range": rng, "includePrePost": "false"},
                          headers=_HEADERS, timeout=12)
@@ -49,6 +51,8 @@ def _chart(t: str, interval: str, rng: str, ttl: float) -> Dict[str, Any]:
     if not res:
         raise SourceError(f"yahoo {t}: no data")
     with _lock:
+        if len(_cache) >= 256:
+            _cache.pop(min(_cache, key=lambda k: _cache[k][0]), None)
         _cache[key] = (time.time(), res[0])
     return res[0]
 

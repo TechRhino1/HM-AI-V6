@@ -131,6 +131,7 @@ class StateManager:
     def set_execution_mode(self, mode: ExecutionMode):
         with self._rw_lock:
             self.execution_mode = mode
+            self._bump_version()
 
     def set_trade_style(self, style: str):
         with self._rw_lock:
@@ -147,6 +148,7 @@ class StateManager:
                     os.remove(SAFE_MODE_FLAG)
             except OSError:
                 pass  # the in-memory switch still holds for this run
+            self._bump_version()
             return self.is_safe_mode
 
     def update_account(self, account: AccountSnapshot):
@@ -318,11 +320,11 @@ class StateManager:
                 "account": acc_dict,
                 "positions_count": len(self.positions),
                 "positions": pos_list,
-                "services": self.services_health,
-                "radar_opportunities": self.radar_opportunities,
+                "services": dict(self.services_health),
+                "radar_opportunities": list(self.radar_opportunities),
                 "latest_decisions": dec_dict,
-                "llm_governor": self.llm_governor_state,
-                "recent_logs": self.logs[-50:],
+                "llm_governor": dict(self.llm_governor_state),
+                "recent_logs": list(self.logs[-50:]),
                 "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             }
 

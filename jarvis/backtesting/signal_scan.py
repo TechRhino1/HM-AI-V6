@@ -310,6 +310,8 @@ class SignalScanner:
 
         spec = resolve_symbol(symbol)
         h4, d1 = self._resample(df)
+        h4_times = h4["time"].to_numpy()
+        d1_times = d1["time"].to_numpy()
 
         fallback_spread = float(getattr(spec, "typical_spread_pips", 2.0) or 2.0)
         total = len(df)
@@ -328,8 +330,10 @@ class SignalScanner:
             nxt = df.iloc[i + 1]
             bar_time = current["time"]
 
-            h4_slice = h4[h4["time"] <= bar_time].iloc[-100:]
-            d1_slice = d1[d1["time"] <= bar_time].iloc[-50:]
+            h4_idx = int(np.searchsorted(h4_times, np.datetime64(bar_time), side="right")) if len(h4_times) else 0
+            d1_idx = int(np.searchsorted(d1_times, np.datetime64(bar_time), side="right")) if len(d1_times) else 0
+            h4_slice = h4.iloc[max(0, h4_idx - 100):h4_idx]
+            d1_slice = d1.iloc[max(0, d1_idx - 50):d1_idx]
             mtf = {"primary": history, "context": h4_slice, "macro": d1_slice}
 
             spread_pips = self._spread_for_bar(current, spec, fallback_spread)

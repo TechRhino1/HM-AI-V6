@@ -338,3 +338,35 @@ def _mtf_ladder_off_unless_asked(monkeypatch):
     monkeypatch.setattr(SETTINGS.trading, "market_entry_on_demo", False)
     # the operator's min-lot override in config/settings.json is not part of the code under test
     monkeypatch.setattr(SETTINGS.risk, "min_lot_override_symbols", [])
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_user_and_markets_db(monkeypatch, tmp_path):
+    """Keep tests out of live data/jarvis_users.db and data/markets.db."""
+    import sqlite3
+    from jarvis.api import remote_auth as _ra
+    from jarvis.markets.data import store as _mstore
+
+    user_db = str(tmp_path / "jarvis_users.db")
+
+    def _temp_user_db():
+        conn = sqlite3.connect(user_db, timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                username TEXT PRIMARY KEY,
+                password_hash TEXT NOT NULL,
+                full_name TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'TRADER',
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                created_at REAL NOT NULL,
+                approved_by TEXT,
+                approved_at REAL
+            );
+        """)
+        return conn
+
+    monkeypatch.setattr(_ra, "_get_user_db", _temp_user_db)
+    monkeypatch.setattr(_mstore, "_path", lambda: str(tmp_path / "markets.db"))
+    yield

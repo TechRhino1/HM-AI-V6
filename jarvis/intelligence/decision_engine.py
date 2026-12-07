@@ -1011,7 +1011,8 @@ class DecisionEngine:
             _mt5 = None
             try:
                 import MetaTrader5 as _mt5mod
-                _mt5 = _mt5mod if _mt5mod.terminal_info() is not None else None
+                from jarvis.execution.broker_lock import locked as _locked
+                _mt5 = _mt5mod if _locked(_mt5mod.terminal_info) is not None else None
             except Exception:  # noqa: BLE001 - offline / backtest: registry money
                 _mt5 = None
             _lots = max(0.01, planned_risk_dollars / (max(risk_dist, 1e-9) * spec.contract_size)) if risk_dist > 0 else 0.0
@@ -1600,8 +1601,9 @@ class DecisionEngine:
                 # pair whose last 30 closes (>= 20) average <= -0.15R (config)
                 # per trade is disabled regardless of what the setup looks
                 # like today. Consults the constructor's snapshot (refreshed
-                # on a TTL in live, frozen empty in offline/backtest); fails
-                # open on any problem.
+                # on a TTL in live, frozen empty in offline/backtest). Fails
+                # closed like the orchestrator's check: a quarantine that cannot
+                # be read must not let a quarantined pair through (audit 2026-12-08).
                 try:
                     if self._strategy_quarantined(sym_name, strategy):
                         strategy_viable = False
@@ -1609,8 +1611,10 @@ class DecisionEngine:
                             "Strategy Viability: %s x %s quarantined by live ledger expectancy",
                             sym_name, strategy,
                         )
-                except Exception:
-                    pass
+                except Exception as _q_exc:
+                    strategy_viable = False
+                    logger.warning("Strategy quarantine check failed for %s x %s (%s); treating as quarantined.",
+                                   sym_name, strategy, _q_exc)
 
         # 16. Commodity (WTI & XAGUSD) Macro Trend Alignment Guard
         commodity_macro_valid = True
@@ -1947,7 +1951,7 @@ class DecisionEngine:
                 logger.debug(f"[{context.symbol}] Institutional Metals SMT Divergence ALIGNS with {tentative_bias}! (+{metals_smt.get('score_bonus', 15.0)} AI boost)")
             elif (tentative_bias == "BUY" and smt_type == "BEARISH_SMT") or (tentative_bias == "SELL" and smt_type == "BULLISH_SMT"):
                 ai_score = max(0.0, ai_score - 20.0)
-                logger.warning(f"[{context.symbol}] Institutional Metals SMT Divergence OPPOSES {tentative_bias}! (-20.0 AI penalty)")
+                logger.debug(f"[{context.symbol}] Institutional Metals SMT Divergence OPPOSES {tentative_bias}! (-20.0 AI penalty)")  # ~5k/day at WARNING hid real warnings
 
         # AI10: `raw_prob` is the pre-calibration hypothesis probability — the value
         # `calibrator.calibrate_probability()` was actually applied to. It is carried out
@@ -3072,7 +3076,9 @@ class DecisionEngine:
         # The arbiter promotes on decision.expected_value: keep it on the final levels' R:R.
         _final_rr = _live_rr_for_ev(context.symbol, rr_ratio)
         if abs(_final_rr - _ev_rr) > 1e-6 and strategy_triggered:
-            _cost_r = (_spread_cost + _slippage) / max(_risk_dollars, 0.50)
+            # Cost on the FINAL stop distance: _spread_cost/_slippage were priced on the stop before the
+            # levels were adjusted, so a tightened stop understated the cost in R (audit 2026-12-08, M3).
+            _cost_r = _trade_cost_r(context, resolve_symbol(context.symbol), risk_dist)
             ev = round(final_win_p * _final_rr - (1.0 - final_win_p) - _cost_r, 2)
             ev_dollars = round(ev * _risk_dollars, 2)
 

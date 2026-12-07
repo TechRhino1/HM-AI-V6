@@ -14,7 +14,14 @@ import numpy as np
 logger = logging.getLogger("JARVIS_Intermarket")
 
 
+def locked(fn, *args, **kwargs):
+    """Run a MetaTrader5 call under the process-wide broker lock (the bindings are not thread-safe).
+    Imported lazily: jarvis.execution imports this package, so a top-level import would be a cycle."""
+    from jarvis.execution.broker_lock import locked as _locked
+    return _locked(fn, *args, **kwargs)
+
 @dataclass
+
 class IntermarketDXYReport:
     """Intermarket Dollar Index Intelligence Report."""
     dxy_value: float = 104.0
@@ -169,7 +176,7 @@ class SyntheticDollarIndexEngine:
                 if not b_sym:
                     continue
                 # Fetch last 40 H1 bars for reliable trend analysis
-                rates = mt5.copy_rates_from_pos(b_sym, mt5.TIMEFRAME_H1, 0, 45)
+                rates = locked(mt5.copy_rates_from_pos, b_sym, mt5.TIMEFRAME_H1, 0, 45)
                 if rates is not None and len(rates) >= 20:
                     frames[sym] = pd.DataFrame(rates)
 

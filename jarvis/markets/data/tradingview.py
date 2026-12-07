@@ -6,6 +6,7 @@ labelled delayed and are only a fallback for the live sources.
 """
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any, Dict, List, Tuple
 
@@ -17,6 +18,7 @@ from .nse import SourceError
 COLUMNS = ["name", "description", "close", "change", "volume", "high", "low", "open", "update_mode", "exchange",
            "currency", "market_cap_basic", "sector", "industry", "relative_volume_10d_calc", "VWAP", "RSI", "ATR",
            "Perf.W", "Perf.1M", "Perf.3M", "earnings_release_next_date", "average_volume_10d_calc"]
+_lock = threading.Lock()
 _cache: Dict[str, Tuple[float, Any]] = {}
 
 
@@ -24,9 +26,10 @@ def scan(tickers: List[str], market: str) -> Dict[str, Dict[str, Any]]:
     """`tickers` are TradingView ids (NSE:RELIANCE, NASDAQ:AAPL). Returns id → fields with provenance."""
     endpoint = "india" if market == "IN" else "america"
     key = endpoint + "|" + ",".join(sorted(tickers))
-    hit = _cache.get(key)
-    if hit and time.time() - hit[0] < 30:
-        return hit[1]
+    with _lock:
+        hit = _cache.get(key)
+        if hit and time.time() - hit[0] < 30:
+            return hit[1]
     try:
         r = requests.post(f"https://scanner.tradingview.com/{endpoint}/scan",
                           json={"symbols": {"tickers": tickers}, "columns": COLUMNS},
@@ -44,5 +47,8 @@ def scan(tickers: List[str], market: str) -> Dict[str, Dict[str, Any]]:
         v["prov"] = Provenance(source=f"tradingview:scanner/{endpoint}", kind=kind,
                                as_of=now - (delay or 0), delay_sec=delay, note=f"update_mode={mode}").to_dict()
         out[row["s"]] = v
-    _cache[key] = (now, out)
+    with _lock:
+        if len(_cache) >= 256:
+            _cache.pop(min(_cache, key=lambda k: _cache[k][0]), None)
+        _cache[key] = (now, out)
     return out

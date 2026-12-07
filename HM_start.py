@@ -97,8 +97,11 @@ def _save_active_tunnel_url(url: str, provider: str = ""):
 
 def _serveo_worker(port: int = 8501, custom_subdomain: str = "hm2026"):
     """Dedicated persistent worker for https://hm2026.serveousercontent.com with auto-reconnect."""
+    known_hosts = os.path.join(BASE_DIR, "data", "tunnel_known_hosts")
+    os.makedirs(os.path.dirname(known_hosts), exist_ok=True)
     cmd = [
-        "ssh", "-o", "StrictHostKeyChecking=no",
+        "ssh", "-o", "StrictHostKeyChecking=accept-new",
+        "-o", f"UserKnownHostsFile={known_hosts}",
         "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=3",
         "-o", "TCPKeepAlive=yes",
@@ -238,20 +241,8 @@ def _cloudflare_worker(port: int = 8501):
                     _save_active_tunnel_url(url, "cloudflare")
                     logger.info(f"Cloudflare Edge Tunnel Active (PRIMARY): {url}")
                     admin_u = os.environ.get("JARVIS_ADMIN_USER", "admin")
-                    admin_p = os.environ.get("JARVIS_ADMIN_PASS", "")
-                    if not admin_p:
-                        try:
-                            _p_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jarvis", ".jarvis_admin_pass")
-                            if os.path.exists(_p_file):
-                                with open(_p_file, "r", encoding="utf-8") as _pf:
-                                    admin_p = _pf.read().strip()
-                        except Exception:
-                            admin_p = ""
                     print(f"\n[HM_START] MOBILE LINK (CLOUDFLARE, PRIMARY): {url}", flush=True)
-                    if admin_p:
-                        print(f"[HM_START] REMOTE ACCESS LOGIN: Username: {admin_u} | Password: {admin_p}\n", flush=True)
-                    else:
-                        print(f"[HM_START] REMOTE ACCESS LOGIN: Username: {admin_u}\n", flush=True)
+                    print(f"[HM_START] REMOTE ACCESS LOGIN: Username: {admin_u} (password via JARVIS_ADMIN_PASS or jarvis/.jarvis_admin_pass)\n", flush=True)
                     break
             while proc.poll() is None:
                 line = proc.stdout.readline()
@@ -423,7 +414,7 @@ def hm_start(mode: str = "live", port: int = 8501, host: str = "127.0.0.1", trad
                 break
             except Exception as e:
                 logger.error(f"Web server encountered error: {e}. Auto-restarting in 3s...", exc_info=True)
-                time.sleep(3)
+            time.sleep(3)
     finally:
         _keep_awake(False)
 

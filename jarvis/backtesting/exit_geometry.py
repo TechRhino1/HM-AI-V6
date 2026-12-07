@@ -385,11 +385,11 @@ def simulate_exit_geometry(
             if tpHit:
                 remaining_r = (tp_price - fill) * direction * inv_risk
                 booked_r += remaining_r * remaining_pct
-                remaining_pct = 0.0
                 legs_taken.append({
                     "leg": pending_leg, "pct": remaining_pct, "r": remaining_r,
                     "bar": j, "reason": "TP",
                 })
+                remaining_pct = 0.0
                 return _pack(fill, tp_price, sl_initial, current_sl, risk_dist, booked_r,
                              cost_price_equiv, legs_taken, be_locked, trail_active,
                              mfe, mae, max_range_atr, inv_risk, "TP", j, entry_idx, regime, strategy, geom)

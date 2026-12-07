@@ -119,22 +119,39 @@ class AutoSelectionService:
     it, instead of pinning a stale reference captured at import time.
     """
 
-    def __init__(self, orchestrator_getter: Callable[[], Any]):
+    def __init__(self, orchestrator_getter: Callable[[], Any], *, auto_prewarm: bool = False):
         self._get_orchestrator = orchestrator_getter
         self._lock = threading.Lock()
+        self._compute_lock = threading.Lock()
         self._cached: Optional[Dict[str, Any]] = None
         self._cached_at: float = 0.0
         self._model: Optional[ModeReliabilityModel] = None
         self._model_at: float = 0.0
         self._refresh_in_flight: bool = False
+        self._prewarm_in_flight: bool = False
 
-        # Kick off background pre-warm so dashboard visits answer in <5ms
+        if auto_prewarm:
+            self.trigger_prewarm()
+
+    def trigger_prewarm(self) -> None:
+        """Kick off background pre-warm once an orchestrator is attached."""
+        with self._lock:
+            if self._prewarm_in_flight or self._refresh_in_flight or self._cached is not None:
+                return
+            self._prewarm_in_flight = True
+
         def _prewarm():
-            time.sleep(1.0)
+            time.sleep(0.5)
             try:
-                self.get(force=True)
+                with self._lock:
+                    already_warm = self._cached is not None
+                if not already_warm:
+                    self.get(force=False)
             except Exception:
                 pass
+            finally:
+                with self._lock:
+                    self._prewarm_in_flight = False
         threading.Thread(target=_prewarm, daemon=True, name="auto_selection_prewarm").start()
 
     def _trigger_background_refresh(
@@ -142,10 +159,12 @@ class AutoSelectionService:
         symbols: Optional[List[str]] = None,
         styles: Optional[List[str]] = None,
     ) -> None:
-        if self._refresh_in_flight:
-            return
-        def _worker():
+        with self._lock:
+            if self._refresh_in_flight:
+                return
             self._refresh_in_flight = True
+
+        def _worker():
             try:
                 p = self._compute(symbols=symbols, styles=styles)
                 with self._lock:
@@ -155,7 +174,8 @@ class AutoSelectionService:
             except Exception as ex:
                 logger.warning("background auto-selection refresh error: %s", ex)
             finally:
-                self._refresh_in_flight = False
+                with self._lock:
+                    self._refresh_in_flight = False
         t = threading.Thread(target=_worker, daemon=True, name="auto_selection_bg_refresh")
         t.start()
 
@@ -213,13 +233,26 @@ class AutoSelectionService:
                 self._trigger_background_refresh(symbols=symbols, styles=styles)
                 return payload
 
-        payload = self._compute(symbols=symbols, styles=styles)
+        if not cacheable:
+            return self._compute(symbols=symbols, styles=styles)
 
-        with self._lock:
-            if not symbols and not styles:
+        with self._compute_lock:
+            now = time.time()
+            with self._lock:
+                if (
+                    not force
+                    and self._cached is not None
+                    and (now - self._cached_at) < _SELECTION_TTL_SEC
+                ):
+                    payload = dict(self._cached)
+                    payload["cached"] = True
+                    payload["age_seconds"] = round(now - self._cached_at, 2)
+                    return payload
+            payload = self._compute(symbols=None, styles=None)
+            with self._lock:
                 self._cached = dict(payload)
                 self._cached_at = time.time()
-        return payload
+            return payload
 
     def _compute(
         self,
@@ -448,6 +481,9 @@ class BacktestJobManager:
             created_utc=_utc_now(),
         )
         with self._lock:
+            queued = sum(1 for j in self._jobs.values() if j.status == "QUEUED")
+            if queued >= self._max_jobs:
+                raise RuntimeError("Backtest job queue is full")
             self._jobs[job.id] = job
             self._order.append(job.id)
             self._prune_locked()
@@ -477,16 +513,17 @@ class BacktestJobManager:
             return [self._jobs[j] for j in reversed(self._order) if j in self._jobs]
 
     def cancel(self, job_id: str) -> bool:
-        job = self.get(job_id)
-        if job is None:
-            return False
-        if job.status in ("DONE", "FAILED", "CANCELLED"):
-            return False
-        job.cancel_requested = True
-        if job.status == "QUEUED":
-            job.status = "CANCELLED"
-            job.finished_utc = _utc_now()
-        return True
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return False
+            if job.status in ("DONE", "FAILED", "CANCELLED"):
+                return False
+            job.cancel_requested = True
+            if job.status == "QUEUED":
+                job.status = "CANCELLED"
+                job.finished_utc = _utc_now()
+            return True
 
     # ── worker ──────────────────────────────────────────────────────────────
     def _loop(self) -> None:
@@ -505,9 +542,11 @@ class BacktestJobManager:
 
     def _progress_hook(self, job: BacktestJob) -> Callable[[str], None]:
         def hook(message: str) -> None:
-            job.progress.append(str(message))
+            with self._lock:
+                job.progress.append(str(message))
+                cancelled = job.cancel_requested
             logger.info("job %s: %s", job.id, message)
-            if job.cancel_requested:
+            if cancelled:
                 raise JobCancelled()
         return hook
 
@@ -704,6 +743,8 @@ class IntelligenceService:
     def configure_orchestrator(self, orchestrator: Any) -> None:
         """Attach the live orchestrator. Called by the server at startup."""
         self._orchestrator = orchestrator
+        if orchestrator is not None:
+            self.selection.trigger_prewarm()
 
     @property
     def orchestrator(self) -> Any:
@@ -734,7 +775,7 @@ class IntelligenceService:
                 return self._get_meta(handler)
         except Exception as exc:
             logger.error("intelligence GET %s failed: %s", path, exc, exc_info=True)
-            _json(handler, {"status": "ERROR", "error": f"{type(exc).__name__}: {exc}"}, 500)
+            _json(handler, {"status": "ERROR", "error": "Internal server error"}, 500)
             return True
         return False
 
@@ -1059,7 +1100,7 @@ class IntelligenceService:
                 return self._post_cancel(body, handler)
         except Exception as exc:
             logger.error("intelligence POST %s failed: %s", path, exc, exc_info=True)
-            _json(handler, {"status": "ERROR", "error": f"{type(exc).__name__}: {exc}"}, 500)
+            _json(handler, {"status": "ERROR", "error": "Internal server error"}, 500)
             return True
         return False
 

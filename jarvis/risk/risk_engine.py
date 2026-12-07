@@ -534,7 +534,9 @@ class RiskEngine:
             is_gold_symbol = any(k in symbol.upper() for k in ["XAU", "GOLD"])
             sym_min_lot = symbol_info.get("volume_min", 0.01) if symbol_info else 0.01
             lot_val = float(getattr(decision, "lot_size", 0.0) or 0.0)
-            is_min_lot = lot_val <= (sym_min_lot + 1e-4) or lot_val == 0.0
+            is_min_lot = (0.0 < lot_val <= (sym_min_lot + 1e-4)) or (
+                lot_val == 0.0 and float(getattr(account, "equity", 0.0) or 0.0) < 2500.0
+            )
             if not heat_res.allow_new_risk:
                 if is_gold_symbol and is_min_lot and heat_res.score < 92.0:
                     logger.info(
@@ -570,7 +572,8 @@ class RiskEngine:
                 symbol=symbol,
                 positions=positions,
                 account=account,
-                is_second_trade_approved=is_second_trade_approved
+                is_second_trade_approved=is_second_trade_approved,
+                trade_style=str(getattr(decision, "trade_style", "") or ""),
             )
             if not exp.get("passed"):
                 rejection_reasons.extend(exp.get("breaches", []))
@@ -771,9 +774,19 @@ class RiskEngine:
 
             # LLM governor may only reduce risk (orchestrator sets this; it used to be written
             # to calculated_risk_percent, which nothing reads).
-            _gov_mult = min(1.0, max(0.0, float(getattr(decision, "governor_risk_mult", 1.0) or 1.0)))
+            _raw_gov = getattr(decision, "governor_risk_mult", None)
+            _gov_mult = 1.0 if _raw_gov is None else min(1.0, max(0.0, float(_raw_gov)))
             # M1-to-D1 ladder tier (0.5 / 0.75 / 1.0), reduce-only like the governor
-            _gov_mult *= min(1.0, max(0.0, float(getattr(decision, "ladder_risk_mult", 1.0) or 1.0)))
+            _raw_lad = getattr(decision, "ladder_risk_mult", None)
+            _gov_mult *= 1.0 if _raw_lad is None else min(1.0, max(0.0, float(_raw_lad)))
+            if _gov_mult <= 0.0:
+                return {
+                    "authorized": False,
+                    "lots": 0.0,
+                    "reasons": ["GOVERNOR_OR_LADDER_HALT: risk multiplier reduced to 0.0x."],
+                    "heat_score": heat_res.score,
+                    "heat_zone": heat_res.zone,
+                }
             base_risk *= _gov_mult
 
             sym_info_enriched = dict(symbol_info) if symbol_info else {}
@@ -815,7 +828,8 @@ class RiskEngine:
                 _step = float(sym_info_enriched.get("volume_step", 0.01) or 0.01)
                 _min_lot = float(sym_info_enriched.get("volume_min", 0.01) or 0.01)
                 _cap_lots = int((_max_recovery_usd / _risk_per_lot) / _step + 1e-9) * _step
-                _cap_lots = round(_cap_lots, 2)
+                from jarvis.data.symbol_registry import volume_decimals as _vol_dec
+                _cap_lots = round(_cap_lots, _vol_dec(_step))
                 lots = min(lots, _cap_lots)
                 if lots < _min_lot - 1e-9:
                     return {
@@ -854,11 +868,14 @@ class RiskEngine:
                     if _sl > 0 and _px > 0:
                         _pending_usd += (abs(_px - _sl) * float(_o.get("volume") or 0.0)
                                          * get_dollar_risk_per_price_unit(str(_o.get("symbol") or "")))
-                except (AttributeError, TypeError, ValueError):
+                except (AttributeError, TypeError, ValueError) as _p_exc:
+                    logger.warning("Pending order %r left out of the risk budget: %s", _o, _p_exc)
                     continue
             _budget = self.exposure_manager.check_exposure(
                 symbol=symbol, positions=positions, account=account,
-                is_second_trade_approved=True, incoming_risk_usd=_incoming_usd, pending_risk_usd=_pending_usd,
+                is_second_trade_approved=True, incoming_risk_usd=_incoming_usd,
+                pending_risk_usd=_pending_usd + self.get_total_reserved_risk_usd(),
+                trade_style=str(getattr(decision, "trade_style", "") or ""),
             )
             _budget_breaches = [b for b in _budget.get("breaches", []) if b.startswith("Portfolio Risk Budget")]
             if _budget_breaches:

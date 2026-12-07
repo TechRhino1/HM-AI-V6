@@ -174,7 +174,7 @@ class TradeGuard:
             if fixed_r:
                 rr = float(fixed_r)
                 tp_dist = rr * risk_dist
-                skip_floor = deployment_refusal(decision.symbol) is None
+                skip_floor = deployment_refusal(decision.symbol, getattr(decision, "trade_style", None)) is None
         except Exception as exc:  # already closed: skip_floor stays False, so the floor applies
             logging.getLogger("JARVIS_TradeGuard").warning(
                 "R:R target lookup failed for %s (%s); generic floor applies.", decision.symbol, exc)
@@ -223,6 +223,7 @@ class PreSendContext:
     origin: str = "arbiter"
     now: Optional[datetime] = None
     check_news: bool = True
+    require_live_tick: bool = False
 
 
 def _atr(d: Any) -> float:
@@ -248,6 +249,8 @@ def _r_signal_age(c, cfg):
 
 def _r_stale_data(c, cfg):
     if not c.tick:
+        if getattr(c, "require_live_tick", False):
+            return False, _RISK, None, cfg.max_tick_age_s, "missing live tick"
         return True, _RISK, None, cfg.max_tick_age_s, "no live tick (paper/offline)"
     age = float(c.tick.get("age_s", 0.0))
     return age <= cfg.max_tick_age_s, _RISK, round(age, 1), cfg.max_tick_age_s, "tick age (s)"
@@ -255,7 +258,7 @@ def _r_stale_data(c, cfg):
 
 def _r_price_drift(c, cfg):
     d = c.decision
-    if str(getattr(d, "order_type", "MARKET")).upper() == "LIMIT" or not c.tick:
+    if "LIMIT" in str(getattr(d, "order_type", "MARKET")).upper() or not c.tick:  # LIMIT, BUY_LIMIT, SELL_LIMIT
         return True, _SIGNAL, None, None, "limit order or no tick"
     atr = _atr(d)
     if atr <= 0:
@@ -318,9 +321,23 @@ def _r_exposure(c, cfg):
     return n < HARD_MAX_TRADES_PER_SYMBOL, _RISK, n, HARD_MAX_TRADES_PER_SYMBOL, "open positions on symbol"
 
 
+def _pos_side_label(p) -> str:
+    raw = getattr(p, "side", getattr(p, "type", ""))
+    if raw in (0, "0"):
+        return "BUY"
+    if raw in (1, "1"):
+        return "SELL"
+    s = str(raw or "").upper()
+    if s in ("BUY", "LONG"):
+        return "BUY"
+    if s in ("SELL", "SHORT"):
+        return "SELL"
+    return s
+
+
 def _r_conflict(c, cfg):
     side = _side(c.decision)
-    opp = [p for p in c.positions if _same_symbol(c, p) and str(getattr(p, "type", "")).upper() not in ("", side)]
+    opp = [p for p in c.positions if _same_symbol(c, p) and _pos_side_label(p) not in ("", side)]
     return not opp, _SIGNAL, len(opp), 0, "open opposite-side positions"
 
 

@@ -76,7 +76,19 @@ except ImportError:
     mt5 = None
     MT5_AVAILABLE = False
 
-_MT5_LOCK = threading.Lock()
+class _SharedBrokerLock:
+    """The process-wide MT5 lock (jarvis.execution.broker_lock.SHARED), not a private one: the MT5
+    bindings are not thread-safe. Resolved lazily because jarvis.execution imports this module."""
+    def __enter__(self):
+        from jarvis.execution.broker_lock import SHARED
+        return SHARED.__enter__()
+
+    def __exit__(self, *exc):
+        from jarvis.execution.broker_lock import SHARED
+        return SHARED.__exit__(*exc)
+
+
+_MT5_LOCK = _SharedBrokerLock()
 _TF_TO_YF = {
     "1M": "1m", "5M": "5m", "15M": "15m", "30M": "30m",
     "1H": "1h", "4H": "4h", "1D": "1d", "1W": "1wk", "1MO": "1mo",
