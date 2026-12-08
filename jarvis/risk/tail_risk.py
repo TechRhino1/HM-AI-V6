@@ -1,7 +1,8 @@
 """Tail risk of the open book: one-day expected shortfall and a gap stress.
 
 Shown and alerted, not a blocking limit. The shortfall is a historical simulation on real daily
-bars only: a symbol without them makes the number unavailable (None), never an estimate.
+bars only: a symbol without them makes the number unavailable (None), never an estimate. A position's
+simulated day loses at most what is left to its broker stop; stops that gap are the stress figure.
 """
 from datetime import datetime, timezone
 from math import ceil
@@ -14,7 +15,7 @@ LEVEL = 0.975       # Basel market-risk standard
 GAP_MULTIPLE = 3.0  # a non-crypto stop is assumed to fill at three times its distance
 
 _MEMO_LOCK = threading.Lock()
-_memo: Dict[Tuple, Tuple[Optional[float], int, str]] = {}
+_memo: Dict[Tuple, Any] = {}
 
 
 def expected_shortfall(pnl: Sequence[float], level: float = LEVEL) -> float:
@@ -33,21 +34,52 @@ def from_feed(data_feed: Any) -> Callable[[str], Any]:
     return bars
 
 
-def _shortfall(positions: list, daily_bars: Callable[[str], Any]) -> Tuple[Optional[float], int, str]:
+def _day_moves(symbol: str, daily_bars: Callable[[str], Any]):
+    """Last BARS daily closes' price moves for one symbol, cached per day (the bars only change at the
+    daily close); None when there are no real bars (not cached, so the next pass retries)."""
     import pandas as pd
+    import pandas.api.types as ptypes
+    key = (datetime.now(timezone.utc).date(), symbol)
+    with _MEMO_LOCK:
+        if key in _memo:
+            return _memo[key]
+    df = daily_bars(symbol)
+    if df is None or len(df) < MIN_BARS + 1:
+        return None
+    t_raw = df["time"]
+    t_dt = pd.to_datetime(t_raw, unit="s", utc=True) if ptypes.is_numeric_dtype(t_raw) else pd.to_datetime(t_raw, utc=True)
+    close = pd.Series(df["close"].astype(float).values, index=t_dt.dt.tz_convert(None).dt.normalize())
+    moves = close.pct_change().dropna().tail(BARS) * float(close.iloc[-1])
+    with _MEMO_LOCK:
+        if len(_memo) >= 64:
+            _memo.clear()
+        _memo[key] = moves
+    return moves
+
+
+def _loss_to_stop(p: Any, per_unit: float) -> Optional[float]:
+    """Loss from the current price to the broker stop (0 when the stop locks in a gain); None without a stop."""
+    sl = float(getattr(p, "sl", 0.0) or 0.0)
+    if sl <= 0:
+        return None
+    px = float(getattr(p, "current_price", 0.0) or p.open_price)
+    dist = (px - sl) if str(p.type).upper() == "BUY" else (sl - px)
+    return max(0.0, dist) * float(p.volume) * per_unit
+
+
+def _shortfall(positions: list, daily_bars: Callable[[str], Any]) -> Tuple[Optional[float], int, str]:
     from jarvis.data.symbol_registry import get_dollar_risk_per_price_unit
     pnl = None
     for p in positions:
-        df = daily_bars(p.symbol)
-        if df is None or len(df) < MIN_BARS + 1:
+        moves = _day_moves(p.symbol, daily_bars)
+        if moves is None:
             return None, 0, f"no real daily bars for {p.symbol}"
-        import pandas.api.types as ptypes
-        t_raw = df["time"]
-        t_dt = pd.to_datetime(t_raw, unit="s", utc=True) if ptypes.is_numeric_dtype(t_raw) else pd.to_datetime(t_raw, utc=True)
-        close = pd.Series(df["close"].astype(float).values, index=t_dt.dt.tz_convert(None).dt.normalize())
         side = 1.0 if str(p.type).upper() == "BUY" else -1.0
-        leg = (close.pct_change().dropna().tail(BARS) * float(close.iloc[-1]) * side * float(p.volume)
-               * get_dollar_risk_per_price_unit(p.symbol))
+        per_unit = get_dollar_risk_per_price_unit(p.symbol)
+        leg = moves * side * float(p.volume) * per_unit
+        cap = _loss_to_stop(p, per_unit)
+        if cap is not None:
+            leg = leg.clip(lower=-cap)  # a day past the stop closes the trade there; gaps are the stress test's job
         pnl = leg if pnl is None else pnl.add(leg, fill_value=0.0)  # a day one market was closed moves it by 0
     return expected_shortfall(list(pnl)), len(pnl), ""
 
@@ -58,22 +90,7 @@ def book_tail_risk(positions: Iterable[Any], daily_bars: Callable[[str], Any], e
     positions = list(positions)
     stress = sum(position_risk_usd(p) * (1.0 if getattr(resolve(p.symbol), "is_crypto", False) else GAP_MULTIPLE)
                  for p in positions)
-    es, days, detail = 0.0, 0, ""
-    if positions:
-        # One simulation per book per day: the bars only change at the daily close.
-        key = (datetime.now(timezone.utc).date(), tuple(sorted((p.symbol, str(p.type), float(p.volume)) for p in positions)))
-        with _MEMO_LOCK:
-            cached = _memo.get(key)
-        if cached is None:
-            hit = _shortfall(positions, daily_bars)
-            if hit[0] is None:
-                return _result(None, 0, hit[2], stress, equity, len(positions))  # not cached: retry next pass
-            with _MEMO_LOCK:
-                if len(_memo) >= 16:
-                    _memo.clear()
-                _memo[key] = hit
-            cached = hit
-        es, days, detail = cached
+    es, days, detail = (_shortfall(positions, daily_bars) if positions else (0.0, 0, ""))
     return _result(es, days, detail, stress, equity, len(positions))
 
 

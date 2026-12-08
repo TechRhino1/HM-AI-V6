@@ -191,12 +191,20 @@ def test_expected_shortfall_is_the_mean_of_the_worst_days():
 def test_the_book_shortfall_replays_real_daily_returns_and_the_stress_gaps_the_stops():
     tail_risk._memo.clear()
     out = tail_risk.book_tail_risk([_eur()], _bars, equity=400.0)
-    # worst 3 of 81 days: -2%, 0, 0 on 0.01 lot at 1.078 = (0.02 * 1078) / 3
-    assert out["es_usd"] == pytest.approx(0.02 * 1078 / 3, abs=0.01) and out["days"] == 81
+    # worst 3 of 81 days: -2%, 0, 0 on 0.01 lot at 1.078; the -2% day ($21.56) stops out at -$10
+    assert out["es_usd"] == pytest.approx(10.0 / 3, abs=0.01) and out["days"] == 81
     assert out["stress_loss_usd"] == pytest.approx(3 * 10.0)            # $10 to the stop, gapped three times
     assert out["stress_loss_pct"] == pytest.approx(7.5)
     tail_risk._memo.clear()
     assert tail_risk.book_tail_risk([_eur("SELL", sl=1.0880)], _bars, equity=400.0)["es_usd"] == 0.0
+
+
+def test_the_shortfall_is_uncapped_without_a_stop_and_counts_a_moved_stop():
+    tail_risk._memo.clear()
+    assert tail_risk.book_tail_risk([_eur(sl=0.0)], _bars, equity=400.0)["es_usd"] == pytest.approx(0.02 * 1078 / 3, abs=0.01)
+    trailed = _eur(sl=1.0760)
+    trailed.current_price = 1.0800                                     # $4 left to a trailed stop
+    assert tail_risk.book_tail_risk([trailed], _bars, equity=400.0)["es_usd"] == pytest.approx(4.0 / 3, abs=0.01)
 
 
 def test_no_real_bars_means_no_shortfall_number_and_the_stress_still_shows():
