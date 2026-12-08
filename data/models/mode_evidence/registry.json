@@ -25,7 +25,7 @@
         ],
         "source": "reports/staging/exit_candidate/mode_backtest_report.candidate.json"
       },
-      "status": "PENDING",
+      "status": "SUPERSEDED",
       "high_impact": [
         "exit_cells {} -> {'CRYPTO|SCALP': 'early_protect', 'FOREX|SCALP': 'early_protect', 'INDEX|DAY_TRADING': 'early_ratchet'}"
       ]
