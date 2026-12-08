@@ -157,7 +157,7 @@ def test_overrides_reload_without_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(st, "_LIVE_SETTINGS_PATH", str(f))
     monkeypatch.setattr(st, "_OVERRIDES_SEEN", {"mtime": None})
     monkeypatch.setattr(st.SETTINGS.gates, "deployment_overrides", [])
-    assert st.reload_deployment_overrides() is False                         # first look: baseline only
+    assert st.reload_deployment_overrides() is False                         # file matches memory
     new = [{"symbol": "XAUUSD", "style": "SCALP", "since": "2026-11-27"}]
     f.write_text(json.dumps({"gates": {"deployment_overrides": new}}), encoding="utf-8")
     os.utime(f, (os.path.getmtime(f) + 5, os.path.getmtime(f) + 5))
@@ -165,6 +165,17 @@ def test_overrides_reload_without_restart(tmp_path, monkeypatch):
     f.write_text("{ half written", encoding="utf-8")
     os.utime(f, (os.path.getmtime(f) + 10, os.path.getmtime(f) + 10))
     assert st.reload_deployment_overrides() is False and st.SETTINGS.gates.deployment_overrides == new
+
+
+def test_an_edit_before_the_first_reload_still_applies(tmp_path, monkeypatch):
+    from jarvis.config import settings as st
+    f = tmp_path / "settings.json"
+    new = [{"symbol": "XAUUSD", "style": "SCALP", "since": "2026-12-09"}]
+    f.write_text(json.dumps({"gates": {"deployment_overrides": new}}), encoding="utf-8")  # edited after load
+    monkeypatch.setattr(st, "_LIVE_SETTINGS_PATH", str(f))
+    monkeypatch.setattr(st, "_OVERRIDES_SEEN", {"mtime": None})
+    monkeypatch.setattr(st.SETTINGS.gates, "deployment_overrides", [{"symbol": "EURUSD", "style": "SCALP"}])
+    assert st.reload_deployment_overrides() is True and st.SETTINGS.gates.deployment_overrides == new
 
 
 # ── the weekly runner ────────────────────────────────────────────────────────

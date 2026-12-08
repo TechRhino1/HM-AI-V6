@@ -585,6 +585,10 @@ class JarvisConfig:
                 logger.warning(f"Ignoring invalid JARVIS_MAX_RISK_PCT={env_risk!r}: {e}")
         return cfg
 
+try:  # read before the load, so an edit made during or after it counts as a change
+    _LOADED_MTIME = os.path.getmtime(_LIVE_SETTINGS_PATH)
+except OSError:
+    _LOADED_MTIME = None
 SETTINGS = JarvisConfig.load()
 
 
@@ -624,7 +628,7 @@ def persist_allowed_symbols(symbols: List[str]) -> bool:
 
 
 _SETTINGS_LOCK = threading.RLock()
-_OVERRIDES_SEEN: Dict[str, Any] = {"mtime": None}
+_OVERRIDES_SEEN: Dict[str, Any] = {"mtime": _LOADED_MTIME}
 
 
 def _valid_exit_cells(raw: Any) -> Dict[str, str]:
@@ -648,8 +652,7 @@ def reload_deployment_overrides() -> bool:
             mt = os.path.getmtime(_LIVE_SETTINGS_PATH)
         except OSError:
             return False
-        if _OVERRIDES_SEEN["mtime"] is None or mt == _OVERRIDES_SEEN["mtime"]:
-            _OVERRIDES_SEEN["mtime"] = _OVERRIDES_SEEN["mtime"] or mt
+        if mt == _OVERRIDES_SEEN["mtime"]:
             return False
         _OVERRIDES_SEEN["mtime"] = mt
         try:
