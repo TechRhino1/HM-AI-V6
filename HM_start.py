@@ -262,12 +262,47 @@ def _cloudflare_worker(port: int = 8501):
             logger.error(f"Cloudflare worker error: {e}. Reconnecting in 5s...")
             time.sleep(5)
 
+def _is_our_tunnel(cmdline, port: int) -> bool:
+    exe = os.path.basename(str((cmdline or [""])[0])).lower()
+    target = f"127.0.0.1:{port}"
+    joined = " ".join(cmdline or [])
+    return target in joined and (exe.startswith("cloudflared") or (exe.startswith("ssh") and "serveo.net" in joined))
+
+
+def _reap_orphan_tunnels(port: int = 8501) -> list:
+    """Close tunnels to this port left by an engine that died without its clean shutdown (crash,
+    watchdog or supervisor kill): each held ~65 MB and a live public URL. Orphan = its parent is
+    gone, or that PID now belongs to a newer process. Another running engine's tunnels are kept."""
+    import psutil
+    reaped = []
+    for p in psutil.process_iter(["pid", "ppid", "cmdline", "create_time"]):
+        try:
+            if not _is_our_tunnel(p.info["cmdline"], port):
+                continue
+            try:
+                parent_alive = psutil.Process(p.info["ppid"]).create_time() <= p.info["create_time"]
+            except psutil.NoSuchProcess:
+                parent_alive = False
+            if not parent_alive:
+                p.kill()
+                reaped.append(p.info["pid"])
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    if reaped:
+        logger.info(f"Closed {len(reaped)} orphaned tunnel process(es) from earlier engine runs: {reaped}")
+    return reaped
+
+
 def _start_background_tunnel(port: int = 8501):
     """Launches Cloudflare Edge as the primary mobile link, with Serveo (hm2026) as fallback.
 
     Serveo keeps the stable custom subdomain but drops the SSH session every ~12 minutes,
     so it is demoted to backup. Both run in parallel whichever connects first wins the
     primary slot (see the promotion guards in each worker)."""
+    try:
+        _reap_orphan_tunnels(port)
+    except Exception as e:
+        logger.warning(f"Orphaned tunnel sweep skipped: {e}")
     t_serveo = threading.Thread(target=_serveo_worker, args=(port, "hm2026"), daemon=True, name="hm_tunnel_serveo")
     t_serveo.start()
 
