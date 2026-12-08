@@ -1,2 +1,0 @@
-{"rule": "btc_late_utc", "symbol": "BTCUSD#", "side": "BUY", "entry_utc": "2026-12-03T21:00:32.355665+00:00", "exit_utc": "2026-12-03T23:00:44.169306+00:00", "entry_px": 52977.15, "exit_px": 53547.35, "gross_pct": 1.0763, "nights": 1, "net_pct": 1.0297}
-{"rule": "btc_late_utc", "symbol": "BTCUSD#", "side": "BUY", "entry_utc": "2026-12-04T21:00:30.353087+00:00", "exit_utc": "2026-12-05T04:15:38.976528+00:00", "entry_px": 48833.35, "exit_px": 44615.55, "gross_pct": -8.6371, "nights": 1, "net_pct": -8.6877}

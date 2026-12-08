@@ -1,2 +1,0 @@
-{"rule": "nas100_noise_band", "symbol": "US100Cash#", "side": "BUY", "entry_utc": "2026-12-03T16:30:24.576278+00:00", "exit_utc": "2026-12-03T18:00:12.675110+00:00", "entry_px": 27670.01, "exit_px": 27672.61, "gross_pct": 0.0094, "nights": 0, "net_pct": 0.0094}
-{"rule": "nas100_noise_band", "symbol": "US100Cash#", "side": "SELL", "entry_utc": "2026-12-04T15:30:25.597915+00:00", "exit_utc": "2026-12-04T16:30:17.730828+00:00", "entry_px": 26925.16, "exit_px": 27036.69, "gross_pct": -0.4125, "nights": 0, "net_pct": -0.4125}
