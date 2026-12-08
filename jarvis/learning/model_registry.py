@@ -101,6 +101,31 @@ def activate(name: str, version: str, reason: str, author: str = "operator") -> 
         reg["active"] = version
         _write(name, reg)
     audit("activate", model=name, version=version, previous=previous, reason=reason, author=author)
+    supersede_stale_pending(name)
+
+
+def _vnum(version: str) -> int:
+    try:
+        return int(str(version).lstrip("v"))
+    except ValueError:
+        return -1
+
+
+def supersede_stale_pending(name: str) -> list:
+    """PENDING versions registered before the active one were built on state it replaced: approving one
+    would roll the live file back. Mark them SUPERSEDED (kept on disk and in the audit) and return them."""
+    with _LOCK:
+        reg = _read(name)
+        act = _vnum(reg.get("active") or "")
+        stale = [v for v, m in reg["versions"].items() if m.get("status") == "PENDING" and 0 <= _vnum(v) < act]
+        for v in stale:
+            reg["versions"][v]["status"] = "SUPERSEDED"
+        if stale:
+            _write(name, reg)
+    for v in stale:
+        audit("superseded", model=name, version=v, active=reg.get("active"),
+              reason="pending version older than the active one; re-propose on top of the active version")
+    return stale
 
 
 def active_info(name: str) -> Optional[Dict[str, Any]]:

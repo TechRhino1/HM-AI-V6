@@ -60,3 +60,15 @@ def test_repo_bounds_file_accepts_the_shipped_settings():
         shipped = json.load(f)
     assert reg.check_param_bounds("settings", shipped, shipped,
                                   bounds=reg.load_param_bounds())["violations"] == []
+
+
+def test_a_newer_active_version_supersedes_an_older_pending_one(live):
+    base = reg.governed_write("settings", str(live), _doc(1.05), reason="seed")["version"]
+    pending = reg.governed_write("settings", str(live), _doc(1.8), reason="big jump")       # waits
+    newer = reg.governed_write("settings", str(live), _doc(1.1), reason="small tweak")      # installs
+    assert (pending["status"], newer["status"]) == ("PENDING", "ACTIVE")
+    assert reg.versions("settings")["versions"][pending["version"]]["status"] == "SUPERSEDED"
+    later = reg.governed_write("settings", str(live), _doc(1.9), reason="another jump")     # newer than active
+    reg.deploy_version("settings", base, str(live), reason="rollback")                       # older: it stays
+    assert reg.versions("settings")["versions"][later["version"]]["status"] == "PENDING"
+    assert reg.supersede_stale_pending("settings") == []
