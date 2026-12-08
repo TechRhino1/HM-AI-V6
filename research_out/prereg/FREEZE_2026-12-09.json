@@ -1,0 +1,47 @@
+{
+ "frozen_utc": "2026-12-08T23:41:08.856670+00:00",
+ "prereg": "reports/ROUND7_PREREG_2026-12-09.md",
+ "data_root": "D:\\HM_V5.0\\market_traded",
+ "sha256": {
+  "code": {
+   "tools/research/round7.py": "5a9da9ca3406ecfb45f278ee5e18dd6db6f73304c414e07258a4d8c3a6fc09a2",
+   "tools/research/replay.py": "30aff9cb9738a51b79e133e6a3250a29742d4e8f768408b3f0bfe8cfbd8293dc",
+   "tools/research/data.py": "988c69edaad125444fc1ad38e5e252c1961854b4b21dd83a6b82ca9a55c886e3",
+   "tools/research/stats.py": "4f2ba5aa7efa82e1c8ff1f6744db819df5a3c1b68b8e4cbbc4d5eef422577eba",
+   "reports/ROUND7_PREREG_2026-12-09.md": "99f7e606eeedac1e3ee484177a1c58a021e29c05146360b369af89158acfcf1e"
+  },
+  "external": {
+   "DGS10.csv": "3cc4a412ac79979bab11ce3098ecda637b52e2eb7e5a65f31938b3973517e7af",
+   "deacot2008.zip": "97a76edebe3cf7cc93a6fa862799076e9863fb7cbc42e8dba4c8762c07249fb9",
+   "deacot2009.zip": "5558e169e558ee15a861fb623e2a986aaafcdc178d7ab2eaf7dc628ed217b32b",
+   "deacot2010.zip": "ba52af024b2cc24f4bf7699950b70b0ae70ce2a123fca63e88c93f5d67561253",
+   "deacot2011.zip": "8872d6e7d43cc09d5d5834122dcbf4dd426dc0590faa394d041f603234e8d16a",
+   "deacot2012.zip": "018de1a8b9c8c87ccdcac31652f56828f9af3b44f89df2de474fd460a0dfd6de",
+   "deacot2013.zip": "881bed5906e156c23dc2036f6b4312f3c2215a7b9aebe51ee7973458ec0bf845",
+   "deacot2014.zip": "65e8c7111bc628c1bc2801a246e7872c574fdead67f210a5dd58303b384dba1a",
+   "deacot2015.zip": "768b7be61d0f9895dd6c3ddcef9f1449c85773bd61dc8cc656fd43d30531871b",
+   "deacot2016.zip": "186c95a12c71fdbd241b83679afcfff2cc900c779b67bfe9bcd091d16a7ca0ce",
+   "deacot2017.zip": "5e910b93b5af5e1c8f4006eaeee10109754ee5dd2c7f9d04520bd9770c8ece2b",
+   "deacot2018.zip": "adaecbfadf54f117308cc8a135cd9ba827deac3eb1489a5febc642c403728527",
+   "deacot2019.zip": "3f2707b5fcab1491329684c82cc03759ab66899839f533e09ff0a5dcf517b0c5",
+   "deacot2020.zip": "8c83c820e5f6fd193a0923aa02cfe520d20dbe74bba571a576c92baf7a186317",
+   "deacot2021.zip": "423d20412ec3fb629500fcbfbaa7b6973c5868965000d13963e9b63700c90952",
+   "deacot2022.zip": "206364f467eb0013b0a5f8e9526426cc6fcfc5bad4e4f91b25e00311a0184cfa",
+   "deacot2023.zip": "fd17a44cb7c9acb068515380f5c9ff450052d4a89f45d6b97f0d71ca2d69425c",
+   "deacot2024.zip": "3a33564a5677a4dad90b2513b07a81d8d55308318f9dcd6c8e80690a25c6b768",
+   "deacot2025.zip": "e5ae323dadda5ebbf69b6989af0d912fb1a4aebd954372f999eccb3a692352f9",
+   "deacot2026.zip": "17dd5dd8427c6e9ab09e90a5da8e747b7a47142091021bb50a1957f11acacab3"
+  },
+  "bars": {
+   "US500": "ddf3e8726c1ae5a621e7de553146aeef3df03d62ea3bc9411e387b9b5a76d7a3",
+   "EURUSD": "af96696f8285fd9093ecdaf8184d5367ff4afb349e00776517baaa879a643094",
+   "GBPUSD": "a300b6e1428de98af63cb424fca0dd05ea97cce7ce727890154ddb0a36df459a",
+   "USDJPY": "c4075839e4aaf5bbdcd03ba97a0736f29efc453d3cc67f774973407bbdd2fe74",
+   "AUDUSD": "e8db41ee8fc444d68e5fbe540eea46c759099f2e06acc8bb02d164d512a23074",
+   "NZDUSD": "5dcef3b03b8630e722c9bed9489f9ab2c388b4607a09a4362e89f06581e7e091",
+   "XAUUSD": "b038633deff13bc4ebe17e20e761f2a82d2cb459787446ab86d27d0888515398",
+   "XAGUSD": "68d0c467df9f3f1e7802739e23a1ad1e97da0583290f0d916e8969e606f8b5d6"
+  }
+ },
+ "acceptance": "the gate in the prereg, per rule; 2 configs; nothing selected"
+}
