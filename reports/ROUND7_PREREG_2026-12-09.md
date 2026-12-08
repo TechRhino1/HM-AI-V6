@@ -49,6 +49,10 @@ No accessible published fixed rule was found. The COT Index form (Briese) is the
 ## Data, costs, booking (both rules)
 - `HM_MARKET_DATA=D:\HM_V5.0\market_traded`, real XM MT5 bars. D1 is built from M5 on the broker clock, from
   2011-12.
+- Weekend-dated D1 bars (Saturday or Sunday on the broker clock) are dropped before anything else. They are stubs
+  in the pre-2016 coarse MT5 back-fill (about 50 a year on US500 in 2011–2014, and 19 on EURUSD). US500 bars
+  before 2016-10 are daily back-fill, which is still valid for a D1 rule. This was added before the freeze, after a
+  trade-date check only, with no returns computed.
 - Costs: `tools.research.replay`. Each side pays half the bar's recorded spread plus 0.25 pip. Swap uses today's
   broker rate: US500Cash# is swap mode 3 and pays it; the FX#, gold and silver symbols are mode 0, so zero.
 - Daily mark-to-market booking (`replay.book`).
