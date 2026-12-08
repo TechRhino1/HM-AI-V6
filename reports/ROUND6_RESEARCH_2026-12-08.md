@@ -135,15 +135,15 @@ would change the account's result are not signals.
    future multi-day FX/metal rule should be costed with swap = 0. Its sign is still unknown, and XM can change
    the specs.
 
-## 5. Rules proposed for paper_lab
+## 5. Rules added to paper_lab
 
-**None passed.** One optional paper-only idea is listed for your decision, with no backtest and a low prior:
+**None passed.** By operator decision (2026-12-08, "Add it, paper only"), one paper-only rule was added without a
+backtest. It has a low prior:
 
-- `btc_us_hours_short`: short BTCUSD# 09:30 → 16:00 New York, weekdays. It is intraday, so it pays no swap. The
-  only evidence is a 2022 broker note.
-
-I don't recommend it, because eight paper rules are already running (`paper_lab.py`) and every added rule raises the chance of a
-lucky pass. Say if you want it.
+- `btc_us_hours_short`: short BTCUSD# 09:30 → 16:00 New York, weekdays. It is intraday, so it pays no swap.
+- The only evidence is a 2022 broker note.
+- Pre-registered in `reports/ROUND6_PREREG_2026-12-08.md` addendum 1. Verdict dates: 2027-03-08 and 2027-06-08.
+- It needs ≥ 30 trades and t ≥ 2.0. It sends no orders.
 
 ## Limits
 

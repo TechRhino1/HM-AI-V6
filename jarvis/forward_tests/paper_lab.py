@@ -1,5 +1,5 @@
-"""PAPER-ONLY forward journals for six published time-of-day / day-of-week rules
-(reports/ROUND4_PREREG_2026-12-03.md). No backtest exists for them on purpose: the history is spent.
+"""PAPER-ONLY forward journals for seven published time-of-day / day-of-week rules
+(reports/ROUND4_PREREG_2026-12-03.md; btc_us_hours_short: ROUND6_PREREG addendum 1). No backtest exists for them on purpose: the history is spent.
 
 This module has no order code at all. Each rule books what it would have done at the live ask/bid to
 data/forward_tests/lab_<rule>_shadow.jsonl. `python -m jarvis.forward_tests.paper_lab` prints the scoreboard.
@@ -53,6 +53,8 @@ RULES = (
     Rule("btc_late_utc", "BTCUSD#", "BUY", UTC, ALL, "21:00", UTC, None, "23:00"),
     Rule("us500_turnaround_tue", "US500Cash#", "BUY", NY, frozenset({0}), "16:00", NY, 1, "16:00", "down1"),
     Rule("wti_thu_fri", "OILCash#", "BUY", NY, frozenset({3}), "14:30", NY, 4, "14:30"),
+    # reports/ROUND6_PREREG_2026-12-08.md addendum 1 (operator decision 2026-12-08, paper only)
+    Rule("btc_us_hours_short", "BTCUSD#", "SELL", NY, WEEK, "09:30", NY, None, "16:00"),
 )
 # price = live bid, closes = completed D1 closes, oldest first
 CONDS = {"high10": lambda price, closes: len(closes) >= 10 and price >= max(closes[-10:]),

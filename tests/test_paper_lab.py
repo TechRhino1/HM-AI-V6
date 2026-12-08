@@ -27,6 +27,15 @@ def test_exit_times():
     assert pl.exit_time(R["btc_late_utc"], utc(2026, 12, 3, 21, 1)) == utc(2026, 12, 3, 23, 0)
 
 
+def test_btc_us_hours_short_is_same_day_and_weekdays_only():
+    r = R["btc_us_hours_short"]
+    assert r.side == "SELL"
+    assert pl.entry_day(r, utc(2026, 12, 8, 14, 30)) == "2026-12-08"        # Tue 09:30 New York (EST)
+    assert pl.entry_day(r, utc(2026, 12, 5, 14, 30)) is None                # Saturday
+    assert pl.exit_time(r, utc(2026, 12, 8, 14, 31)) == utc(2026, 12, 8, 21, 0)   # 16:00 NY, before rollover
+    assert pl.nights(utc(2026, 12, 8, 14, 31), utc(2026, 12, 8, 21, 0), 7) == 0   # no swap night
+
+
 def test_conditions_and_crypto_swap_nights():
     assert pl.CONDS["high10"](101.0, [100.0] * 10) and not pl.CONDS["high10"](99.0, [100.0] * 10)
     assert not pl.CONDS["high10"](101.0, [100.0] * 9)                     # too few bars: no trade
