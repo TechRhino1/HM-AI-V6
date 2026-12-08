@@ -82,9 +82,12 @@ Tests for 1–4 and 7–8: `tests/test_wip_review_fixes.py`.
 - **Decision journal `executed` is null on every row:** the scan cycle never sends; orders go through the arbiter, whose `kind: dispatch` rows carry the status.
 - **AUDUSD/NZDUSD left open over the weekend:** caused by the 6.9 h engine outage (4 Dec 21:23 to 5 Dec 04:15 UTC). The watchdog task added on 5 Dec covers it.
 
-## Deferred (needs the engine stopped, or your OK)
-- **COST #5: backfill `initial_sl`** (29 of 2,650 rows). This writes to the live `jarvis_history.db`; do it while the engine is stopped at the restart, with a backup first.
-- **10 orphan trades with no `closed_at`** (13 and 24 Nov). This is a data repair on the live database.
+## Done 2026-12-09
+- **COST #5: `initial_sl` backfilled** in the live `jarvis_history.db` from broker records only, after a backup to `D:\HM_V5.0\backups\2026-12-09\`. Rows with a stop went from 31 to 830 of 2,652 (799 from the opening order's stop). 1,822 stay unknown. Low-confidence journal matches were left out. Checked: no stop is on the wrong side of entry or more than 20% from it.
+- **Unlocked MT5 calls in `database.py` (deal sync and probe) and `broker_symbols.py` (symbol probe)** now run under `broker_lock.SHARED`.
+
+## Left alone
+- **Orphan trades with no `closed_at`:** the broker has no deal history for them, so any close would be made up.
 - **M2: GER40/UK100/USDJPY static fallback money values.** They're only used when the live broker spec is unreadable, and then orders can't be sent anyway.
-- **Unlocked MT5 calls in `database.py` (deal sync), `broker_symbols.py` (symbol discovery) and `mt5_history.py` (history fetch).** These need their callers traced before moving them under the shared lock.
+- **`mt5_history.py`:** only offline tools call it, never the engine.
 - **Not doing:** splitting the very large functions (M7), unifying the 10 ATR versions (M5), frontend major upgrades, and dependency pinning.

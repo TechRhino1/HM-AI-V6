@@ -749,11 +749,13 @@ class SQLiteTradeDB:
             )
             from datetime import datetime, timedelta, timezone
             from jarvis.data.symbol_registry import resolve
+            # The process-wide MT5 lock (the bindings are not thread-safe); lazy: jarvis.execution imports us.
+            from jarvis.execution.broker_lock import locked as _locked
 
             # Broker server time can be ahead of local machine time (e.g. GMT+3 / EET)
             from_date = datetime.now() - timedelta(days=days)
             to_date = datetime.now() + timedelta(days=7)
-            deals = mt5.history_deals_get(from_date, to_date)
+            deals = _locked(mt5.history_deals_get, from_date, to_date)
             if not deals:
                 return
 
@@ -764,7 +766,7 @@ class SQLiteTradeDB:
             broker_offset = broker_utc_offset(mt5_module=mt5, symbols=deal_symbols)
 
             try:
-                _acct = mt5.account_info()
+                _acct = _locked(mt5.account_info)
                 acct_login = int(getattr(_acct, "login", 0) or 0) or None
                 acct_server = getattr(_acct, "server", None)
                 # MT5 ACCOUNT_TRADE_MODE: 0 demo, 1 contest, 2 real. A demo deal is not real money.
@@ -776,7 +778,7 @@ class SQLiteTradeDB:
             # Pre-fetch terminal order history before taking the DB write lock.
             hist_orders = []
             try:
-                hist_orders = mt5.history_orders_get(from_date, to_date) or []
+                hist_orders = _locked(mt5.history_orders_get, from_date, to_date) or []
             except Exception as e:
                 logger.debug(f"Pending-order reconciliation could not read order history: {e}")
 
@@ -1103,8 +1105,9 @@ class SQLiteTradeDB:
                         continue
                     # Deals must agree with the order: see position-only signature note above.
                     try:
-                        deals_probe = mt5.history_deals_get(
-                            position=int(row_pos or row_ticket)
+                        from jarvis.execution.broker_lock import locked as _locked_probe
+                        deals_probe = _locked_probe(
+                            mt5.history_deals_get, position=int(row_pos or row_ticket)
                         ) or []
                     except Exception:
                         deals_probe = None

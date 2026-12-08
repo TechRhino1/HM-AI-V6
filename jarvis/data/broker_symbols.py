@@ -440,13 +440,15 @@ def probe_symbol(name: str, mt5_module=None, require_tradable: bool = False) -> 
     """
     try:
         mt5 = mt5_module or _mt5()
-        info = mt5.symbol_info(name)
-        if info is None:
-            return False
-        if require_tradable and getattr(info, "trade_mode", 4) == 0:
-            return False
-        mt5.symbol_select(name, True)
-        rates = mt5.copy_rates_from_pos(name, mt5.TIMEFRAME_H1, 0, 5)
+        from jarvis.execution.broker_lock import SHARED  # lazy: jarvis.execution imports this module
+        with SHARED:  # the MT5 bindings are not thread-safe
+            info = mt5.symbol_info(name)
+            if info is None:
+                return False
+            if require_tradable and getattr(info, "trade_mode", 4) == 0:
+                return False
+            mt5.symbol_select(name, True)
+            rates = mt5.copy_rates_from_pos(name, mt5.TIMEFRAME_H1, 0, 5)
         return rates is not None and len(rates) > 0
     except Exception:
         return False
