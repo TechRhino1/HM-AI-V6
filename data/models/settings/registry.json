@@ -1,5 +1,5 @@
 {
-  "active": "v27",
+  "active": "v28",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -268,6 +268,16 @@
       "created": "2026-12-05T17:28:13Z",
       "reason": "persist risk.drawdown_lookback_days",
       "author": "claude: approved plan (risk upgrade)",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v28": {
+      "file": "v28.json",
+      "sha256": "7c4f268abfc1ba2e",
+      "parent": "v27",
+      "created": "2026-12-08T21:55:22Z",
+      "reason": "remove 31 deployment overrides for symbols not in trading.allowed_symbols (inert; user approved 2026-12-09)",
+      "author": "operator",
       "validation": {},
       "status": "ACTIVE"
     }
