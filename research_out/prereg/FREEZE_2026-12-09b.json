@@ -1,0 +1,25 @@
+{
+ "frozen_utc": "2026-12-09T00:07:58.747802+00:00",
+ "prereg": "reports/ROUND8_PREREG_2026-12-09.md",
+ "data_root": "D:\\HM_V5.0\\market_traded",
+ "sha256": {
+  "code": {
+   "tools/research/round8.py": "2d46cf9d641d39b10af08459727d9ec0c4ff57ddcf1ad5f6aae9c5eaa0f05783",
+   "tools/smc_research.py": "d3b96e608953ebd272dd2659912fc1835c5fdbd7e4239fc67d88725e8e744f66",
+   "tools/strategy_research.py": "f3f219a6de5e18351b82321464e146505368d44eb40032a2294ca71555437dc3",
+   "tools/range_research.py": "406744d459a878333d14a77e88aa92a2cfe2e1a7b5ba044aefb0a4e35ffc78f9",
+   "tools/mtf_entry_research.py": "df616f357f05a15f6fc2c992f7c3f75cac5acdf27bd92d93b058997999b2b524",
+   "tools/gold_research.py": "d87ab53e170de1000387e34fe4663988740f81891e13f147be71b521eb225729",
+   "tools/research/data.py": "988c69edaad125444fc1ad38e5e252c1961854b4b21dd83a6b82ca9a55c886e3",
+   "reports/ROUND8_PREREG_2026-12-09.md": "ac0e15279df7fe900a9f60f97936732dffb5fe532d55790b9f48fabd07b3792d"
+  },
+  "bars": {
+   "BTCUSD": "477ab445a8e56bf00430645d69b945ce00785ef0c37ffdf7375be8f0b4d372f0",
+   "ETHUSD": "43a3cc472ec8df7c763f5d695e6feade3c5c61bc0a97df754eb909af7e22928a",
+   "EURUSD": "af96696f8285fd9093ecdaf8184d5367ff4afb349e00776517baaa879a643094",
+   "GBPUSD": "a300b6e1428de98af63cb424fca0dd05ea97cce7ce727890154ddb0a36df459a",
+   "USDJPY": "c4075839e4aaf5bbdcd03ba97a0736f29efc453d3cc67f774973407bbdd2fe74"
+  }
+ },
+ "acceptance": "the prereg gate, per cell; nothing selected"
+}
