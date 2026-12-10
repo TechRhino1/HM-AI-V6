@@ -72,7 +72,7 @@ def _live_rr_for_ev(symbol: str, levels_rr: float) -> float:
 
 # Base-rate target widths measured by tools/audit_trade_quality.py (honest_base_rates); a setup whose RR is
 # further than this from every measured width has no base rate with the same outcome definition.
-_BASE_RATE_WIDTHS = (1.5, 2.0)
+_BASE_RATE_WIDTHS = (1.5, 2.0, 2.5, 3.0)
 _WIDTH_TOL = 0.25
 
 
@@ -103,6 +103,8 @@ def consistent_gate(symbol: str, style: str, side: str, price: float, risk_dist:
         hbr = base_rate_fn(symbol, style, tp=width)
         if hbr is None or not hbr.n:
             return dict(out, passes=False, reason=f"no measured base rate at {width}R")
+        if hbr.proxy:  # the universe median is another market's history, not this one's
+            return dict(out, passes=False, reason=f"no measured base rate for {symbol} {style} (proxy only)")
         n_eff = float(min(hbr.n, max(1.0, (hbr.bars or 0) / 24.0) if hbr.bars else hbr.n))
         upper = tm.wilson_upper(hbr.win_rate, n_eff)
         p_cal = float(hbr.win_rate)
@@ -1990,6 +1992,15 @@ class DecisionEngine:
             master_confluence_valid, _master_score, _min_confluence, recent_candles, entry_price, mtf_data,
             sl_price, tp1_price, tp3_price, tp_price, tp2_price
         )
+        # With the consistent gates on, a setup that passed carries the gate's own probability and EV
+        # downstream (arbiter, confidence floors, risk engine): one number, not the skill-less model's.
+        from jarvis.config.settings import consistent_passed
+        _cg = getattr(quality_gate, "consistent", None) or {}
+        if consistent_passed(quality_gate):
+            calibrated_win_p = final_win_p = float(_cg["p_used"])
+            loss_p = round(1.0 - final_win_p, 2)
+            ev = round(float(_cg["ev_r"]), 2)
+            ev_dollars = round(ev * _risk_dollars, 2)
 
         (decision_action, waiting_reasons, rejection_reasons, bull_case,
          bear_case, probabilities) = self._phase_decision_and_reasons(

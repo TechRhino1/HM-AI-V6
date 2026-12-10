@@ -158,9 +158,20 @@ def breakeven_wr(tp_r: float) -> float:
 
 
 # ── replay ─────────────────────────────────────────────────────────────────
+def nights_index(df: pd.DataFrame) -> np.ndarray:
+    """Broker trading day of every bar (NY 17:00 rollover = 00:00 broker time), as integer days."""
+    t = pd.DatetimeIndex(pd.to_datetime(df["time"], utc=True))
+    return ((t.tz_convert("America/New_York") + pd.Timedelta(hours=7)).tz_localize(None).normalize()
+            .to_numpy("datetime64[D]").astype(np.int64))
+
+
 def replay(symbol: str, df: pd.DataFrame, cands: pd.DataFrame, geom: Geometry,
-           slippage_price: float, comm_price: float) -> Optional[pd.DataFrame]:
+           slippage_price: float, comm_price: float, swap: Optional[Dict] = None) -> Optional[pd.DataFrame]:
+    """``swap``: broker spec (swap_mode/long/short, point, contract) -> each trade carries swap_r, the swap over its
+    real hold in R (calendar nights between entry and exit broker days; a weekend counts its three nights)."""
+    from jarvis.analytics.trade_math import swap_frac
     spec = resolve(symbol)
+    days = nights_index(df) if swap else None
     money = get_dollar_risk_per_price_unit(symbol, None)
     bars = BarArrays.from_df(df)
     n = len(df)
@@ -192,8 +203,18 @@ def replay(symbol: str, df: pd.DataFrame, cands: pd.DataFrame, geom: Geometry,
         )
         if out is None:
             continue
+        _pip = float(spec.pip_size or 0.0001)
+        _risk = abs(float(getattr(r, "fill")) - float(getattr(r, "sl"))) or 1e-12
         rows.append({
             "bar_idx": i,
+            "time": getattr(r, "time", None),
+            "strategy": str(getattr(r, "strategy", "UNKNOWN")),
+            # spread + slippage in R: the selection study's 1.5x-cost stress subtracts half of it again
+            "cost_r": (float(getattr(r, "spread_pips", 0.0) or 0.0) * _pip + slippage_price) / _risk,
+            "swap_r": (int(days[out.exit_idx] - days[i]) * swap_frac(
+                float(getattr(r, "fill")), float(swap["swap_long" if side == "BUY" else "swap_short"]),
+                int(swap["swap_mode"]), float(swap["point"]), float(swap["contract"])) * float(getattr(r, "fill")) / _risk)
+            if swap else 0.0,
             "side": side,
             "pnl_r": float(out.pnl_r),
             "result": out.result,
@@ -218,6 +239,16 @@ def group_report(tr: pd.DataFrame, key: str, risk_pct: float) -> Dict[str, Dict[
     return rep
 
 
+def broker_swap(root: str, symbol: str) -> Dict:
+    """Swap terms of `symbol` from the live terminal's snapshot; a symbol it lacks is an error, never 0 swap."""
+    path = os.path.join(root, "real", "broker_specs.json")
+    syms = json.load(open(path, encoding="utf-8"))["symbols"]
+    for k, v in syms.items():
+        if k.replace("#", "").upper() == symbol.upper():
+            return v
+    raise KeyError(f"{symbol}: no swap terms in {path}")
+
+
 # ── main ───────────────────────────────────────────────────────────────────
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -226,6 +257,9 @@ def main() -> int:
     ap.add_argument("--out", default=os.path.join(REPO, "reports", "trade_quality_audit.json"))
     ap.add_argument("--risk-pct", type=float, default=REALISED_RISK_PCT)
     ap.add_argument("--window", type=int, default=183, help="data window in days")
+    ap.add_argument("--broker-specs", default=os.environ.get("HM_MARKET_DATA", r"D:\HM_V5.0\market_traded"),
+                    help="data root holding real/broker_specs.json (the live terminal's swap terms)")
+    ap.add_argument("--rows-out", default="", help="parquet of every replayed trade at the *_costs widths")
     args = ap.parse_args()
 
     tfs = [t.strip().upper() for t in args.tf.split(",") if t.strip()]
@@ -245,6 +279,7 @@ def main() -> int:
         "styles": {},
     }
 
+    trade_rows: List[pd.DataFrame] = []
     for tf in tfs:
         style = next((s for s, t in STYLE_TF.items() if t == tf), tf)
         style_rep: Dict[str, object] = {}
@@ -260,17 +295,32 @@ def main() -> int:
             comm_zero = 0.0
 
             entry: Dict[str, object] = {"bars": int(len(df)), "candidates": int(len(cands))}
+            swap = broker_swap(args.broker_specs, sym)
             for label, geom, slip, comm in (
                 ("tp1.5_costs", Geometry(tp_r=1.5), slip_cfg, comm_zero),
                 ("tp1.5_zero_cost", Geometry(tp_r=1.5), slip_zero, comm_zero),
                 ("tp2.0_costs", Geometry(tp_r=2.0), slip_cfg, comm_zero),
+                # The live targets are 2.4-2.9R (exit_geometry.live_target_r); consistent_gate needs these.
+                ("tp2.5_costs", Geometry(tp_r=2.5), slip_cfg, comm_zero),
+                ("tp3.0_costs", Geometry(tp_r=3.0), slip_cfg, comm_zero),
             ):
-                tr = replay(sym, df, cands, geom, slip, comm)
+                tr = replay(sym, df, cands, geom, slip, comm, swap=swap)
                 if tr is None or tr.empty:
                     entry[label] = {"n": 0}
                     continue
+                if args.rows_out and label.endswith("_costs"):
+                    trade_rows.append(tr.assign(symbol=sym, style=style, width=geom.tp_r))
                 m = metrics(tr["pnl_r"].to_numpy(float), args.risk_pct)
                 m["break_even_wr"] = breakeven_wr(geom.tp_r)
+                if label.endswith("_costs"):
+                    # The replay runs the live exit management (stops trail, "SL" exits often close green), so
+                    # win_rate is "closed positive", not "target before stop". The binary win rate that yields
+                    # the measured expectancy before costs is what p*RR - (1-p) - c_R gates need.
+                    # swap stays in: it is what holding this cell's trades costs (the gate cannot see the hold)
+                    gross = m["expectancy_r"] + float(tr["swap_r"].mean()) + float(tr["cost_r"].mean())
+                    m["swap_r_mean"] = float(tr["swap_r"].mean())
+                    m["win_rate_equiv"] = float(min(1.0, max(0.0, (gross + 1.0) / (geom.tp_r + 1.0))))
+                    m["target_hit_rate"] = float((tr["result"] == "TP").mean())
                 m["by_regime"] = group_report(tr, "regime", args.risk_pct)
                 m["by_volatility"] = group_report(tr, "vol_bucket", args.risk_pct)
                 m["by_trend"] = group_report(tr, "trend_bucket", args.risk_pct)
@@ -297,6 +347,9 @@ def main() -> int:
     with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=2, default=str)
     print(f"\nwrote {args.out}")
+    if args.rows_out and trade_rows:
+        pd.concat(trade_rows, ignore_index=True).to_parquet(args.rows_out, index=False)
+        print(f"wrote {args.rows_out}")
     return 0
 
 

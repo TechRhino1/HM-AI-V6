@@ -130,3 +130,22 @@ def test_cross_market_smt_divergence_multiplier():
     assert cand_smt_bear.utility_score < cand_base.utility_score
     assert any("SMT Bullish Divergence" in c for c in cand_smt_bull.confluence_factors)
     assert any("Opposing SMT Bearish Divergence" in r for r in cand_smt_bear.risk_factors)
+
+
+def test_consistent_pass_lifts_small_honest_edge_to_grade_b(monkeypatch):
+    """A measured +0.12R edge scores far below the SWING utility tiers (sized for boosted EVs); with
+    gates.consistent_probability_gates on and the consistent gate passed it is GRADE B, else GRADE C."""
+    from jarvis.config.settings import SETTINGS
+    arbiter = UniversalOpportunityArbiter()
+    ctx = _create_mock_context("XAUUSD")
+    dec = _create_mock_decision("XAUUSD", "BUY", expected_value=0.12)
+    dec.model_confidence, dec.meta_label_prob = 0.34, None
+    dec.quality_gate = TradeQualityGateResult(passed=True, checks={},
+                                              consistent={"passes": True, "required": 0.32})
+    monkeypatch.setattr(SETTINGS.gates, "consistent_probability_gates", False)
+    assert arbiter.evaluate_opportunity(dec, ctx, trade_style="SWING").setup_grade == "GRADE C"
+    monkeypatch.setattr(SETTINGS.gates, "consistent_probability_gates", True)
+    cand = arbiter.evaluate_opportunity(dec, ctx, trade_style="SWING")
+    assert cand.setup_grade == "GRADE B" and cand.is_actionable
+    dec.quality_gate.consistent = {"passes": False}
+    assert arbiter.evaluate_opportunity(dec, ctx, trade_style="SWING").setup_grade == "GRADE C"

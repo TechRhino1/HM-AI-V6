@@ -44,9 +44,47 @@ def test_cluster_n_eff_is_trading_days_not_bar_count():
 
 
 def test_no_base_rate_at_this_width_never_borrows_another():
-    g = consistent_gate("XAUUSD", "SWING", "BUY", 4200.0, 10.0, 3.0, 0.26, 0.0, 0.01, 0.03,
+    g = consistent_gate("XAUUSD", "SWING", "BUY", 4200.0, 10.0, 3.6, 0.26, 0.0, 0.01, 0.03,
                         base_rate_fn=_rate(0.6), mt5=Gold())
-    assert not g["passes"] and "no base rate measured near RR 3.00" in g["reason"]
+    assert not g["passes"] and "no base rate measured near RR 3.60" in g["reason"]
+
+
+def test_live_target_rr_resolves_to_its_measured_width():
+    """The live targets are 2.4-2.9R: they used to fail 'no base rate measured near RR 2.50'."""
+    seen = []
+    def rate(sym, style, tp):
+        seen.append(tp)
+        return _rate(0.36, tp=tp)(sym, style, tp)
+    g = consistent_gate("XAUUSD", "SWING", "BUY", 4200.0, 10.0, 2.5, 0.26, 0.0, 0.01, 0.03,
+                        base_rate_fn=rate, mt5=Gold())
+    assert seen == [2.5] and g["width"] == 2.5
+    # 2.5R: P_BE = 1.026/3.5 = 0.293; required 0.323; measured 0.36 clears it
+    assert g["passes"] and g["ev_r"] > 0
+    below = consistent_gate("XAUUSD", "SWING", "BUY", 4200.0, 10.0, 2.85, 0.26, 0.0, 0.01, 0.03,
+                            base_rate_fn=_rate(0.27, tp=3.0), mt5=Gold())
+    assert below["width"] == 3.0 and not below["passes"]
+
+
+def test_proxy_base_rate_never_passes():
+    def proxy(sym, style, tp):
+        import dataclasses
+        return dataclasses.replace(_rate(0.6, tp=tp)(sym, style, tp), proxy=True)
+    g = consistent_gate("XAUUSD", "DAY_TRADING", "BUY", 4200.0, 10.0, 1.5, 0.26, 0.0, 0.01, 0.03,
+                        base_rate_fn=proxy, mt5=Gold())
+    assert not g["passes"] and "proxy only" in g["reason"]
+
+
+def test_consistent_floor_replaces_fixed_floors_only_when_on_and_passed(monkeypatch):
+    from types import SimpleNamespace as NS
+    from jarvis.config.settings import SETTINGS, consistent_floor, consistent_passed
+    ok = NS(quality_gate=NS(consistent={"passes": True, "required": 0.323}))
+    bad = NS(quality_gate=NS(consistent={"passes": False, "required": 0.323}))
+    monkeypatch.setattr(SETTINGS.gates, "consistent_probability_gates", False)
+    assert consistent_floor(ok, 0.52) == 0.52 and not consistent_passed(ok)
+    monkeypatch.setattr(SETTINGS.gates, "consistent_probability_gates", True)
+    assert consistent_floor(ok, 0.52) == 0.323 and consistent_passed(ok) and consistent_passed(ok.quality_gate)
+    assert consistent_floor(bad, 0.52) == 0.52 and not consistent_passed(bad)
+    assert consistent_floor(NS(quality_gate=NS(consistent={"passes": True, "required": 0.9})), 0.52) == 0.52
 
 
 def test_threshold_above_one_rejects():
@@ -74,3 +112,19 @@ def test_flag_off_keeps_every_live_gate_and_journals_the_consistent_result():
     for kept in ("Drawdown Safety Guard", "Spread Protection", "Risk/Reward >= 1.5", "Margin Capacity Limit",
                  "No Active Macro Shock", "Market Session Open", "Volatility Spike Circuit Breaker"):
         assert f'"{kept}"' in src
+
+
+def test_base_rate_reads_binary_equivalent_not_closed_positive(tmp_path):
+    """The replay trails stops, so 'closed positive' (win_rate) overstates the target-before-stop rate; the gate
+    must read win_rate_equiv, which reproduces the measured expectancy (2026-12-10: AUDUSD 2.5R wr 0.365, E -0.07)."""
+    import json
+    from jarvis.intelligence.honest_base_rates import get_base_rate
+    block = {"bars": 6000, "tp2.5_costs": {"n": 5000, "win_rate": 0.365, "win_rate_equiv": 0.27,
+                                          "profit_factor": 0.9, "expectancy_r": -0.07, "break_even_wr": 0.2857}}
+    p = tmp_path / "audit.json"
+    p.write_text(json.dumps({"window_days": 365, "styles": {"SWING(H1)": {"AUDUSD": block}}}))
+    hbr = get_base_rate("AUDUSD", "SWING", path=str(p), tp=2.5)
+    assert hbr is not None and not hbr.proxy and hbr.win_rate == 0.27
+    g = consistent_gate("AUDUSD", "SWING", "BUY", 0.65, 0.002, 2.5, 0.0001, 0.0, 0.1, 0.03,
+                        base_rate_fn=lambda s, st, tp: get_base_rate(s, st, path=str(p), tp=tp))
+    assert g["width"] == 2.5 and not g["passes"]

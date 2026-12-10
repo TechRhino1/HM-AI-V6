@@ -39,7 +39,7 @@ from jarvis.data.symbol_registry import resolve as _resolve_sym
 from jarvis.risk.circuit_breaker import CircuitBreaker
 from jarvis.risk.drawdown import DrawdownGuard
 from jarvis.risk.account_tier import get_max_lot_cap
-from jarvis.config.settings import verify_execution_mode, practice_floor, SETTINGS
+from jarvis.config.settings import verify_execution_mode, practice_floor, consistent_floor, SETTINGS
 from jarvis.config.paths import mode_scoped_db_path
 from jarvis.common.phases import PhaseDone
 from jarvis.market.sessions import SessionEngine
@@ -2745,6 +2745,7 @@ class JarvisOrchestrator:
             MIN_CONFIDENCE = 0.50
         else:
             MIN_CONFIDENCE = 0.52
+        MIN_CONFIDENCE = consistent_floor(decision, MIN_CONFIDENCE)
         decision.min_confidence = MIN_CONFIDENCE  # dispatch re-checks it when the arbiter promotes a WAIT
 
         # The calibrated policy, when it is the authority, replaces the legacy

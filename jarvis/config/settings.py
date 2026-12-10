@@ -600,6 +600,25 @@ def practice_floor(mode: Any, rr: Any, default: float) -> float:
     return min(default, 1.0 / (1.0 + max(0.5, float(rr or 0.0))) + SETTINGS.gates.prob_policy_margin)
 
 
+def consistent_passed(obj: Any) -> bool:
+    """Whether gates.consistent_probability_gates is on and this decision (or its quality gate) passed
+    the consistent gate: p_used >= cost-adjusted break-even + margin at a measured base rate."""
+    if not SETTINGS.gates.consistent_probability_gates:
+        return False
+    qg = getattr(obj, "quality_gate", obj)
+    return bool((getattr(qg, "consistent", None) or {}).get("passes"))
+
+
+def consistent_floor(decision: Any, default: float) -> float:
+    """Confidence floor for one decision: `default`, or for a setup that passed the consistent gate its
+    own requirement (break-even + margin, never above `default`). The fixed 0.45-0.60 floors were sized
+    for the retired boosted probabilities (boosts off 2026-11-29) and no honest p reaches them at RR 2.5."""
+    if not consistent_passed(decision):
+        return default
+    req = (decision.quality_gate.consistent or {}).get("required")
+    return min(default, float(req)) if req else default
+
+
 def persist_auto_tune(mode: str) -> bool:
     """Set and persist trading.auto_tune ("off" | "dynamic")."""
     mode = str(mode or "").strip().lower()

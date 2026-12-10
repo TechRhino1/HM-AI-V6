@@ -1,0 +1,11 @@
+{
+ "frozen_utc": "2026-12-10T17:11:13.091975+00:00",
+ "prereg": "reports/SELECTION_PREREG_2026-12-10.md",
+ "sha256": {
+  "tools/research/selection.py": "fc7748fc5f201538d49a7e2bf6a632079384b5ddcd3a04520619b16a3bfdb490",
+  "tools/audit_trade_quality.py": "6fa3506a00a186e6623c6207c9ab814750c76fccf1884729d4f29f30705d2e54",
+  "reports/SELECTION_PREREG_2026-12-10.md": "1d51c49b411a88bf5f6da4d681a2bc9f8004256a368be1dbcfafa4596156f9a5",
+  "rows": "f369d151ab0f1a3c8702914b309185ed3695080e4f302b153441e5d22b7b7d6f"
+ },
+ "acceptance": "the prereg gate, per cell; every cell reported"
+}

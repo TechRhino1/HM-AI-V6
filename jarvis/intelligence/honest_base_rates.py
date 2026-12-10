@@ -193,7 +193,7 @@ def _compute_median(data: Dict[str, Any]) -> Optional[HonestBaseRate]:
                 m = (block or {}).get(_METRIC_BLOCK) or {}
                 if m.get("n"):
                     ns.append(int(m["n"]))
-                    rates.append(float(m.get("win_rate", 0.0)))
+                    rates.append(float(m.get("win_rate_equiv", m.get("win_rate", 0.0))))
                     pf.append(float(m.get("profit_factor", 0.0)))
                     exps.append(float(m.get("expectancy_r", 0.0)))
                     windows.append(int(data.get("window_days", 0)))
@@ -239,7 +239,7 @@ def get_base_rate(
     path: str = DEFAULT_REPORT_PATH,
     tp: float = 1.5,
 ) -> Optional[HonestBaseRate]:
-    """Measured base rate for ``symbol``/``style`` at target ``tp`` R (1.5 or 2.0 measured), or a flagged
+    """Measured base rate for ``symbol``/``style`` at target ``tp`` R (1.5, 2.0, 2.5 or 3.0 measured), or a flagged
     proxy. A width the report does not carry returns the proxy, never a rate from another width."""
     data = _load(path)
     if not data:
@@ -265,7 +265,7 @@ def get_base_rate(
                 style=skey,
                 window_days=int(data.get("window_days", 0)),
                 n=int(m["n"]),
-                win_rate=float(m.get("win_rate", 0.0)),
+                win_rate=float(m.get("win_rate_equiv", m.get("win_rate", 0.0))),  # binary-equivalent when present
                 profit_factor=float(m.get("profit_factor", 0.0)),
                 expectancy_r=float(m.get("expectancy_r", 0.0)),
                 break_even_wr=float(m.get("break_even_wr", 0.4)),
