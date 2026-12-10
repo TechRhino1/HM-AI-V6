@@ -13,6 +13,32 @@ except Exception:
 NY_TZ = zoneinfo.ZoneInfo("America/New_York")  # tzdata on Windows (requirements.txt)
 
 
+# Daily rollover: 17:00 New York (broker midnight, NY + 7 h), when every overnight swap is charged.
+ROLLOVER_FLATTEN_MIN = 15.0       # engine positions are closed this close to the rollover
+ROLLOVER_ENTRY_CUTOFF_MIN = 30.0  # and no new engine entry is taken this close to it
+ROLLOVER_CARRY_SETTLE_MIN = 60.0  # one that carried anyway closes once the rollover spread has settled
+
+
+def _ny_17(d) -> datetime:
+    return datetime(d.year, d.month, d.day, 17, 0, tzinfo=NY_TZ).astimezone(timezone.utc)
+
+
+def next_rollover(dt: datetime) -> datetime:
+    """UTC instant of the next 17:00 New York rollover strictly after ``dt`` (DST-aware)."""
+    ny = dt.astimezone(NY_TZ)
+    r = _ny_17(ny.date())
+    return r if dt < r else _ny_17(ny.date() + timedelta(days=1))
+
+
+def last_rollover(dt: datetime) -> datetime:
+    """UTC instant of the most recent 17:00 New York rollover at or before ``dt``."""
+    return _ny_17(next_rollover(dt).astimezone(NY_TZ).date() - timedelta(days=1))
+
+
+def minutes_to_rollover(dt: datetime) -> float:
+    return (next_rollover(dt) - dt).total_seconds() / 60.0
+
+
 def fx_weekend_window(dt: datetime, close_hm: Tuple[int, int] = (17, 0), reopen_hm: Tuple[int, int] = (17, 0),
                       calendar: Optional[Dict[str, Dict[str, str]]] = None) -> Tuple[datetime, datetime]:
     """(close, reopen) in UTC of the weekend that ends the trading week containing ``dt``;

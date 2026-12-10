@@ -433,7 +433,7 @@ class PositionMonitorEngine:
 
     # Exit reasons owned by a registry layer (jarvis.config.settings.MonitorLayerSettings).
     LAYER_OF_REASON = {"NEWS_EVENT_BANK": "news_bank", "WEEKEND_BANK": "weekend_bank",
-                       "WEEKEND_FLATTEN": "weekend_flatten",
+                       "WEEKEND_FLATTEN": "weekend_flatten", "ROLLOVER_FLATTEN": "rollover_flatten",
                        "TP_ZONE_HARVEST": "tp_zone_harvest", "SCALP_STAGNATION": "scalp_stagnation"}
     WEEKEND_LAYERS = ("weekend_floor", "weekend_bank", "weekend_flatten")
 
@@ -451,7 +451,7 @@ class PositionMonitorEngine:
             spec = _res(pos.symbol)
             canon = spec.canonical.upper()
             hold = {str(s).upper() for s in (getattr(SETTINGS.trading, "exit_hold_symbols", None) or [])}
-            if canon in hold:
+            if canon in hold and layer != "rollover_flatten":  # the hold list still pays nightly swap
                 return False
             if layer in self.WEEKEND_LAYERS and (getattr(spec, "is_crypto", False)
                                                  or str(getattr(spec, "asset_class", "")).upper() == "CRYPTO"):
@@ -502,7 +502,7 @@ class PositionMonitorEngine:
         open_dur_sec = self._get_position_duration_sec(pos)
         upper_reason = str(reason or "").upper()
         grace_exempt_reason = (
-            reason in ("PROXIMITY_TP_HARVEST", "NEWS_EVENT_BANK", "WEEKEND_FLATTEN")
+            reason in ("PROXIMITY_TP_HARVEST", "NEWS_EVENT_BANK", "WEEKEND_FLATTEN", "ROLLOVER_FLATTEN")
             or "REVERSAL" in upper_reason
             or "STRUCTURAL" in upper_reason
             or "DIRECTION" in upper_reason
@@ -558,6 +558,13 @@ class PositionMonitorEngine:
                     if eff_m not in ("AUTO_PILOT", "FULL", "TRAIL"):
                         continue
                 symbol = pos.symbol
+                # 0a. Rollover flatten: no main-engine position pays the 17:00 New York swap. Forward
+                # tests keep their pre-registered exits; manual trades are never closed by this rule.
+                if not str(getattr(pos, "comment", "") or "").startswith("FT_") and not self._is_manual_trade(pos):
+                    from jarvis.market.sessions import minutes_to_rollover, ROLLOVER_FLATTEN_MIN
+                    if ((minutes_to_rollover(now) <= ROLLOVER_FLATTEN_MIN or self._carried_over_rollover(pos, now))
+                            and self._execute_exit(pos, reason="ROLLOVER_FLATTEN")):
+                        continue
                 # 0. Weekend flatten (highest priority, forward tests included): no algo position
                 # carries a weekend gap. Retried every tick while this symbol's market is open; while
                 # it is shut nothing can fill, so the operator is alerted instead. A position that
@@ -690,6 +697,21 @@ class PositionMonitorEngine:
 
         # 3. Margin ladder (dataset-level guard; evaluated once per tick)
         self._apply_margin_ladder(positions, margin_level)
+
+    @staticmethod
+    def _carried_over_rollover(pos, now) -> bool:
+        """True once ROLLOVER_CARRY_SETTLE_MIN has passed since a rollover that `pos` was open through."""
+        try:
+            import pandas as pd
+            from jarvis.market.sessions import last_rollover, ROLLOVER_CARRY_SETTLE_MIN
+            if not getattr(pos, "open_time", None):
+                return False
+            opened = pd.Timestamp(pos.open_time)
+            opened = opened.tz_localize("UTC") if opened.tzinfo is None else opened.tz_convert("UTC")
+            last = last_rollover(now)
+            return opened < last and now >= last + timedelta(minutes=ROLLOVER_CARRY_SETTLE_MIN)
+        except Exception:
+            return False
 
     @staticmethod
     def _carried_over_weekend(pos, now) -> bool:

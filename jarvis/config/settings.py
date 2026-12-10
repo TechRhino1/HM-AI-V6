@@ -297,6 +297,9 @@ class MonitorLayerSettings:
     weekend_bank: str = "shadow"
     # Gap risk is not an edge: flatten every non-crypto algo position before the weekend (2026-11-29).
     weekend_flatten: str = "enforce"
+    # Operator rule 2026-12-10: no main-engine position holds through the daily 17:00 New York rollover
+    # (swap). Forward tests and manual trades are exempt; crypto is included despite the hold list.
+    rollover_flatten: str = "enforce"
     tp_zone_harvest: str = "shadow"
     scalp_stagnation: str = "shadow"
 

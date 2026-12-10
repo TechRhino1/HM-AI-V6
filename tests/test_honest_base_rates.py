@@ -38,7 +38,8 @@ class TestHonestBaseRates(unittest.TestCase):
         self.assertIsNotNone(rate)
         self.assertFalse(rate.proxy, "a symbol present in the report must not be a proxy")
         self.assertEqual(rate.n, expected["n"])
-        self.assertAlmostEqual(rate.win_rate, expected["win_rate"], places=9)
+        # the binary-equivalent rate (net of swap) when the report has it: that is what the gate compares
+        self.assertAlmostEqual(rate.win_rate, expected.get("win_rate_equiv", expected["win_rate"]), places=9)
         self.assertAlmostEqual(rate.expectancy_r, expected["expectancy_r"], places=9)
         self.assertEqual(rate.window_days, 365)
 
@@ -83,7 +84,15 @@ class TestHonestBaseRates(unittest.TestCase):
         flagged universe median -- NOT an M15 number borrowed from the stale
         pre-resample-fix scan, which is exactly the kind of plausible-looking
         wrong number this module exists to prevent."""
-        rate = get_base_rate("EURUSD", "DAY_TRADING", path=REPORT)
+        import json
+        import tempfile
+        data = _load(REPORT)
+        only_h1 = dict(data, styles={"SWING(H1)": data["styles"]["SWING(H1)"]})  # every style is measured now
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "report.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(only_h1, fh)
+            rate = get_base_rate("EURUSD", "DAY_TRADING", path=path)
         self.assertTrue(rate.proxy, "an unmeasured style must be flagged as a proxy")
         self.assertEqual(rate.symbol, "UNIVERSE_MEDIAN")
         self.assertNotEqual(rate.style, "DAY_TRADING(M15)")

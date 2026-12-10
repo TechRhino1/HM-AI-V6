@@ -1,0 +1,9 @@
+{
+ "frozen_utc": "2026-12-10T18:57:04.516280+00:00",
+ "prereg": "D:\\HM_V5.0\\HM_Algo_5.0\\reports\\ROUND9_PREREG_2026-12-11.md",
+ "sha256": {
+  "round9.py": "9d2cba9fe15e3057a3d374f8b36ba373a8c47ddc5829af0893b783215d595cf3",
+  "ROUND9_PREREG_2026-12-11.md": "816203abd0bfd8c9caba86db562d837a7ae047fae18caaa17b905835f63393fc",
+  "BTCUSD_M5_5475d.parquet": "477ab445a8e56bf00430645d69b945ce00785ef0c37ffdf7375be8f0b4d372f0"
+ }
+}

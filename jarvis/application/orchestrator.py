@@ -157,6 +157,14 @@ _HARD_WAIT_MARKERS = ("current friction", "quality threshold")
 _CONFIDENCE_FLOOR = 0.45
 
 
+def _rollover_cutoff_active(now: datetime) -> bool:
+    """The rollover-flatten rule is enforced and the 17:00 New York rollover is within the entry cutoff."""
+    from jarvis.market.sessions import minutes_to_rollover, ROLLOVER_ENTRY_CUTOFF_MIN
+    if str(getattr(SETTINGS.monitor_layers, "rollover_flatten", "off")).lower() != "enforce":
+        return False
+    return minutes_to_rollover(now) <= ROLLOVER_ENTRY_CUTOFF_MIN
+
+
 def _news_pre_min() -> int:
     from jarvis.market.news import NEWS_BLACKOUT_PRE_MIN
     return NEWS_BLACKOUT_PRE_MIN
@@ -2951,6 +2959,11 @@ class JarvisOrchestrator:
             decision.execution_authorized = False
             _reason = "ROLLOVER_BLACKOUT: Broker spread expansion window active (21:00-23:00 UTC)." if is_rollover_blackout else "ASIAN_SESSION_BLACKOUT: Low liquidity chop protection active (00:00-06:00 UTC)."
             auth_res = {"authorized": False, "reason": _reason}
+        elif wants_entry and _rollover_cutoff_active(datetime.now(timezone.utc)):
+            decision.decision = "WAIT"
+            decision.execution_authorized = False
+            auth_res = {"authorized": False, "reason": "ROLLOVER_FLAT: no new engine entry this close to the "
+                                                       "17:00 New York rollover; engine positions close before it."}
         elif wants_entry and self._is_news_blackout(symbol, datetime.now(timezone.utc)):
             decision.decision = "WAIT"
             decision.execution_authorized = False

@@ -314,6 +314,14 @@ def _code_default_strategy_modes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _code_default_probability_gates(monkeypatch):
+    """config/settings.json turns the consistent probability gate on (operator, 2026-12-10); tests start
+    from the code default (off) and the gate's own tests switch it on explicitly."""
+    from jarvis.config.settings import SETTINGS, GateSettings
+    monkeypatch.setattr(SETTINGS.gates, "consistent_probability_gates", GateSettings().consistent_probability_gates)
+
+
+@pytest.fixture(autouse=True)
 def _no_leaked_broker_specs():
     """A spec one test read through a mocked MT5 must not price the next test's money maths."""
     from jarvis.data.symbol_registry import LIVE_SPECS
