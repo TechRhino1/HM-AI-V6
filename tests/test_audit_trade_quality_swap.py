@@ -24,3 +24,19 @@ def test_unknown_symbol_has_no_silent_zero_swap(tmp_path):
     assert A.broker_swap(str(tmp_path), "EURUSD")["swap_mode"] == 0
     with pytest.raises(KeyError):
         A.broker_swap(str(tmp_path), "SOLUSD")
+
+
+def test_candidates_follow_their_bar_time_after_the_bars_file_rolls_forward(tmp_path, monkeypatch):
+    """The daily refresh shifts the 365-day window; a stale bar_idx must not point at another day's bar."""
+    (tmp_path / "real" / "EURUSD").mkdir(parents=True)
+    (tmp_path / "sig").mkdir()
+    t = pd.date_range("2026-01-01", periods=10, freq="h", tz="UTC")
+    pd.DataFrame({"time": t[3:], "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "atr": 0.1}).to_parquet(
+        tmp_path / "real" / "EURUSD" / "EURUSD_H1_365d.parquet")
+    pd.DataFrame({"bar_idx": [1, 5], "time": [t[1], t[5]], "side": ["BUY", "SELL"]}).to_parquet(
+        tmp_path / "sig" / "EURUSD_H1_365d_candidates.parquet")
+    monkeypatch.setattr(A, "REAL_DIR", str(tmp_path / "real"))
+    monkeypatch.setattr(A, "SIGNAL_DIR", str(tmp_path / "sig"))
+    df, c = A.load_symbol("EURUSD", "H1", 365)
+    assert list(c["side"]) == ["SELL"]                     # t[1] fell out of the window
+    assert df["time"].iloc[c["bar_idx"].iloc[0]] == t[5]

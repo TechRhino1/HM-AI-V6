@@ -409,3 +409,18 @@ def test_the_control_returns_one_r_per_surviving_candidate():
 # ── load_symbol ─────────────────────────────────────────────────────────────
 def test_load_symbol_reports_a_miss_instead_of_raising():
     assert load_symbol("NO_SUCH_SYMBOL_XYZ", "H1", 183) == (None, None)
+
+
+def test_replay_flattens_at_the_new_york_rollover_like_the_live_engine():
+    """Live closes engine positions before 17:00 New York, so the audit must not credit overnight holds."""
+    df = ramp_bars(n=80)
+    df["time"] = pd.date_range("2026-01-05 20:00", periods=80, freq="15min", tz="UTC")  # 15:00 NY (EST)
+    cands = pd.DataFrame({"bar_idx": [0, 7], "side": ["BUY", "BUY"],
+                          "fill": [1.1000, 1.1014], "sl": [1.0980, 1.0994]})
+    held = replay(SYM, df, cands.iloc[:1], geom(tp_r=5.0), 0.0, 0.0)
+    assert held["result"].iloc[0] == "TP" and held["pnl_r"].iloc[0] == pytest.approx(5.0)
+    tr = replay(SYM, df, cands, geom(tp_r=5.0), 0.0, 0.0, flatten_rollover=True)
+    assert len(tr) == 1                                   # bar 7 is the day's last bar: no entry
+    assert tr["result"].iloc[0] == "ROLLOVER_FLATTEN"
+    assert tr["exit_idx"].iloc[0] == 7                    # 21:45 UTC, the last bar before 22:00 UTC
+    assert tr["pnl_r"].iloc[0] == pytest.approx(0.7)      # (1.1014 - 1.1000) / 0.0020

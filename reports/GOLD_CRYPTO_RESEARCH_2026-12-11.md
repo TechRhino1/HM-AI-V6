@@ -83,3 +83,22 @@ Script: `D:\HM_V5.0\scratch\gatefix\gold_chandelier.py`. Same 365-day gold setup
 ### Pre-registered decisions with no run
 - Gold overnight long: duplicate of the live gold_asia rule (Round 6 decision). Not run.
 - BTC weekly momentum long: skipped on cost (swap ~20.6%/yr > 10% limit).
+
+## Addendum 2026-12-12 — base rates measured with the live rollover flatten
+
+Two audit bugs made the base rates look better than anything live can take:
+
+1. **Overnight holds.** `tools/audit_trade_quality.py` let every replayed trade run until stop or target, often for days.
+   The live engine closes every engine position, crypto included, before the 17:00 New York rollover (`position_monitor`
+   ROLLOVER_FLATTEN, since b6c9648). The audit now closes each trade at the last bar of its entry broker day by default
+   (`--hold-overnight` restores the old behaviour). The overnight version showed ETHUSD H1 +0.31R and BTC/ETH H4 +0.4R at
+   4-5R targets; with the flatten **0 of 256 H1/H4 cells clear the gate**. Closest: XAGUSD H4 and XAUUSD H1/H4 at 3-5R,
+   about 1.6 points above break-even where the gate needs 3.
+2. **Stale bar indices.** Candidates carry a row number into the bars file the scan read; the 02:00 daily refresh rolls
+   that 365-day window forward, so every candidate pointed at another day's bar (gold H1 showed -2.2R per trade).
+   Candidates are now re-anchored on their bar timestamp.
+
+With the flatten, most FX H1 setups never reach stop or target within the day (EURUSD H1: 91% closed at the rollover,
+11 of 5,186 hit a 2.5R target). The engine's swing targets assume a multi-day hold that the rollover rule no longer allows.
+The 4-hour block was taken out of the live report while it was overnight-measured and is back with flattened numbers.
+M15 and M5 re-runs with the flatten are pending.

@@ -76,7 +76,13 @@ def load_symbol(symbol: str, tf: str, window: int = 183):
     df = pd.read_parquet(bars_path).sort_values("time").reset_index(drop=True)
     if "atr" not in df.columns:
         df["atr"] = wilder_atr(df)
-    cands = pd.read_parquet(cand_path).sort_values("bar_idx").reset_index(drop=True)
+    cands = pd.read_parquet(cand_path)
+    if "time" in cands.columns:
+        # bar_idx is a row number in the bars file the scan read; the daily refresh rolls that window forward,
+        # so re-anchor each candidate on its bar's timestamp and drop those that fell out of the window.
+        pos = pd.Index(pd.to_datetime(df["time"], utc=True)).get_indexer(pd.to_datetime(cands["time"], utc=True))
+        cands = cands[pos >= 0].assign(bar_idx=pos[pos >= 0])
+    cands = cands.sort_values("bar_idx").reset_index(drop=True)
     return df, cands
 
 
@@ -166,12 +172,18 @@ def nights_index(df: pd.DataFrame) -> np.ndarray:
 
 
 def replay(symbol: str, df: pd.DataFrame, cands: pd.DataFrame, geom: Geometry,
-           slippage_price: float, comm_price: float, swap: Optional[Dict] = None) -> Optional[pd.DataFrame]:
+           slippage_price: float, comm_price: float, swap: Optional[Dict] = None,
+           flatten_rollover: bool = False) -> Optional[pd.DataFrame]:
     """``swap``: broker spec (swap_mode/long/short, point, contract) -> each trade carries swap_r, the swap over its
-    real hold in R (calendar nights between entry and exit broker days; a weekend counts its three nights)."""
+    real hold in R (calendar nights between entry and exit broker days; a weekend counts its three nights).
+
+    ``flatten_rollover``: close every trade at the last bar of its entry broker day, as the live engine closes its
+    positions before the 17:00 New York rollover (position_monitor ROLLOVER_FLATTEN). Candidates on the day's last
+    bar are skipped (live takes no entry inside the rollover cutoff)."""
     from jarvis.analytics.trade_math import swap_frac
     spec = resolve(symbol)
-    days = nights_index(df) if swap else None
+    days = nights_index(df) if (swap or flatten_rollover) else None
+    close = df["close"].to_numpy(float)
     money = get_dollar_risk_per_price_unit(symbol, None)
     bars = BarArrays.from_df(df)
     n = len(df)
@@ -205,20 +217,31 @@ def replay(symbol: str, df: pd.DataFrame, cands: pd.DataFrame, geom: Geometry,
             continue
         _pip = float(spec.pip_size or 0.0001)
         _risk = abs(float(getattr(r, "fill")) - float(getattr(r, "sl"))) or 1e-12
+        exit_idx, pnl_r, result = int(out.exit_idx), float(out.pnl_r), out.result
+        if flatten_rollover:
+            last = i + int(np.searchsorted(days[i:], days[i], side="right")) - 1  # last bar of the entry day
+            if last <= i:
+                continue
+            if exit_idx > last:
+                # until `last` the path is the simulator's (it had not exited), so only the close changes
+                d = 1.0 if side == "BUY" else -1.0
+                exit_px = close[last] - d * slippage_price
+                pnl_r = d * (exit_px - float(getattr(r, "fill"))) / _risk - comm_price / _risk
+                exit_idx, result = last, "ROLLOVER_FLATTEN"
         rows.append({
             "bar_idx": i,
-            "exit_idx": int(out.exit_idx),
+            "exit_idx": exit_idx,
             "time": getattr(r, "time", None),
             "strategy": str(getattr(r, "strategy", "UNKNOWN")),
             # spread + slippage in R: the selection study's 1.5x-cost stress subtracts half of it again
             "cost_r": (float(getattr(r, "spread_pips", 0.0) or 0.0) * _pip + slippage_price) / _risk,
-            "swap_r": (int(days[out.exit_idx] - days[i]) * swap_frac(
+            "swap_r": (int(days[exit_idx] - days[i]) * swap_frac(
                 float(getattr(r, "fill")), float(swap["swap_long" if side == "BUY" else "swap_short"]),
                 int(swap["swap_mode"]), float(swap["point"]), float(swap["contract"])) * float(getattr(r, "fill")) / _risk)
             if swap else 0.0,
             "side": side,
-            "pnl_r": float(out.pnl_r),
-            "result": out.result,
+            "pnl_r": pnl_r,
+            "result": result,
             "regime": str(getattr(r, "regime", "UNKNOWN")),
             "vol_bucket": getattr(r, "vol_bucket", "MID_VOL"),
             "trend_bucket": getattr(r, "trend_bucket", "TRANSITIONAL"),
@@ -262,6 +285,8 @@ def main() -> int:
                     help="data root holding real/broker_specs.json (the live terminal's swap terms)")
     ap.add_argument("--widths", default="1.5,2.0,2.5,3.0",
                     help="target widths (R) replayed with costs; consistent_gate reads tp<w>_costs")
+    ap.add_argument("--hold-overnight", action="store_true",
+                    help="let trades run past the 17:00 NY rollover (the live engine flattens before it)")
     ap.add_argument("--rows-out", default="", help="parquet of every replayed trade at the *_costs widths")
     args = ap.parse_args()
 
@@ -305,7 +330,7 @@ def main() -> int:
                 # The live targets are 2.4-2.9R (exit_geometry.live_target_r); consistent_gate needs every width.
                 *((f"tp{w:.1f}_costs", Geometry(tp_r=w), slip_cfg, comm_zero) for w in widths),
             ):
-                tr = replay(sym, df, cands, geom, slip, comm, swap=swap)
+                tr = replay(sym, df, cands, geom, slip, comm, swap=swap, flatten_rollover=not args.hold_overnight)
                 if tr is None or tr.empty:
                     entry[label] = {"n": 0}
                     continue
