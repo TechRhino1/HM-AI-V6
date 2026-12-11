@@ -303,7 +303,8 @@
         "reason": "demo practice: user approved 2026-12-03 to see trades; cell lost in backtest"
       }
     ],
-    "practice_mode": true
+    "practice_mode": true,
+    "consistent_probability_gates": true
   },
   "forward_tests": {
     "index_dipbuy": true,
@@ -313,7 +314,7 @@
     "index_ibs_real": true,
     "usdjpy_carry": true,
     "legacy_leads": false,
-    "max_real_positions": 1,
+    "max_real_positions": 2,
     "modes": {
       "index_dipbuy": "auto",
       "usdjpy_carry": "real",

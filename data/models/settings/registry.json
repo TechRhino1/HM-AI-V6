@@ -1,5 +1,5 @@
 {
-  "active": "v28",
+  "active": "v30",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -277,6 +277,26 @@
       "parent": "v27",
       "created": "2026-12-08T21:55:22Z",
       "reason": "remove 31 deployment overrides for symbols not in trading.allowed_symbols (inert; user approved 2026-12-09)",
+      "author": "operator",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v29": {
+      "file": "v29.json",
+      "sha256": "34da45769d4b2e1c",
+      "parent": "v28",
+      "created": "2026-12-09T20:47:14Z",
+      "reason": "persist forward_tests.max_real_positions",
+      "author": "operator",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v30": {
+      "file": "v30.json",
+      "sha256": "d9964fdba74085ee",
+      "parent": "v29",
+      "created": "2026-12-10T17:18:08Z",
+      "reason": "persist gates.consistent_probability_gates",
       "author": "operator",
       "validation": {},
       "status": "ACTIVE"
