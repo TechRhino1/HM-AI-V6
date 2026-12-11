@@ -78,6 +78,12 @@ class TestHonestBaseRates(unittest.TestCase):
         """SWING is H1. A mix-up here would silently compare M5 to H1 numbers."""
         self.assertEqual(get_base_rate("EURUSD", "SWING", path=REPORT).style, "SWING(H1)")
 
+    def test_h4_and_d1_swing_never_read_the_h1_block(self):
+        """H4/D1 swings are different trades; they used to borrow SWING(H1)'s rate."""
+        from jarvis.intelligence.honest_base_rates import _style_key
+        self.assertEqual(_style_key("H4_SWING"), "H4_SWING(H4)")
+        self.assertEqual(_style_key("D1_SWING"), "D1_SWING(D1)")
+
     def test_unmeasured_style_falls_back_to_proxy_never_fabricates(self):
         """Only H1 was re-scanned over the full 365d window; M15/M5 re-scan is
         still pending (P1-3). Asking for DAY_TRADING must therefore yield the

@@ -44,9 +44,20 @@ def test_cluster_n_eff_is_trading_days_not_bar_count():
 
 
 def test_no_base_rate_at_this_width_never_borrows_another():
-    g = consistent_gate("XAUUSD", "SWING", "BUY", 4200.0, 10.0, 3.6, 0.26, 0.0, 0.01, 0.03,
+    g = consistent_gate("XAUUSD", "SWING", "BUY", 4200.0, 10.0, 5.6, 0.26, 0.0, 0.01, 0.03,
                         base_rate_fn=_rate(0.6), mt5=Gold())
-    assert not g["passes"] and "no base rate measured near RR 3.60" in g["reason"]
+    assert not g["passes"] and "no base rate measured near RR 5.60" in g["reason"]
+
+
+def test_wide_swing_targets_are_judged_at_their_own_width():
+    """RR 4.1 used to be refused unjudged ('no base rate measured near RR'); it now reads the 4.0R rate."""
+    seen = []
+    def rate(sym, style, tp):
+        seen.append(tp)
+        return _rate(0.15, tp=tp)(sym, style, tp)
+    g = consistent_gate("XAUUSD", "SWING", "BUY", 4200.0, 10.0, 4.1, 0.26, 0.0, 0.01, 0.03,
+                        base_rate_fn=rate, mt5=Gold())
+    assert seen == [4.0] and g["width"] == 4.0 and not g["passes"]  # 0.15 < P_BE ~0.20 + margin
 
 
 def test_live_target_rr_resolves_to_its_measured_width():

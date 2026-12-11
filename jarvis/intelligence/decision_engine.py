@@ -72,7 +72,7 @@ def _live_rr_for_ev(symbol: str, levels_rr: float) -> float:
 
 # Base-rate target widths measured by tools/audit_trade_quality.py (honest_base_rates); a setup whose RR is
 # further than this from every measured width has no base rate with the same outcome definition.
-_BASE_RATE_WIDTHS = (1.5, 2.0, 2.5, 3.0)
+_BASE_RATE_WIDTHS = (1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0)
 _WIDTH_TOL = 0.25
 
 

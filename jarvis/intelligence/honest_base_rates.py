@@ -61,6 +61,9 @@ _STYLE_KEYS: Dict[str, str] = {
     "SWING": "SWING(H1)",
     "DAY_TRADING": "DAY_TRADING(M15)",
     "SCALP": "SCALP(M5)",
+    # Own blocks: H4/D1 stops and targets are different trades from H1's (no H1 fallback for these).
+    "H4_SWING": "H4_SWING(H4)",
+    "D1_SWING": "D1_SWING(D1)",
 }
 
 # Metric block inside each symbol. The audit reports several target widths;

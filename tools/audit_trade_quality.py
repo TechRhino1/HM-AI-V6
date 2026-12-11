@@ -50,7 +50,7 @@ from jarvis.data.symbol_registry import (  # noqa: E402
 REAL_DIR = os.path.join(REPO, "data", "market", "real")
 SIGNAL_DIR = os.path.join(REPO, "data", "signals")
 
-STYLE_TF = {"SWING": "H1", "DAY_TRADING": "M15", "SCALP": "M5"}
+STYLE_TF = {"SWING": "H1", "DAY_TRADING": "M15", "SCALP": "M5", "H4_SWING": "H4", "D1_SWING": "D1"}
 
 # Risk fraction actually realised by the sizer.  Nominal is 0.5 % but the
 # quarter-Kelly blend in position_sizing.py:56 pins at its 1.50 cap, so the
@@ -207,6 +207,7 @@ def replay(symbol: str, df: pd.DataFrame, cands: pd.DataFrame, geom: Geometry,
         _risk = abs(float(getattr(r, "fill")) - float(getattr(r, "sl"))) or 1e-12
         rows.append({
             "bar_idx": i,
+            "exit_idx": int(out.exit_idx),
             "time": getattr(r, "time", None),
             "strategy": str(getattr(r, "strategy", "UNKNOWN")),
             # spread + slippage in R: the selection study's 1.5x-cost stress subtracts half of it again
@@ -259,10 +260,13 @@ def main() -> int:
     ap.add_argument("--window", type=int, default=183, help="data window in days")
     ap.add_argument("--broker-specs", default=os.environ.get("HM_MARKET_DATA", r"D:\HM_V5.0\market_traded"),
                     help="data root holding real/broker_specs.json (the live terminal's swap terms)")
+    ap.add_argument("--widths", default="1.5,2.0,2.5,3.0",
+                    help="target widths (R) replayed with costs; consistent_gate reads tp<w>_costs")
     ap.add_argument("--rows-out", default="", help="parquet of every replayed trade at the *_costs widths")
     args = ap.parse_args()
 
     tfs = [t.strip().upper() for t in args.tf.split(",") if t.strip()]
+    widths = sorted({1.5, *(float(w) for w in args.widths.split(",") if w.strip())})  # 1.5 = the summary line
     if args.symbols:
         symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
     else:
@@ -297,12 +301,9 @@ def main() -> int:
             entry: Dict[str, object] = {"bars": int(len(df)), "candidates": int(len(cands))}
             swap = broker_swap(args.broker_specs, sym)
             for label, geom, slip, comm in (
-                ("tp1.5_costs", Geometry(tp_r=1.5), slip_cfg, comm_zero),
                 ("tp1.5_zero_cost", Geometry(tp_r=1.5), slip_zero, comm_zero),
-                ("tp2.0_costs", Geometry(tp_r=2.0), slip_cfg, comm_zero),
-                # The live targets are 2.4-2.9R (exit_geometry.live_target_r); consistent_gate needs these.
-                ("tp2.5_costs", Geometry(tp_r=2.5), slip_cfg, comm_zero),
-                ("tp3.0_costs", Geometry(tp_r=3.0), slip_cfg, comm_zero),
+                # The live targets are 2.4-2.9R (exit_geometry.live_target_r); consistent_gate needs every width.
+                *((f"tp{w:.1f}_costs", Geometry(tp_r=w), slip_cfg, comm_zero) for w in widths),
             ):
                 tr = replay(sym, df, cands, geom, slip, comm, swap=swap)
                 if tr is None or tr.empty:
