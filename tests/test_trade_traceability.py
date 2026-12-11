@@ -47,6 +47,33 @@ def test_engine_exit_reason_wins_over_the_broker_label_and_excursions_persist(db
     assert r["exit_reason"] == "TIME_STOP" and (r["mfe"], r["mae"]) == (0.0012, 0.0004)
 
 
+def test_engine_reason_survives_for_a_desk_trade_with_no_journal_row(db):
+    """2026-12-11: WEEKEND_FLATTEN closed desk gold trades; the journal read "ENGINE" because the
+    reason landed before the broker sync created the row, and the synchronizer then sent "EXPERT"."""
+    import time
+    db.set_exit_reason(42, "WEEKEND_FLATTEN")   # monitor, right after close: no row yet
+    db.set_exit_reason(42, "EXPERT")            # state synchronizer's broker label
+    now = int(time.time())
+    deal = dict(symbol="XAUUSD", position_id=42, volume=0.01, swap=0.0, commission=0.0, magic=0, comment="")
+    fake = SimpleNamespace(
+        terminal_info=lambda: SimpleNamespace(connected=True), initialize=lambda **kw: True,
+        history_deals_get=lambda *a, **k: [
+            SimpleNamespace(**deal, entry=0, type=0, price=3728.8, profit=0.0, time=now - 5, reason=0),
+            SimpleNamespace(**deal, entry=1, type=1, price=3728.4, profit=-0.4, time=now - 3, reason=3)])
+    with patch("jarvis.data.database.broker_utc_offset", return_value=0):
+        db.sync_mt5_history(days=1, mt5_module=fake)
+    assert _row(db, 42)["exit_reason"] == "WEEKEND_FLATTEN"
+
+
+def test_engine_reason_replaces_a_generic_label_the_sync_wrote_first(db):
+    db.log_trade(ticket=8, position_id=8, symbol="XAUUSD", action="BUY", entry=1.0, sl=0.9, tp=1.2,
+                 volume=0.01, score=80, regime="X", ev=1.0, origin="broker")
+    db.set_exit_reason(8, "ENGINE")
+    db.set_exit_reason(8, "WEEKEND_FLATTEN")
+    db.set_exit_reason(8, "EXPERT")
+    assert _row(db, 8)["exit_reason"] == "WEEKEND_FLATTEN"
+
+
 def test_sl_history_is_kept(db):
     db.log_sl_event(9, 1.098, 1.0995, 1.104, 1.104, "BE_LOCK")
     db.log_sl_event(9, 1.0995, 1.1010, 1.104, 1.104, "TRAIL")

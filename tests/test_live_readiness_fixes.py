@@ -91,6 +91,41 @@ def test_resume_baselines_keeps_peak_equity(tmp_path):
     assert guard.check_limits(700.0, 700.0)["passed"] is False
 
 
+def test_reset_daily_limit_clears_both_daily_lockouts_but_keeps_peak(tmp_path):
+    from jarvis.risk.loss_cooldown import LossCooldownManager
+    guard = DrawdownGuard(max_daily_loss_pct=4.0, max_total_drawdown_pct=50.0, db_path=str(tmp_path / "dd.db"))
+    guard.daily_start_equity, guard.peak_equity = 1000.0, 1000.0
+    lc = LossCooldownManager(drawdown_guard=guard)
+    lc.current_date = datetime.now(timezone.utc).date().isoformat()
+    lc.daily_pnl, lc.trades_today_by_symbol = -50.0, {"XAUUSD": 8}
+    orch = JarvisOrchestrator.__new__(JarvisOrchestrator)
+    orch.mt5_client = SimpleNamespace(get_account_snapshot=lambda: SimpleNamespace(equity=950.0))
+    orch.state_manager = None
+    orch.risk_engine = SimpleNamespace(drawdown_guard=guard, loss_cooldown=lc)
+
+    assert orch.reset_daily_limit()["status"] == "SUCCESS"
+    assert guard.daily_start_equity == 950.0 and guard.peak_equity == 1000.0
+    assert lc.daily_pnl == 0.0 and not lc.trades_today_by_symbol
+    with patch("jarvis.config.runtime.is_offline", return_value=False):
+        assert lc.should_skip_trade("XAUUSD")[0] is False
+
+
+def test_reset_drawdown_peak_moves_peak_to_current_equity(tmp_path):
+    from jarvis.risk.loss_cooldown import LossCooldownManager
+    guard = DrawdownGuard(max_daily_loss_pct=4.0, max_total_drawdown_pct=20.0, db_path=str(tmp_path / "dd.db"))
+    guard.daily_start_equity, guard.peak_equity = 419.0, 483.25
+    lc = LossCooldownManager(drawdown_guard=guard)
+    orch = JarvisOrchestrator.__new__(JarvisOrchestrator)
+    orch.mt5_client = SimpleNamespace(get_account_snapshot=lambda: SimpleNamespace(equity=419.0))
+    orch.state_manager = None
+    orch.risk_engine = SimpleNamespace(drawdown_guard=guard, loss_cooldown=lc)
+
+    res = orch.reset_drawdown_peak()
+    assert res["previous_peak"] == 483.25 and res["peak_equity"] == 419.0
+    assert guard.peak_equity == 419.0 and lc.peak_equity == 419.0
+    assert guard.check_limits(419.0, 419.0)["passed"] is True
+
+
 def test_reset_baselines_is_the_only_way_to_forgive_the_drawdown(tmp_path):
     guard = DrawdownGuard(max_daily_loss_pct=4.0, max_total_drawdown_pct=10.0,
                           db_path=str(tmp_path / "dd.db"))

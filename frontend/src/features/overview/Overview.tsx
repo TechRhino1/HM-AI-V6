@@ -7,6 +7,8 @@ import { Badge, Card, CardMenuCtx, Empty, ErrorNote, Loading, Stat } from "../..
 import { CentredBar, Gauge, pushSample, Waterfall, waterfallSteps } from "../../components/viz";
 import { Icon } from "../../components/Icon";
 import { Explain } from "../../components/Explain";
+import { api } from "../../lib/api";
+import { useFeedback } from "../../components/feedback";
 import { Today } from "./Today";
 import { Attention } from "./Attention";
 import { loadLayout, move, moveTo, resetLayout, saveLayout, setHidden, toggleSpan, WIDGETS, type WidgetId, type WidgetState } from "./layout";
@@ -34,7 +36,15 @@ export default function Overview({ go }: { sub: string; go: (r: string) => void 
   const { telemetry, risk, setSymbol, askAI } = useStore();
   const acc = telemetry?.account;
   const ccy = acc?.currency || "USD";
-  const today = usePoll<ClosedTrade[]>("/api/history?days=1&limit=500", 60000);
+  // The API's day window keys on the OPEN time: fetch two days and keep what CLOSED in the last 24 h.
+  const todayRaw = usePoll<ClosedTrade[]>("/api/history?days=2&limit=1000&origin=broker", 60000);
+  const today = useMemo(() => {
+    const since = Date.now() - 86_400_000;
+    const data = Array.isArray(todayRaw.data)
+      ? todayRaw.data.filter((t) => isClosed(t) && (parseTime(t.closed_at || t.exit_time || t.timestamp)?.getTime() ?? 0) >= since)
+      : todayRaw.data;
+    return { ...todayRaw, data };
+  }, [todayRaw]);
   const [layout, setLayoutState] = useState<WidgetState[]>(() => loadLayout());
   const setLayout = (l: WidgetState[]) => { setLayoutState(l); saveLayout(l); };
   const [drill, setDrill] = useState<"equity" | "pnl" | "today" | null>(null);
@@ -160,6 +170,17 @@ function WidgetMenu({ w, first, last, layout, setLayout, onDrag, onAsk }: {
 
 function Guardrails({ ccy }: { ccy: string }) {
   const { risk, riskError, reloadRisk } = useStore();
+  const { run } = useFeedback();
+  const resetDaily = () => run(() => api.post("/api/action/reset_daily_limit"), {
+    success: "Daily limit reset",
+    confirm: { title: "Reset the daily loss limit?", danger: true, confirmLabel: "Reset daily limit",
+      body: "Today's loss budget starts again from current equity, so the engine may take new entries after a loss day. Peak equity, the drawdown limit and the circuit breaker are not changed." },
+  }).then(reloadRisk);
+  const resetPeak = () => run(() => api.post("/api/action/reset_drawdown_peak"), {
+    success: "Drawdown peak reset",
+    confirm: { title: "Reset the drawdown peak?", danger: true, confirmLabel: "Reset drawdown",
+      body: `The peak moves from ${money(risk?.peak_equity, ccy)} to current equity, so drawdown reads 0% and full position size returns. The loss since the peak is forgotten by the engine; it cannot be undone from here.` },
+  }).then(reloadRisk);
   if (!risk) return <Card title="Risk guardrails">{riskError ? <ErrorNote error={`Risk status unavailable: ${riskError}`} onRetry={reloadRisk} /> : <Loading />}</Card>;
   const dl = Math.max(0, risk.daily_loss_pct), dd = Math.max(0, risk.total_dd_pct);
   return (
@@ -175,11 +196,13 @@ function Guardrails({ ccy }: { ccy: string }) {
             <Gauge value={dl} max={risk.max_daily_loss_pct} display={pct(dl, 2)} label="Daily loss" />
             <span>Daily loss<Explain metric="daily_loss" value={dl} fallback={RISK_DEFS.daily_loss} /></span>
             <span className="faint mono">limit {pct(risk.max_daily_loss_pct, 0)}</span>
+            <button className="btn ghost sm" onClick={resetDaily} title="Restart today's loss budget from current equity">Reset daily limit</button>
           </div>
           <div className="gauge-cell">
             <Gauge value={dd} max={risk.max_drawdown_pct} display={pct(dd, 2)} label="Drawdown from peak" />
             <span>Drawdown<Explain metric="drawdown" value={dd} fallback={RISK_DEFS.drawdown} /></span>
             <span className="faint mono" title={`Peak equity ${money(risk.peak_equity, ccy)}`}>limit {pct(risk.max_drawdown_pct, 0)}</span>
+            <button className="btn ghost sm" onClick={resetPeak} title="Move the peak to current equity">Reset drawdown</button>
           </div>
           <div className="gauge-cell">
             <Gauge value={risk.portfolio_heat_score} max={100} display={num(risk.portfolio_heat_score, 0)} label="Portfolio heat" />

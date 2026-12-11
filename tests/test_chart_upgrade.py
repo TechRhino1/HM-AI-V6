@@ -120,10 +120,12 @@ def test_forecast_on_a_known_series():
              {"price": c + 30, "hold_rate": None, "n": 0}, {"price": c - 3, "hold_rate": None, "n": 2, "label": "insufficient history"}]
     f = levels.forecast_from(b, zones, 60)
     assert f["status"] == "ok" and f["bars_used"] == 600 and f["horizon_bars"] == 12
-    # every past k-bar move was exactly k: the whole band sits on last close + k, one bar apart
+    # every past k-bar move was exactly k: no spread around the median, and the band is centred on the last close
+    # (past drift is reported by `direction`, never drawn into the cone)
     assert [p["time"] for p in f["band"]] == [b[-1]["time"] + 60 * (k + 1) for k in range(12)]
-    for k, p in enumerate(f["band"]):
-        assert p["p10"] == p["p50"] == p["p90"] == pytest.approx(c + k + 1)
+    for p in f["band"]:
+        assert p["p10"] == p["p50"] == p["p90"] == pytest.approx(c)
+    assert f["seasonal"] is False  # M1: no hour-of-day scaling
     up, dn = f["zones"]
     assert (up["price"], up["role"], up["reach_chance"]) == (c + 3, "resistance", 1.0)  # 12.5 above within 12 bars, always
     assert (dn["price"], dn["role"], dn["reach_chance"]) == (c - 3, "support", 0.0)      # never traded below a close
@@ -131,6 +133,47 @@ def test_forecast_on_a_known_series():
     d = f["direction"]
     assert d["state"] == "up" and d["up_share"] == 1.0 and d["n"] >= levels.MIN_N and d["lean"] == "up"
     assert d["n"] <= 600 // 12  # windows that do not overlap
+
+
+def _zigzag(n, sec, loud_hours, last_hour):
+    """Close alternates up/down; the swing is 4 in `loud_hours` (UTC) and 1 otherwise. Ends on a bar at `last_hour`."""
+    end = 86400 * 40 + last_hour * 3600
+    out, c = [], 100.0
+    for i in range(n):
+        t = end - (n - 1 - i) * sec
+        amp = 4.0 if t % 86400 // 3600 in loud_hours else 1.0
+        c += amp if i % 2 else -amp
+        out.append({"time": t, "open": c, "high": c + 0.1, "low": c - 0.1, "close": c, "volume": 1.0})
+    return out
+
+
+def _width(f, k):
+    p = f["band"][k]
+    return p["p90"] - p["p10"]
+
+
+def test_cone_widens_ahead_of_a_busy_hour_on_m5_to_h1():
+    # M15: the last 14 bars are quiet at both origins; the next 12 bars after 05:00 reach the loud 07:00 hour,
+    # the 12 after 17:00 do not.
+    before_busy = levels.forecast_from(_zigzag(1500, 900, {7}, 5), [], 900)
+    after_busy = levels.forecast_from(_zigzag(1500, 900, {7}, 17), [], 900)
+    assert before_busy["seasonal"] and after_busy["seasonal"]
+    assert before_busy["atr"] == pytest.approx(after_busy["atr"])
+    assert _width(before_busy, 10) > 1.5 * _width(after_busy, 10)  # 11 bars ahead (an even count nets to zero)
+    assert _width(before_busy, 0) == pytest.approx(_width(after_busy, 0), rel=0.05)  # one quiet bar ahead either way
+    for p in before_busy["band"]:
+        assert p["p50"] == pytest.approx(before_busy["last_close"])
+
+
+def test_cone_has_no_hour_scaling_on_m1_h4_d1():
+    for sec in (60, 14400, 86400):
+        assert levels.forecast_from(_zigzag(600, sec, {13}, 5), [], sec)["seasonal"] is False
+
+
+def test_hour_profile_falls_back_on_thin_hours():
+    b = [{"time": 3600 * 2 + i} for i in range(5)] + [{"time": 3600 * 9}]
+    prof = levels._hour_profile(b, [1.0] * 5 + [7.0])
+    assert prof[2] == 1.0 and prof[9] == pytest.approx(2.0)  # hour 9 has one bar: sample mean (12 / 6)
 
 
 def test_forecast_needs_history():

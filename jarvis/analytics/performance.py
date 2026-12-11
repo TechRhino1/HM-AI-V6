@@ -114,7 +114,7 @@ def performance_report(db, group_by: str = "symbol", execution_mode: Optional[st
     where = ["closed_at IS NOT NULL", "realized_pnl IS NOT NULL", "origin = 'broker'"]
     params: list = []
     if execution_mode:
-        where.append("execution_mode = ?"); params.append(execution_mode)
+        where.append("lower(execution_mode) = ?"); params.append(str(execution_mode).lower())
     if account_login is not None:
         where.append("account_login = ?"); params.append(int(account_login))
     conn = db._get_conn()
@@ -158,6 +158,8 @@ def performance_report(db, group_by: str = "symbol", execution_mode: Optional[st
     for k, m in groups.items():  # % figures need a real starting equity; report $ and R only
         for drop in ("max_drawdown_pct", "risk_of_ruin_pct", "multi_objective_fitness"):
             m.pop(drop, None)
+        if not any(t["pnl"] < 0 for t in buckets[k]):  # no loss: undefined, not the metrics' 99.0 stand-in
+            m["profit_factor"] = None
         m["execution"] = {f"avg_{c}": round(sum(v) / len(v), 4) for c, v in quality[k].items() if v}
         m["execution"]["measured_fills"] = len(quality[k].get("slippage_r", []))
         m["excursion"] = excursion_stats(excursions.get(k, []))

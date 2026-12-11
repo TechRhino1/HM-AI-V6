@@ -3874,3 +3874,40 @@ class JarvisOrchestrator:
             "status": "SUCCESS",
             "circuit_breaker": "RESET"
         }
+
+    def reset_daily_limit(self) -> Dict[str, Any]:
+        """Operator reset of today's loss budget: the day starts again from current equity.
+
+        Touches only the daily counters (drawdown guard day-start equity, loss-cooldown daily P&L
+        and per-symbol trade counts). Peak equity, the circuit breaker and loss-streak cooldowns stay.
+        """
+        from datetime import datetime, timezone
+        eq = self._operator_equity()
+        if eq <= 0:
+            return {"status": "FAILED", "error": "no account equity to start the day from"}
+        self.risk_engine.drawdown_guard.resume_baselines(eq)
+        # shortcut: loss-cooldown daily P&L lives in memory, so an engine restart rebuilds today from
+        # trade history and the 4% lockout can return; persist it if that matters.
+        self.risk_engine.loss_cooldown.reset_daily(datetime.now(timezone.utc).date().isoformat())
+        logger.info(f"✅ DAILY LIMIT RESET by operator: day restarts from ${eq:,.2f}")
+        return {"status": "SUCCESS", "daily_start_equity": round(float(eq), 2)}
+
+    def reset_drawdown_peak(self) -> Dict[str, Any]:
+        """Operator reset of the drawdown peak: peak, weekly and daily baselines all move to current equity,
+        so drawdown reads 0% and its size cut lifts. This forgives a real loss; it is an explicit operator choice."""
+        eq = self._operator_equity()
+        if eq <= 0:
+            return {"status": "FAILED", "error": "no account equity to anchor the peak to"}
+        guard = self.risk_engine.drawdown_guard
+        old_peak = float(guard.peak_equity or 0.0)
+        guard.reset_baselines(eq)
+        self.risk_engine.loss_cooldown.peak_equity = float(eq)  # its cached copy of the peak
+        logger.warning(f"⚠️ DRAWDOWN PEAK RESET by operator: ${old_peak:,.2f} -> ${eq:,.2f}")
+        return {"status": "SUCCESS", "previous_peak": round(old_peak, 2), "peak_equity": round(float(eq), 2)}
+
+    def _operator_equity(self) -> float:
+        account = None
+        if self.mt5_client and hasattr(self.mt5_client, "get_account_snapshot"):
+            account = self.mt5_client.get_account_snapshot()
+        eq = getattr(account, "equity", 0.0) or (self.state_manager.account.equity if self.state_manager and self.state_manager.account else 0.0)
+        return float(eq or 0.0)

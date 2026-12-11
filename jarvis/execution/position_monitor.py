@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 
 from jarvis.data.schemas import PositionSnapshot, MarketContext, AccountSnapshot, MarketRegime
 from jarvis.execution.mt5_client import MT5Client
-from jarvis.execution.exit_policy import ExitPolicy, evaluate_exit
+from jarvis.execution.exit_policy import ExitPolicy, evaluate_exit, institutional_lock
 from jarvis.application.state_manager import StateManager, GLOBAL_STATE
 from jarvis.application.event_bus import EventBus, GLOBAL_EVENT_BUS
 from jarvis.market.market_context import MarketContextEngine
@@ -409,6 +409,7 @@ class PositionMonitorEngine:
             clean_mode = "AUTO_PILOT"
         if ticket is not None:
             self._manual_trade_modes[ticket] = clean_mode
+            self._exit_policy.pop(ticket, None)  # re-resolved next tick for the new mode
             if self.state_manager:
                 self.state_manager.enrich_position_telemetry(ticket, {"monitoring_mode": clean_mode})
             logger.info(f"🎯 Manual Trade #{ticket} mode set to {clean_mode}")
@@ -1659,7 +1660,12 @@ class PositionMonitorEngine:
         pos_style = self._extract_position_trade_style(pos, atr=atr)
         reg_name = (regime.primary_regime.value if hasattr(regime, "primary_regime") else str(regime)) if regime else None
         if pos.ticket not in self._exit_policy:
-            self._exit_policy[pos.ticket] = ExitPolicy.for_symbol(symbol, spec, trade_style=pos_style, regime=reg_name)
+            _pol = ExitPolicy.for_symbol(symbol, spec, trade_style=pos_style, regime=reg_name)
+            if getattr(pos, "is_manual", False) and getattr(pos, "monitoring_mode", "") in ("AUTO_PILOT", "FULL", "TRAIL"):
+                # The hold list and gold's fixed target (be/fast-cash/trail at 1e9) are research on the
+                # engine's own entries; a desk trade put on auto-pilot or trail asked for the trail.
+                _pol = institutional_lock(_pol)
+            self._exit_policy[pos.ticket] = _pol
         policy = self._exit_policy[pos.ticket]
         _sp = getattr(getattr(ctx, "volatility", None), "current_spread_pips", 0.0)
         if isinstance(_sp, (int, float)) and _sp > 0:
@@ -1667,7 +1673,10 @@ class PositionMonitorEngine:
 
         if pos.ticket not in self._position_milestones:
             # 3-Tier AI Milestone initialization (TP1: Scale-Out / Fast Cash, TP2: Structure / Take Profit, TP3: Macro Runner)
-            m_tp1 = (pos.open_price + (risk_dist * policy.fast_cash_r)) if pos.type == "BUY" else (pos.open_price - (risk_dist * policy.fast_cash_r))
+            # A fixed-target policy disables fast cash with a 1e9 R sentinel: no TP1 then, not a
+            # price 1e9 R away (gold drew a "TP1" line at 6,890,003,720.6 on the chart).
+            m_tp1 = (None if policy.fast_cash_r >= 1e6 else
+                     (pos.open_price + (risk_dist * policy.fast_cash_r)) if pos.type == "BUY" else (pos.open_price - (risk_dist * policy.fast_cash_r)))
             tp2_ratio = getattr(policy, "tp2_r", 2.0)
             tp3_ratio = getattr(policy, "tp3_r", 3.5)
             m_tp2 = pos.tp if pos.tp > 0 else ((pos.open_price + (risk_dist * tp2_ratio)) if pos.type == "BUY" else (pos.open_price - (risk_dist * tp2_ratio)))
@@ -1677,7 +1686,7 @@ class PositionMonitorEngine:
             m_tp3 = (pos.open_price + tp3_dist) if pos.type == "BUY" else (pos.open_price - tp3_dist)
             _rd = max(risk_dist, 1e-9)
             self._position_milestones[pos.ticket] = {
-                "tp1": round(m_tp1, digits),
+                "tp1": None if m_tp1 is None else round(m_tp1, digits),
                 "tp2": round(m_tp2, digits),
                 "tp3": round(m_tp3, digits),
                 "tp2_r": tp2_dist / _rd,

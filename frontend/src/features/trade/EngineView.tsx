@@ -1,6 +1,6 @@
 import { useStore } from "../../state/store";
 import { useDeployment } from "../analytics/useDeployment";
-import { fixed, pct, price } from "../../lib/format";
+import { fixed, isNum, pct, price } from "../../lib/format";
 import { Badge, Card, Empty, sideTone } from "../../components/ui";
 import { MiniStat } from "../overview/Overview";
 
@@ -37,7 +37,7 @@ export function EngineView({ go }: { go: (r: string) => void }) {
         )}
         <div className="grid cols-4" style={{ gap: 10 }}>
           <MiniStat label="Bias" value={side || "—"} valueClass={sideTone(side)} />
-          <MiniStat label="Win probability" value={pct((d.model_confidence ?? 0) * 100, 0)} />
+          <MiniStat label="Win probability" value={pct(isNum(d.model_confidence) ? d.model_confidence * 100 : undefined, 0)} />
           <MiniStat label="Reward : risk" value={`${fixed(d.risk_reward_ratio, 2)} : 1`} />
           <MiniStat label="Confluence" value={`${d.master_confluence_score ?? "—"} · ${String(d.master_confluence_tier || "").toLowerCase()}`} />
         </div>

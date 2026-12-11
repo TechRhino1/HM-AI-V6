@@ -327,6 +327,7 @@ MIGRATIONS = {1: _migration_1, 2: _migration_2, 3: _migration_3, 4: _migration_4
 # reason (TIME_STOP, REVERSAL, ...) is written first by set_exit_reason and wins.
 DEAL_EXIT_REASONS = {0: "MANUAL", 1: "MANUAL", 2: "MANUAL", 3: "ENGINE", 4: "STOP_LOSS",
                      5: "TAKE_PROFIT", 6: "STOP_OUT"}
+GENERIC_EXIT_REASONS = ("ENGINE", "EXPERT")  # "closed by an API": any specific engine reason replaces it
 
 # Executor tags, matched as TOKENS. The old `"ai" in comment_lower` substring test
 # also matched "trailing", "pair", "main", "wait" and "chair", so a manual trade
@@ -340,6 +341,22 @@ DEAL_EXIT_REASONS = {0: "MANUAL", 1: "MANUAL", 2: "MANUAL", 3: "ENGINE", 4: "STO
 # boundaries on both sides.
 _BOT_TAG_RX = re.compile(r"(?<![a-z0-9])(?:hm[_\s-]?algo2?|hma2|jarvis[_\s-]?auto|ai)(?![a-z0-9])")
 _MANUAL_TAG_RX = re.compile(r"(?:manual|desk)")
+
+
+def _executor_label(deal) -> str:
+    """BOT (AI) / MANUAL / MANUAL_AI_ASSISTED for the deal that opened a position.
+
+    The engine stamps magic 888999 and manual terminal tickets carry 0; dashboard desk orders go
+    through the engine's client (888999) with a ManualDesk comment, so the desk tag wins first."""
+    magic = int(getattr(deal, "magic", 0) or 0)
+    comment = str(getattr(deal, "comment", "") or "").lower()
+    if _MANUAL_TAG_RX.search(comment):
+        return "MANUAL_AI_ASSISTED" if magic == 888999 else "MANUAL"
+    if magic == 888999:
+        return "BOT (AI)"
+    if magic == 0:
+        return "MANUAL"
+    return "BOT (AI)" if _BOT_TAG_RX.search(comment) or magic > 0 else "MANUAL"
 
 logger = logging.getLogger("JARVIS_Database")
 
@@ -379,6 +396,10 @@ class SQLiteTradeDB:
         self._local = threading.local()
         self._sync_lock = threading.Lock()
         self._write_lock = threading.RLock()
+        #: Engine close reasons for positions with no journal row yet (desk/terminal trades); the
+        #: broker sync applies them on insert instead of MT5's bare "ENGINE".
+        # shortcut: in memory, so a restart between close and sync leaves "ENGINE"; persist if that matters.
+        self._pending_exit_reasons: Dict[int, str] = {}
         #: Read paths call `sync_mt5_history`; this keeps a read from turning
         #: into a broker round-trip on every request. PER INSTANCE on purpose —
         #: class-level state leaked the window across unrelated databases, so a
@@ -529,6 +550,13 @@ class SQLiteTradeDB:
         # journal that silently stopped recording trades at all.
         origin = origin if origin in ORIGINS else "unknown"
         execution_mode = execution_mode if execution_mode in EXECUTION_MODES else "unknown"
+        # Canonical like the broker sync, so GOLD.i# (forward tests, desk) and XAUUSD are one symbol.
+        try:  # never cost a real fill its journal row
+            from jarvis.data.symbol_registry import resolve  # lazy, as in the sync (import cycle)
+            _spec = resolve(symbol) if isinstance(symbol, str) and symbol else None
+            symbol = _spec.canonical if _spec else symbol
+        except Exception as e:  # noqa: BLE001
+            logger.debug("log_trade kept the broker symbol %r: %s", symbol, e)
         # Context columns are best-effort: anything not of the stored type (an
         # enum, a mock, None) becomes NULL rather than failing the whole insert.
         account_login = account_login if isinstance(account_login, int) and not isinstance(account_login, bool) else None
@@ -587,15 +615,28 @@ class SQLiteTradeDB:
             logger.debug(f"sl_events write failed for #{ticket}: {e}")
 
     def set_exit_reason(self, position_id: int, reason: str) -> None:
-        """The engine's own reason for closing (TIME_STOP, REVERSAL_EXIT, ...); first writer wins."""
+        """The engine's own reason for closing (TIME_STOP, REVERSAL_EXIT, ...).
+
+        First writer wins, except MT5's generic "ENGINE"/"EXPERT" (deal reason 3), which only says
+        an API closed it: the broker sync may have recorded that before the real reason landed.
+        """
+        pid, reason = int(position_id), reason[:80]
         try:
-            conn = self._get_conn()
-            conn.execute(
-                "UPDATE executed_trades SET exit_reason = COALESCE(exit_reason, ?) "
-                "WHERE position_id = ? OR (position_id IS NULL AND ticket = ?)",
-                (reason[:80], int(position_id), int(position_id)),
-            )
-            conn.commit()
+            with self._write_lock:
+                conn = self._get_conn()
+                cur = conn.execute(
+                    "UPDATE executed_trades SET exit_reason = ? "
+                    "WHERE (position_id = ? OR (position_id IS NULL AND ticket = ?)) "
+                    "AND (exit_reason IS NULL OR exit_reason IN ('ENGINE', 'EXPERT'))",
+                    (reason, pid, pid),
+                )
+                if cur.rowcount == 0 and not conn.execute(
+                        "SELECT 1 FROM executed_trades WHERE position_id = ? OR (position_id IS NULL AND ticket = ?)",
+                        (pid, pid)).fetchone():
+                    # No row yet (desk/terminal trade): the broker sync applies it on insert.
+                    if self._pending_exit_reasons.get(pid) in (None, *GENERIC_EXIT_REASONS):
+                        self._pending_exit_reasons[pid] = reason
+                conn.commit()
         except Exception as e:
             logger.debug(f"exit_reason write failed for #{position_id}: {e}")
 
@@ -839,6 +880,7 @@ class SQLiteTradeDB:
                     pnl = float(exit_deal.profit) + entry_comm + entry_swap + exit_comm + exit_swap
                     _deal_reason = getattr(exit_deal, "reason", None)  # 0 = manual close: no `or` here
                     exit_reason = DEAL_EXIT_REASONS.get(_deal_reason) if isinstance(_deal_reason, int) else None
+                    exit_reason = self._pending_exit_reasons.pop(pid, None) or exit_reason
                     # `TradeDeal.price` on the CLOSING deal is the fill the broker
                     # actually gave. Verified against the MT5 5.0 `TradeDeal`
                     # struct, whose fields include `price`, `profit`, `commission`
@@ -877,24 +919,11 @@ class SQLiteTradeDB:
                     float(entry_time) - broker_offset, timezone.utc
                 ).isoformat()
 
-                # Determine executor (BOT vs MANUAL)
-                magic_num = getattr(target_deal, "magic", 0)
                 raw_comment = str(exit_deal.comment if exit_deal else target_deal.comment or "")
-                comment_lower = raw_comment.lower()
-                
-                # Determine executor (BOT vs MANUAL). The magic number decides:
-                # the engine stamps 888999 on everything it places, manual tickets
-                # carry 0. Comments are only consulted for foreign tickets.
-                if magic_num == 888999:
-                    exec_label = "BOT (AI)"
-                elif magic_num == 0:
-                    exec_label = "MANUAL"
-                elif _MANUAL_TAG_RX.search(comment_lower):
-                    exec_label = "MANUAL"
-                elif _BOT_TAG_RX.search(comment_lower):
-                    exec_label = "BOT (AI)"
-                else:
-                    exec_label = "BOT (AI)" if magic_num > 0 else "MANUAL"
+                # Who OPENED the position: the closing deal's magic is whoever closed it, and the
+                # engine closes terminal trades too (weekend flatten). Audit 2026-12-12: 66 rows were
+                # mislabelled that way. Without the entry deal a known row keeps its label (None).
+                exec_label = _executor_label(entry_deal) if entry_deal else None
 
                 sl_val = 0.0
                 tp_val = 0.0
@@ -980,7 +1009,7 @@ class SQLiteTradeDB:
                         INSERT INTO executed_trades (ticket, position_id, origin, execution_mode, symbol, action, entry_price, sl, tp, volume, timestamp, ai_score, regime, expected_value, exit_price, realized_pnl, executor, closed_at,
                                                      account_login, server, commission, swap, exit_reason)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ''', (pid, pid, "broker", acct_mode, clean_sym, side, entry_p, sl_val, tp_val, vol, entry_dt_str, None, regime_str, None, exit_p, pnl, exec_label,
+                    ''', (pid, pid, "broker", acct_mode, clean_sym, side, entry_p, sl_val, tp_val, vol, entry_dt_str, None, regime_str, None, exit_p, pnl, exec_label or _executor_label(target_deal),
                           dt_str if exit_deal else None,
                           acct_login, acct_server, entry_comm + exit_comm, entry_swap + exit_swap, exit_reason))
                 else:
@@ -1009,7 +1038,7 @@ class SQLiteTradeDB:
                     # The close time has its own column, `closed_at`.
                     conn.execute('''
                         UPDATE executed_trades
-                        SET realized_pnl = COALESCE(?, realized_pnl), executor = ?,
+                        SET realized_pnl = COALESCE(?, realized_pnl), executor = COALESCE(?, executor),
                             -- The exit price, when the closing deal carried one.
                             -- COALESCE for the same reason as `realized_pnl`: a
                             -- sync that cannot see the exit deal must not erase an

@@ -283,6 +283,17 @@ class TestDynamicLevelsAndRefactoring(unittest.TestCase):
 
     def test_calculate_manual_trade_levels(self):
         """Validates calculate_manual_trade_levels for AI-assisted manual orders."""
+        from unittest.mock import patch
+        from jarvis.application.state_manager import GLOBAL_STATE
+
+        def _swing(sym):  # the engine's cached SWING context; the levels never come from generated bars
+            px = 2400.0 if "XAU" in sym else 1.0850
+            return MarketContext(symbol=sym, timestamp=datetime.now(timezone.utc), current_price=px, bid=px, ask=px,
+                                 structure=StructureContext(bias="NEUTRAL"), liquidity=LiquidityContext(),
+                                 volatility=VolatilityContext(atr=px * 0.004, current_spread_pips=1.0),
+                                 momentum=MomentumContext(trend_score=0.0, adx=20.0), session=SessionContext(),
+                                 trade_style="SWING")
+        self.enterContext(patch.object(GLOBAL_STATE, "get_market_context", side_effect=_swing))
         levels_buy = self.levels_engine.calculate_manual_trade_levels("XAUUSD", "BUY", current_price=2400.0)
         self.assertIn("sl", levels_buy)
         self.assertIn("tp", levels_buy)

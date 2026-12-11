@@ -1841,211 +1841,69 @@ class DynamicRiskAndLevelsEngine:
 
 
     def calculate_manual_trade_levels(
-
         self,
-
         symbol: str,
-
         action: str,
-
         current_price: Optional[float] = None,
-
-        trade_style: str = "SWING"
-
+        trade_style: str = "SWING",
+        data_feed: Any = None,
     ) -> Dict[str, Any]:
-
         """
-
         Calculate AI-assisted dynamic structural SL, TP1, and TP2 for manual orders.
-
         Anchor beyond recent swing / OB / FVG + dynamic ATR buffer.
-
         TP1: 1.0R - 1.2R, TP2: 2.0R - 3.5R.
 
+        The context is built on ``trade_style``'s own timeframes from real broker bars
+        (``data_feed`` must carry the MT5 client). The engine's cached context is reused only
+        when it was built for the same style: it holds whatever style the engine last analysed
+        (AUTO put gold on SCALP/M5), and SWING rules on an M5 ATR gave a 0.85 x ATR(M15) stop
+        with a 4.3R target (#2026503084). No real data -> ValueError, never generated bars.
+        ``current_price`` is the fill-side quote (ask for BUY, bid for SELL).
         """
-
         norm_action = (action or "BUY").strip().upper()
-
         if norm_action not in ("BUY", "SELL"):
-
             norm_action = "BUY"
-
-
+        style = (trade_style or "SWING").upper()
 
         spec = resolve_symbol(symbol)
-
         digits = spec.digits
-
         pip_size = spec.pip_size if spec.pip_size > 0 else 0.0001
-
         spread_pips = spec.typical_spread_pips if getattr(spec, "typical_spread_pips", 0) > 0 else 2.0
-
         spread_dist = spread_pips * pip_size
 
-
-
         ctx: Optional[MarketContext] = None
-
         mtf_data_fetched: Optional[Dict[str, Any]] = None
 
-
-
-        # 1. Try to retrieve context from global state manager if available
-
         try:
-
             from jarvis.application.state_manager import GLOBAL_STATE
-
-            ctx = GLOBAL_STATE.get_market_context(symbol)
-
+            ctx = GLOBAL_STATE.get_market_context(spec.canonical) or GLOBAL_STATE.get_market_context(symbol)
         except Exception as ex:
-
             logger.debug(f"Could not retrieve context from GLOBAL_STATE for {symbol}: {ex}")
+        if ctx is not None and (ctx.current_price <= 0 or str(getattr(ctx, "trade_style", "")).upper() != style):
+            ctx = None
 
-
-
-        # 2. If no context in state manager, build fresh context via DataFeedEngine + MarketContextEngine
-
-        if ctx is None or ctx.current_price <= 0:
-
-            try:
-
-                from jarvis.market.data_feed import DataFeedEngine
-
-                from jarvis.market.market_context import MarketContextEngine
-
-                df_engine = DataFeedEngine()
-
-                mtf = df_engine.fetch_multi_timeframe(symbol, trade_style=trade_style)
-
-                if mtf and any(not df.empty for df in mtf.values()):
-
-                    mtf_data_fetched = mtf
-
-                    ce = MarketContextEngine()
-
-                    ctx = ce.build_context(
-
-                        symbol,
-
-                        mtf,
-
-                        current_spread_pips=spread_pips,
-
-                        max_allowed_spread_pips=spec.max_spread_pips,
-
-                        trade_style=trade_style
-
-                    )
-
-            except Exception as ex:
-
-                logger.debug(f"Could not build context via data feed for {symbol}: {ex}")
-
-
-
-        # 3. Fallback synthetic context if live data is unavailable
+        if ctx is None and data_feed is not None:
+            from jarvis.market.market_context import MarketContextEngine
+            mtf = data_feed.fetch_multi_timeframe(spec.canonical, trade_style=style)
+            frames = [df for df in (mtf or {}).values() if df is not None and not df.empty]
+            # mtf_data_fetched stays None: with bars, calculate_levels returns the institutional
+            # LIMIT plan (entry 65 below market on gold), whose stop/target misfit a market fill.
+            if frames and not any("SYNTHETIC" in str(df.attrs.get("data_source", "")) for df in frames):
+                ctx =MarketContextEngine().build_context(
+                    spec.canonical, mtf, current_spread_pips=spread_pips,
+                    max_allowed_spread_pips=spec.max_spread_pips, trade_style=style)
 
         if ctx is None or ctx.current_price <= 0:
+            raise ValueError(f"no real {style} market data for {symbol}; set the stop-loss and take-profit yourself")
 
-            price = current_price if (current_price is not None and current_price > 0) else (spec.base_price if spec.base_price > 0 else 100.0)
-
-            typical_atr_pct = getattr(spec, "typical_atr_pct", 0.5)
-
-            typical_atr = price * (typical_atr_pct / 100.0) if typical_atr_pct > 0 else (price * 0.005)
-
-            atr = typical_atr if typical_atr > 0 else (price * 0.005)
-
-
-
-            from jarvis.data.schemas import (
-
-                StructureContext, LiquidityContext, VolatilityContext,
-
-                MomentumContext, SessionContext
-
-            )
-
-            st = StructureContext(
-
-                bias="BULLISH" if norm_action == "BUY" else "BEARISH",
-
-                swing_high=round(price + (atr * 1.5), digits),
-
-                swing_low=round(price - (atr * 1.5), digits),
-
-                supply_zone=(round(price + (atr * 2.0), digits), round(price + (atr * 2.5), digits)),
-
-                demand_zone=(round(price - (atr * 2.5), digits), round(price - (atr * 2.0), digits)),
-
-                order_blocks=[],
-
-                fair_value_gaps=[]
-
-            )
-
-            liq = LiquidityContext(
-
-                buy_side_liquidity=0.0,
-
-                sell_side_liquidity=0.0
-
-            )
-
-            vol = VolatilityContext(
-
-                atr=atr,
-
-                current_spread_pips=spread_pips
-
-            )
-
-            mom = MomentumContext(
-
-                trend_score=30 if norm_action == "BUY" else -30,
-
-                adx=25.0
-
-            )
-
-            sess = SessionContext()
-
-            ctx = MarketContext(
-
-                symbol=symbol,
-
-                timestamp=datetime.now(timezone.utc),
-
-                current_price=price,
-
-                bid=price,
-
-                ask=price + spread_dist,
-
-                structure=st,
-
-                liquidity=liq,
-
-                volatility=vol,
-
-                momentum=mom,
-
-                session=sess
-
-            )
-
-
-
-        # If custom current_price is provided, anchor the context around it
-
+        # Anchor on the quote the order fills at: the other side is one spread away
+        # (adding the spread to an ask priced a BUY's levels one spread too high).
         if current_price is not None and current_price > 0:
-
-            ctx.current_price = float(current_price)
-
-            ctx.bid = float(current_price)
-
-            ctx.ask = float(current_price + spread_dist)
-
+            import copy
+            px = float(current_price)
+            ctx = copy.copy(ctx)  # the cached context is the engine's own; never edit it
+            ctx.current_price = px
+            ctx.bid, ctx.ask = (px - spread_dist, px) if norm_action == "BUY" else (px, px + spread_dist)
 
 
         # 4. Classify regime or use default

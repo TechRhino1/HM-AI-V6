@@ -2,7 +2,7 @@
 import type { SeriesMarker, Time } from "lightweight-charts";
 import type { Candle, ChartLine, PriceLevel } from "../../components/Chart";
 import type { ClosedTrade, PendingOrder, Position } from "../../lib/types";
-import { cleanSymbol, isNum, parseTime, price, signedMoney } from "../../lib/format";
+import { cleanSymbol, exitReason, isNum, parseTime, price, signedMoney } from "../../lib/format";
 
 export const TF_SEC: Record<string, number> = { M1: 60, M5: 300, M15: 900, H1: 3600, H4: 14400, D1: 86400 };
 
@@ -111,12 +111,12 @@ export function tradeOverlays(a: {
     const out = secOf(c.closed_at || c.exit_time);
     // A row with no exit price is an order that never filled (the journal closes those too): not a trade.
     if (out === null || !isNum(c.exit_price) || (a.since !== undefined && out < a.since)) continue;
-    const buy = isBuy(c.action || c.type), pnl = closedPnl(c);
+    const buy = isBuy(c.action || c.type), pnl = closedPnl(c), why = exitReason(c.exit_reason);
     const tin = secOf(c.timestamp), barIn = tin === null ? null : snapToBar(a.times, tin), barOut = snapToBar(a.times, out);
     if (barIn !== null) markers.push({ time: barIn as Time, position: buy ? "belowBar" : "aboveBar", color: "#8a94a6", shape: "square", text: buy ? "B" : "S" });
     if (barOut !== null) {
-      markers.push({ time: barOut as Time, position: buy ? "aboveBar" : "belowBar", color: (pnl ?? 0) >= 0 ? "#22c58b" : "#f2555a", shape: "circle", text: pnl === undefined ? "closed" : signedMoney(pnl) });
-      tip(barOut, `Closed ${buy ? "buy" : "sell"} ${c.volume}: ${price(c.entry_price, a.digits)} to ${price(c.exit_price, a.digits)} · ${pnl === undefined ? "profit not recorded" : signedMoney(pnl)}${c.exit_reason ? ` · ${String(c.exit_reason).replace(/_/g, " ").toLowerCase()}` : ""}`);
+      markers.push({ time: barOut as Time, position: buy ? "aboveBar" : "belowBar", color: (pnl ?? 0) >= 0 ? "#22c58b" : "#f2555a", shape: "circle", text: `${pnl === undefined ? "closed" : signedMoney(pnl)}${c.exit_reason ? ` · ${why.label}` : ""}` });
+      tip(barOut, `Closed ${buy ? "buy" : "sell"} ${c.volume}: ${price(c.entry_price, a.digits)} to ${price(c.exit_price, a.digits)} · ${pnl === undefined ? "profit not recorded" : signedMoney(pnl)}${c.exit_reason ? ` · ${why.label}: ${why.why}` : ""}`);
     }
   }
   markers.sort((x, y) => (x.time as number) - (y.time as number));

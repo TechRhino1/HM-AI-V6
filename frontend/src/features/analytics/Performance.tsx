@@ -8,7 +8,7 @@ import { Card, Empty, ErrorNote, Loading, Stat } from "../../components/ui";
 import { isMeasured, pnlOf } from "../overview/Overview";
 
 interface Group {
-  total_trades: number; wins: number; net_profit: number; win_rate_pct: number; profit_factor: number;
+  total_trades: number; wins: number; net_profit: number; win_rate_pct: number; profit_factor: number | null;
   expectancy_dollars: number; avg_r: number; max_drawdown_dollars: number; max_consecutive_losses: number;
   /** Measured at fill since 2026-11-27 (older trades have none). Slippage is adverse, in R. */
   execution?: { avg_slippage_r?: number; avg_fill_latency_ms?: number; avg_spread_at_fill?: number; measured_fills?: number };
@@ -47,7 +47,7 @@ export function Performance() {
   const [days, setDays] = useState(90);
   const [sort, setSort] = useState<{ k: SortKey; desc: boolean }>({ k: "net_profit", desc: false });
   const perf = usePoll<{ closed_trades: number; groups: Record<string, Group> }>(`/api/analytics/performance?by=${by}${mode ? `&mode=${mode}` : ""}`, 120000);
-  const hist = usePoll<ClosedTrade[]>(`/api/history?days=${days}&limit=2000`, 120000);
+  const hist = usePoll<ClosedTrade[]>(`/api/history?days=${days}&limit=2000&origin=broker`, 120000);
 
   const curve = useMemo(() => equityCurve(hist.data), [hist.data]);
 
@@ -74,9 +74,9 @@ export function Performance() {
   return (
     <>
       <div className="grid cols-4">
-        <Stat label="Closed trades" value={String(totals.n)} hint={mode ? `${mode.toLowerCase()} account only` : "all accounts"} />
-        <Stat label="Net profit" value={signedMoney(totals.net, ccy)} tone={tone(totals.net)} />
-        <Stat label="Win rate" value={pct(totals.wr, 1)} />
+        <Stat label="Closed trades" value={String(totals.n)} hint={`all time · ${mode ? `${mode} account only` : "all accounts"}`} />
+        <Stat label="Net profit" value={signedMoney(totals.net, ccy)} tone={tone(totals.net)} hint="all time" />
+        <Stat label="Win rate" value={pct(totals.wr, 1)} hint="all time" />
         <Stat label={`Max drawdown (${days}d)`} value={money(Math.abs(curve.maxDd), ccy)} tone={curve.maxDd < 0 ? "down" : ""} hint="realised, peak to trough" />
       </div>
 
@@ -102,7 +102,7 @@ export function Performance() {
               {BY.map(([v, l]) => <option key={v} value={v}>By {l.toLowerCase()}</option>)}
             </select>
             <select className="select" style={{ height: 30, width: "auto" }} value={mode} onChange={(e) => setMode(e.target.value)} aria-label="Account mode">
-              <option value="">All modes</option><option value="LIVE">Live</option><option value="DEMO">Demo</option><option value="PAPER">Paper</option>
+              <option value="">All modes</option><option value="live">Live</option><option value="demo">Demo</option>
             </select>
           </div>
         }>
@@ -126,7 +126,7 @@ export function Performance() {
                     <td><b>{g.key || "unknown"}</b></td>
                     <td className="num">{g.total_trades}</td>
                     <td className="num">{pct(g.win_rate_pct, 1)}</td>
-                    <td className={`num ${isNum(g.profit_factor) && g.profit_factor >= 1 ? "up" : "down"}`}>{fixed(g.profit_factor, 2)}</td>
+                    <td className={`num ${!isNum(g.profit_factor) ? "" : g.profit_factor >= 1 ? "up" : "down"}`} title={isNum(g.profit_factor) ? undefined : "No losing trade: profit factor undefined"}>{fixed(g.profit_factor, 2)}</td>
                     <td className={`num ${tone(g.expectancy_dollars)}`}>{signedMoney(g.expectancy_dollars, ccy)}</td>
                     <td className={`num ${tone(g.avg_r)}`}>{fixed(g.avg_r, 2)}</td>
                     <td className={`num ${tone(g.net_profit)}`}><b>{signedMoney(g.net_profit, ccy)}</b></td>

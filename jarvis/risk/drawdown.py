@@ -389,6 +389,24 @@ class DrawdownGuard:
             return 0.50
         return 0.0
 
+    def daily_budget_breach(self, current_equity: float, incoming_risk_usd: float,
+                            cap_pct: Optional[float] = None) -> Optional[str]:
+        """Reason to refuse an order whose stop would take the day past its loss cap, else None.
+
+        check_limits only tests the loss already taken. Audit 2026-12-12: on 10 Dec the day was
+        about -4.9% when a minimum-lot gold order risking 4.9% passed it, and the day closed near
+        -9.6% against a 5% cap (the min-lot fallback also sidesteps the 0.5x daily de-risk).
+        """
+        start = float(self.daily_start_equity or 0.0)
+        if start <= 0 or incoming_risk_usd <= 0:
+            return None
+        cap = float(self.max_daily_loss_pct if cap_pct is None else cap_pct)
+        worst = (start - (float(current_equity) - float(incoming_risk_usd))) / start * 100.0
+        if worst <= cap + 1e-9:
+            return None
+        return (f"DAILY_LOSS_BUDGET: this stop (${incoming_risk_usd:.2f}) would take the day to "
+                f"-{worst:.2f}%, past the {cap:.2f}% daily loss cap.")
+
     def check_limits(
         self,
         current_equity: float,

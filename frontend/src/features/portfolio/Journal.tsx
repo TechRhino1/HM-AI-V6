@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { usePoll } from "../../lib/hooks";
 import { useStore } from "../../state/store";
-import { cleanSymbol, dateTime, isNum, pct, price, signedMoney, tone } from "../../lib/format";
+import { cleanSymbol, dateTime, exitReason, isNum, pct, price, signedMoney, tone } from "../../lib/format";
 import type { ClosedTrade } from "../../lib/types";
 import { Badge, Card, Empty, ErrorNote, KV, Loading, Modal, sideTone } from "../../components/ui";
 import { isClosed, isMeasured, MiniStat, pnlOf } from "../overview/Overview";
@@ -17,7 +17,7 @@ export function Journal() {
   const { telemetry } = useStore();
   const ccy = telemetry?.account?.currency || "USD";
   const [days, setDays] = useState(30);
-  const res = usePoll<ClosedTrade[]>(`/api/history?days=${days}&limit=2000`, 60000);
+  const res = usePoll<ClosedTrade[]>(`/api/history?days=${days}&limit=2000&origin=broker`, 60000);
   const [sym, setSym] = useState("ALL");
   const [side, setSide] = useState("ALL");
   const [outcome, setOutcome] = useState("ALL");
@@ -29,12 +29,12 @@ export function Journal() {
   const rows = useMemo(() => all.filter((t) =>
     (sym === "ALL" || cleanSymbol(t.symbol) === sym) &&
     (side === "ALL" || sideOf(t).includes(side)) &&
-    (outcome === "ALL" || (isMeasured(t) && (outcome === "WIN" ? pnlOf(t) > 0 : pnlOf(t) <= 0))),
+    (outcome === "ALL" || (isMeasured(t) && (outcome === "WIN" ? pnlOf(t) > 0 : pnlOf(t) < 0))),
   ), [all, sym, side, outcome]);
 
   const stats = useMemo(() => {
     const p = rows.filter(isMeasured).map(pnlOf);
-    const wins = p.filter((x) => x > 0), losses = p.filter((x) => x <= 0);
+    const wins = p.filter((x) => x > 0), losses = p.filter((x) => x < 0);
     const gw = wins.reduce((a, b) => a + b, 0), gl = -losses.reduce((a, b) => a + b, 0);
     return { n: p.length, unmeasured: rows.length - p.length, net: gw - gl, wr: p.length ? (wins.length / p.length) * 100 : undefined, pf: gl > 0 ? gw / gl : undefined,
       avgWin: wins.length ? gw / wins.length : undefined, avgLoss: losses.length ? -gl / losses.length : undefined };
@@ -92,7 +92,7 @@ export function Journal() {
                       <td className="num">{price(t.entry_price)}</td>
                       <td className="num">{price(t.exit_price)}</td>
                       <td className="muted">{String(t.strategy || "—").replace(/_/g, " ").toLowerCase()}</td>
-                      <td className="muted">{String(t.exit_reason || "—").replace(/_/g, " ").toLowerCase()}</td>
+                      <td className="muted" title={exitReason(t.exit_reason).why}>{exitReason(t.exit_reason).label}{exitReason(t.exit_reason).why && <div className="faint" style={{ fontSize: 11, maxWidth: 280, whiteSpace: "normal", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{exitReason(t.exit_reason).why}</div>}</td>
                       <td className={`num ${tone(pnlOf(t))}`} title={isMeasured(t) ? undefined : "P&L was not recorded for this close"}>
                         <b>{isMeasured(t) ? signedMoney(pnlOf(t), ccy) : "—"}</b></td>
                     </tr>

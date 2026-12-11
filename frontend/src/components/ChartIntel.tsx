@@ -43,7 +43,7 @@ const LAYER_TIP: Partial<Record<LayerKey, string>> = {
   patterns: "BOS break of structure · CH change of character · BO breakout · FB false breakout · SW liquidity sweep. Hover a marker for its history on this symbol.",
   positions: "Open trades with running profit, stop and targets; pending orders as dashed lines.",
   history: "Trades closed in the last 30 days on this symbol: a square at the entry, a circle with the profit at the exit.",
-  forecast: "Range past moves covered over the next 12 bars, the next levels, and whether past moves in this trend state leaned one way. A description of the past, not a trading rule.",
+  forecast: "Range past moves covered over the next 12 bars, scaled to current volatility (and, on M5 to H1, to the hours ahead) and centred on the last price, the next levels, and whether past moves in this trend state leaned one way. A description of the past, not a trading rule.",
   vwap: "Session volume-weighted average price, on the broker's tick volume.",
 };
 
@@ -129,7 +129,7 @@ export function LayerBar({ layers, setLayers, only }: { layers: Layers; setLayer
 }
 
 export interface ForecastOut {
-  symbol?: string; interval?: string; status: string; bars_used: number; windows?: number; horizon_bars?: number; last_close?: number;
+  symbol?: string; interval?: string; status: string; bars_used: number; windows?: number; horizon_bars?: number; last_close?: number; seasonal?: boolean;
   band: { time: number; p10: number; p25: number; p50: number; p75: number; p90: number }[];
   zones: { price: number; role: "support" | "resistance"; hold_rate: number | null; n: number | null; label?: string | null; reach_chance: number }[];
   direction: { state: "up" | "down" | "mixed"; up_share: number | null; n: number; ci: [number, number]; lean: "up" | "down" | "none" } | null;
@@ -163,7 +163,7 @@ export function ForecastStrip({ f, error, digits }: { f?: ForecastOut; error?: s
         {d && <li>Direction: in {TREND[d.state]}, {d.n
           ? `price was higher ${h} bars later in ${pctOf(d.up_share)} of ${d.n} past cases (95% interval ${pctOf(d.ci[0])} to ${pctOf(d.ci[1])})${d.lean === "none" ? ". Not clear enough to call a direction." : ", and both halves of the sample agree."}`
           : "there are no past cases in the sample."}</li>}
-        {end && <li>Range after {h} bars: half of past moves ended between {price(end.p25, digits)} and {price(end.p75, digits)}, 80% between {price(end.p10, digits)} and {price(end.p90, digits)} ({f.windows} past windows).</li>}
+        {end && <li>Range after {h} bars: half of past moves ended between {price(end.p25, digits)} and {price(end.p75, digits)}, 80% between {price(end.p10, digits)} and {price(end.p90, digits)} ({f.windows} past windows, scaled to current volatility{f.seasonal ? " and the hours ahead" : ""}; centred on the last price because past drift did not forecast).</li>}
         {f.zones.map((z) => (
           <li key={z.price}>Next {z.role} {price(z.price, digits)}: {isNum(z.hold_rate) ? `held ${pctOf(z.hold_rate)} of ${z.n} past touches` : `hold rate ${z.label || "not measured"}`}; price reached a level this far away within {h} bars in {pctOf(z.reach_chance)} of past windows.</li>
         ))}

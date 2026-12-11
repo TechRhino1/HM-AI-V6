@@ -3,7 +3,7 @@ export { Sparkline };
 import { useMemo, useState } from "react";
 import { api, qs } from "../../lib/api";
 import { usePoll, useLocalStorage } from "../../lib/hooks";
-import { ago, cleanSymbol, isNum, money, num, parseTime, pct, price, rMult, signedMoney, tone } from "../../lib/format";
+import { ago, cleanSymbol, exitReason, isNum, money, num, parseTime, pct, price, rMult, signedMoney, tone } from "../../lib/format";
 import type { ClosedTrade, Position } from "../../lib/types";
 import { useStore } from "../../state/store";
 import { useFeedback } from "../../components/feedback";
@@ -253,7 +253,7 @@ export function MarketPulse({ go }: { go: (r: string) => void }) {
 // ---------------------------------------------------------------- KPI drill-downs
 
 export function EquityDrill({ ccy, onClose, go }: { ccy: string; onClose: () => void; go: (r: string) => void }) {
-  const hist = usePoll<ClosedTrade[]>("/api/history?days=90&limit=2000", 0);
+  const hist = usePoll<ClosedTrade[]>("/api/history?days=90&limit=2000&origin=broker", 0);
   const c = useMemo(() => equityCurve(hist.data), [hist.data]);
   return (
     <Modal wide title="Equity curve · realised P&L, last 90 days" onClose={onClose}
@@ -287,7 +287,7 @@ export function TodayTradesDrill({ trades, ccy, onClose, go }: { trades: ClosedT
                     <td><Badge tone={sideTone(t.action || t.type)}>{String(t.action || t.type || "—").toLowerCase()}</Badge></td>
                     <td className="num">{num(t.volume, 2)}</td><td className="num">{price(t.entry_price)}</td><td className="num">{price(t.exit_price)}</td>
                     <td className={`num ${tone(pnl)}`}>{pnl === undefined ? (t.closed_at || t.exit_price ? "not recorded" : "open") : signedMoney(pnl, ccy)}</td>
-                    <td className="muted">{t.exit_reason || "—"}</td>
+                    <td className="muted" title={exitReason(t.exit_reason).why}>{exitReason(t.exit_reason).label}{exitReason(t.exit_reason).why && <div className="faint" style={{ fontSize: 11, maxWidth: 280, whiteSpace: "normal", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{exitReason(t.exit_reason).why}</div>}</td>
                     <td className="muted">{t.closed_at ? ago(t.closed_at) : "—"}</td>
                   </tr>
                 );

@@ -390,6 +390,8 @@ class RiskEngine:
             _gate("HARD_SYMBOL_LIMIT", [f"HARD_SYMBOL_LIMIT: {symbol} already has {n_sym} position(s) incl. forward tests "
                                         f"(limit {HARD_MAX_TRADES_PER_SYMBOL})."] if n_sym >= HARD_MAX_TRADES_PER_SYMBOL else [])
             incoming = abs(float(entry) - float(sl)) * float(lots) * get_dollar_risk_per_price_unit(symbol, symbol_info)
+            _budget_left = self.drawdown_guard.daily_budget_breach(float(getattr(account, "equity", 0.0) or 0.0), incoming)
+            _gate("DAILY_LOSS_BUDGET", [_budget_left] if _budget_left else [])
             exp = self.exposure_manager.check_exposure(symbol=symbol, positions=positions, account=account,
                                                        is_second_trade_approved=True, incoming_risk_usd=incoming)
             _gate("PORTFOLIO_RISK_BUDGET", [b for b in exp.get("breaches", [])
@@ -909,6 +911,12 @@ class RiskEngine:
                     "lots": 0.0,
                     "reasons": dd_final.get("breaches", [])
                 }
+            _day_budget = self.drawdown_guard.daily_budget_breach(
+                account.equity, _incoming_usd,
+                cap_pct=self.recovery_max_daily_loss_pct if recovery_mode else None,
+            )
+            if _day_budget:
+                return {"authorized": False, "lots": 0.0, "reasons": [_day_budget]}
             if recovery_mode:
                 self._note_recovery_attempt()
 

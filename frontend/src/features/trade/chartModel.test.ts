@@ -101,7 +101,19 @@ describe("tradeOverlays", () => {
     ] as ClosedTrade[];
     const o = tradeOverlays({ symbol: "AUDUSD", times, pending, closed, since: 600 });
     expect(o.levels).toEqual([{ price: 0.64, label: "Pending buy limit 0.01", tone: "warn", dashed: true }]);
-    expect(o.markers.map((m) => [m.time, m.shape, m.text])).toEqual([[600, "square", "B"], [720, "circle", "+$1.50"]]);
-    expect(o.tips.get(720)).toContain("tp hit");
+    expect(o.markers.map((m) => [m.time, m.shape, m.text])).toEqual([[600, "square", "B"], [720, "circle", "+$1.50 · Take profit"]]);
+    expect(o.tips.get(720)).toContain("Take profit: Price hit the take-profit");
+  });
+});
+
+describe("exitReason", () => {
+  it("explains engine codes and keeps unknown ones readable", async () => {
+    const { exitReason } = await import("../../lib/format");
+    expect(exitReason("WEEKEND_FLATTEN").label).toBe("Weekend close");
+    expect(exitReason("REGIME_TIME_DECAY_RANGE").label).toBe("Market changed");
+    expect(exitReason("FT_GAS_SESSION_EXIT").label).toBe("Forward-test exit");
+    expect(exitReason("ENGINE").label).toBe("Closed by engine");
+    expect(exitReason("SOMETHING_NEW")).toEqual({ label: "something new", why: "SOMETHING_NEW" });
+    expect(exitReason(undefined).label).toBe("—");
   });
 });

@@ -224,7 +224,7 @@ class TestTheWriteSites:
         # The outcome is written with COALESCE so a sync that cannot see the
         # exit deal (an open position) does not erase an outcome the live close
         # path already recorded — see `record_trade_exit`.
-        assert "realized_pnl = COALESCE(?, realized_pnl), executor = ?," in src
+        assert "realized_pnl = COALESCE(?, realized_pnl), executor = COALESCE(?, executor)," in src
 
     def test_the_close_update_does_not_overwrite_the_entry_time(self):
         """`timestamp` is the ENTRY time and must survive a close.

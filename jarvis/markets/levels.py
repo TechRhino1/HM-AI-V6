@@ -149,9 +149,13 @@ def has_volume(bars: List[Dict[str, Any]]) -> bool:
 
 # ---------------------------------------------------------------- primitives
 
+def true_ranges(b: List[Dict[str, Any]]) -> List[float]:
+    return [b[0]["high"] - b[0]["low"]] + [max(x["high"] - x["low"], abs(x["high"] - p["close"]), abs(x["low"] - p["close"]))
+                                           for p, x in zip(b, b[1:])]
+
+
 def atr_series(b: List[Dict[str, Any]], n: int = ATR_N) -> List[float]:
-    tr = [b[0]["high"] - b[0]["low"]] + [max(x["high"] - x["low"], abs(x["high"] - p["close"]), abs(x["low"] - p["close"]))
-                                         for p, x in zip(b, b[1:])]
+    tr = true_ranges(b)
     out, s = [], 0.0
     for i, v in enumerate(tr):
         s += v - (tr[i - n] if i >= n else 0.0)
@@ -552,6 +556,32 @@ FORECAST_BARS = 12
 FORECAST_MIN_BARS = 200
 FORECAST_NOTE = ("measured on the closed bars counted in bars_used; a description of past behaviour on this symbol and "
                  "timeframe, not a tested trading rule")
+# Bar lengths whose cone is scaled by the hour-of-day volatility profile (Andersen & Bollerslev 1997). Measured out of
+# sample in tools/research/forecast_cone.py: better on M5/M15/H1 for gold, FX, indices and crypto; M1 (1500 bars is about
+# one day, too little for a profile) and H4/D1 showed no reliable gain, so they keep the plain ATR scale.
+SEASONAL_SECS = (300, 900, 3600)
+
+
+def _hour_profile(b: List[Dict[str, Any]], tr: List[float]) -> List[float]:
+    """Mean true range per UTC hour over the sample; an hour with fewer than 3 bars gets the sample mean."""
+    tot, cnt = [0.0] * 24, [0] * 24
+    for x, v in zip(b, tr):
+        h = int(x["time"] % 86400 // 3600)
+        tot[h] += v
+        cnt[h] += 1
+    mean = sum(tr) / len(tr)
+    return [tot[h] / cnt[h] if cnt[h] >= 3 else mean for h in range(24)]
+
+
+def _season_ratio(b: List[Dict[str, Any]], i: int, prof: List[float], sec: int, horizon: int) -> List[float]:
+    """Per step k: typical size of the next k bars' hours (root mean square) over that of the last ATR_N bars' hours,
+    so a forecast made in a quiet hour widens ahead of a busy one and narrows the other way."""
+    past = sum(prof[int(b[m]["time"] % 86400 // 3600)] for m in range(i - ATR_N + 1, i + 1)) / ATR_N
+    out, acc = [], 0.0
+    for k in range(1, horizon + 1):
+        acc += prof[int((b[i]["time"] + k * sec) % 86400 // 3600)] ** 2
+        out.append((acc / k) ** 0.5 / past if past > 0 else 1.0)
+    return out
 
 
 def _ema(v: List[float], n: int) -> List[float]:
@@ -603,12 +633,16 @@ def _lean(moves: List[float]) -> Dict[str, Any]:
 
 
 def forecast_from(b: List[Dict[str, Any]], zones: List[Dict[str, Any]], sec: int, horizon: int = FORECAST_BARS) -> Dict[str, Any]:
-    """Pure. From closed bars: the range past `horizon`-bar moves covered (scaled by today's ATR), the chance
-    price reached a level this far away, and the share of up-moves in the current trend state."""
+    """Pure. From closed bars: the range past `horizon`-bar moves covered (scaled by today's ATR and, on M5-H1, by the
+    hour-of-day volatility ahead), the chance price reached a level this far away, and the share of up-moves in the
+    current trend state. The band is centred on the last close: past median drift did not forecast out of sample."""
     n = len(b)
     if n < FORECAST_MIN_BARS:
         return {"status": "insufficient history", "bars_used": n, "band": [], "zones": [], "direction": None}
-    atr, closes = atr_series(b), [x["close"] for x in b]
+    tr, closes = true_ranges(b), [x["close"] for x in b]
+    atr = atr_series(b)
+    seasonal = sec in SEASONAL_SECS
+    prof = _hour_profile(b, tr) if seasonal else None
     ema = _ema(closes, 50)
     a_now, c_now, t_now = atr[-1], closes[-1], b[-1]["time"]
     if a_now <= 0:
@@ -620,19 +654,22 @@ def forecast_from(b: List[Dict[str, Any]], zones: List[Dict[str, Any]], sec: int
         if a <= 0:
             continue
         hi = lo = c
+        r = _season_ratio(b, i, prof, sec, horizon) if seasonal else [1.0] * horizon
         for k in range(horizon):
             x = b[i + 1 + k]
             hi, lo = max(hi, x["high"]), min(lo, x["low"])
-            steps[k].append((x["close"] - c) / a)
+            steps[k].append((x["close"] - c) / (a * r[k]))
         reach_up.append((hi - c) / a)
         reach_dn.append((c - lo) / a)
         if (i - 60) % horizon == 0:  # windows that do not overlap, so the count is honest
             samples.append((_trend_state(c, ema[i], ema[i - 5]), closes[i + horizon] - c))
     band = []
+    r_now = _season_ratio(b, n - 1, prof, sec, horizon) if seasonal else [1.0] * horizon
     for k, s in enumerate(steps):
         s.sort()
+        mid = _quantile(s, 0.5)
         band.append({"time": int(t_now + (k + 1) * sec),
-                     **{f"p{p}": round(c_now + _quantile(s, p / 100.0) * a_now, 6) for p in (10, 25, 50, 75, 90)}})
+                     **{f"p{p}": round(c_now + (_quantile(s, p / 100.0) - mid) * a_now * r_now[k], 6) for p in (10, 25, 50, 75, 90)}})
 
     def near(z: Dict[str, Any]) -> Dict[str, Any]:
         d = abs(z["price"] - c_now) / a_now
@@ -643,7 +680,7 @@ def forecast_from(b: List[Dict[str, Any]], zones: List[Dict[str, Any]], sec: int
     up = min((z for z in zones if z["price"] > c_now), key=lambda z: z["price"], default=None)
     dn = max((z for z in zones if z["price"] < c_now), key=lambda z: z["price"], default=None)
     state = _trend_state(c_now, ema[-1], ema[-6])
-    return {"status": "ok", "bars_used": n, "windows": len(reach_up), "horizon_bars": horizon, "atr": a_now,
+    return {"status": "ok", "bars_used": n, "windows": len(reach_up), "horizon_bars": horizon, "atr": a_now, "seasonal": seasonal,
             "last_close": c_now, "band": band, "zones": [near(z) for z in (up, dn) if z],
             "direction": {"state": state, **_lean([m for s, m in samples if s == state])}}
 

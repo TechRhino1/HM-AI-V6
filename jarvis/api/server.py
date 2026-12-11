@@ -1208,6 +1208,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                         try:
                             raw = _mt5.history_deals_get(datetime.now() - timedelta(days=days), datetime.now())
                             mt5_deals = list(raw) if raw else []
+                            # deal.time is broker SERVER time; read the offset under the same lock (cached there).
+                            from jarvis.data.broker_time import broker_utc_offset
+                            self.mt5_client._history_utc_offset = broker_utc_offset(
+                                mt5_module=_mt5, symbols=sorted({str(d.symbol) for d in mt5_deals if getattr(d, "symbol", "")}))
                             setattr(self.mt5_client, "_history_deals_cache", (now_ts, mt5_deals, days))
                         finally:
                             self.mt5_client._shared_lock.release()
@@ -1215,11 +1219,25 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                         logger.debug(f"/api/history lock contention, fallback to cache: {lock_err}")
                         mt5_deals = cached_deals or []
                 if mt5_deals:
-                    existing_tickets = {int(t.get("ticket", 0)) for t in trades if t.get("ticket")}
+                    # Only positions the journal does not hold. Matching the closing DEAL ticket against
+                    # journal tickets (which are position ids) never matched, so every close was
+                    # appended again: 255 of 2000 rows in a 90-day answer were duplicates (audit 2026-12-12).
+                    from jarvis.data.symbol_registry import resolve as _resolve
+                    _known = {int(r[0]) for r in TRADE_DB._get_conn().execute(
+                        "SELECT position_id FROM executed_trades WHERE position_id IS NOT NULL "
+                        "UNION SELECT ticket FROM executed_trades WHERE ticket IS NOT NULL")}
+                    _costs: Dict[int, float] = {}
+                    for d in mt5_deals:  # commission and swap booked on BOTH legs: net like the journal
+                        _pid = int(getattr(d, "position_id", 0) or 0)
+                        _costs[_pid] = _costs.get(_pid, 0.0) + float(getattr(d, "commission", 0.0) or 0.0) \
+                            + float(getattr(d, "swap", 0.0) or 0.0)
+                    _offset = int(getattr(self.mt5_client, "_history_utc_offset", 0) or 0)
                     for d in reversed(list(mt5_deals)):
                         if getattr(d, "entry", 0) == 1 and getattr(d, "symbol", ""):
-                            if int(d.ticket) not in existing_tickets:
-                                sym_clean = str(d.symbol).replace("#", "").replace(".m", "").replace("m", "")
+                            _pid = int(getattr(d, "position_id", 0) or 0)
+                            if _pid not in _known and int(d.ticket) not in _known:
+                                _spec = _resolve(str(d.symbol))
+                                sym_clean = _spec.canonical if _spec else str(d.symbol)
                                 comm = str(getattr(d, "comment", "") or "")
                                 if "[sl" in comm.lower():
                                     exec_tag = "SL EXIT"
@@ -1245,8 +1263,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                                     # really is the close — unlike a
                                     # journal row, whose `timestamp` is
                                     # the time it was logged.
-                                    "timestamp": datetime.fromtimestamp(d.time, tz=timezone.utc).isoformat(),
-                                    "closed_at": datetime.fromtimestamp(d.time, tz=timezone.utc).isoformat(),
+                                    # deal.time is broker SERVER time (GMT+2/+3), as in the sync
+                                    "timestamp": datetime.fromtimestamp(d.time - _offset, tz=timezone.utc).isoformat(),
+                                    "closed_at": datetime.fromtimestamp(d.time - _offset, tz=timezone.utc).isoformat(),
+                                    "position_id": _pid or None,
                                     "executor": exec_tag,
                                     # D1: these rows are broker deals
                                     # merged in from MT5, so their
@@ -1266,8 +1286,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                                     # sent a `realized_pnl` with no price
                                     # it could have come from.
                                     "exit_price": float(d.price),
-                                    "realized_pnl": round(float(d.profit), 2),
-                                    "profit": round(float(d.profit), 2)
+                                    "realized_pnl": round(float(d.profit) + _costs.get(_pid, 0.0), 2),
+                                    "profit": round(float(d.profit) + _costs.get(_pid, 0.0), 2)
                                 })
             # Sort newest first
             trades.sort(key=lambda x: str(x.get("timestamp", "")), reverse=True)
@@ -1478,17 +1498,22 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
                 bias = radar_item.get("bias") or (getattr(dec_obj, "bias", None) if dec_obj else None) or "NEUTRAL"
                 decision = radar_item.get("decision") or (getattr(dec_obj, "decision", None) if dec_obj else None) or "NO_TRADE"
-                regime = radar_item.get("regime") or (dec_obj.regime.primary_regime.value if (dec_obj and hasattr(dec_obj, "regime") and dec_obj.regime and hasattr(dec_obj.regime, "primary_regime")) else "NORMAL")
+                regime = radar_item.get("regime") or (dec_obj.regime.primary_regime.value if (dec_obj and hasattr(dec_obj, "regime") and dec_obj.regime and hasattr(dec_obj.regime, "primary_regime")) else None)  # unknown, not "NORMAL"
                 default_strat = (list(profile.strategy_weights.keys())[0] if (profile and getattr(profile, "strategy_weights", None)) else "STRUCTURE")
                 strategy = radar_item.get("strategy") or (getattr(dec_obj, "strategy", None) if dec_obj else None) or default_strat
-                win_prob = float(radar_item.get("win_prob") or (round(dec_obj.model_confidence * 100.0, 1) if (dec_obj and hasattr(dec_obj, "model_confidence") and dec_obj.model_confidence is not None) else 50.0))
+                # No radar item and no decision (unscanned symbol): unknown, not a made-up 50% / 2R / MODERATE.
+                _wp = radar_item.get("win_prob") or (round(dec_obj.model_confidence * 100.0, 1) if (dec_obj and getattr(dec_obj, "model_confidence", None) is not None) else None)
+                win_prob = float(_wp) if _wp is not None else None
                 confluence_score = float(radar_item.get("confluence_score") or getattr(dec_obj, "master_confluence_score", 0.0) or 0.0)
-                confluence_tier = radar_item.get("confluence_tier") or getattr(dec_obj, "master_confluence_tier", "MODERATE")
-                rr_ratio = float(radar_item.get("risk_reward_ratio") or getattr(dec_obj, "risk_reward_ratio", 2.0) or 2.0)
+                confluence_tier = radar_item.get("confluence_tier") or getattr(dec_obj, "master_confluence_tier", None)
+                _rr = radar_item.get("risk_reward_ratio") or getattr(dec_obj, "risk_reward_ratio", None)
+                rr_ratio = float(_rr) if _rr else None
                 ev = float(radar_item.get("ev") or getattr(dec_obj, "expected_value", 0.0) or 0.0)
 
                 # Grade calculation
-                if confluence_score >= 70 and win_prob >= 65 and decision == "EXECUTE":
+                if win_prob is None:
+                    grade = None
+                elif confluence_score >= 70 and win_prob >= 65 and decision == "EXECUTE":
                     grade = "A+"
                 elif confluence_score >= 55 or (win_prob >= 60 and decision in ("EXECUTE", "WAIT")):
                     grade = "A"
@@ -1713,6 +1738,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             _ADMIN_ONLY_POSTS = (
                 "/api/action/resume_trading",
                 "/api/action/reset_drawdown",
+                "/api/action/reset_daily_limit",
+                "/api/action/reset_drawdown_peak",
                 "/api/action/set_mode",
                 "/api/action/emergency_stop",
                 "/api/action/set_strategy_mode",
@@ -1795,6 +1822,15 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._post_action_emergency_stop(data)
             elif path in ("/api/action/resume_trading", "/api/action/reset_drawdown"):
                 self._post_action_resume_trading()
+            elif path in ("/api/action/reset_daily_limit", "/api/action/reset_drawdown_peak"):
+                if not getattr(self, "orchestrator", None):
+                    self._send_json({"status": "FAILED", "error": "engine not running"}, 503)
+                else:
+                    from jarvis.learning.model_registry import audit
+                    peak = path.endswith("peak")
+                    res = self.orchestrator.reset_drawdown_peak() if peak else self.orchestrator.reset_daily_limit()
+                    audit("drawdown_peak_reset" if peak else "daily_limit_reset", user=self._actor(), result=res)
+                    self._send_json(res, 200 if res.get("status") == "SUCCESS" else 409)
             elif path == "/api/action/cancel_pending_order":
                 self._post_action_cancel_pending_order(data)
             elif path == "/api/action/place_pending_order":
@@ -2290,22 +2326,25 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             return
 
         # If sl <= 0 or tp <= 0, compute AI structural levels
+        levels_err = ""
         if sl <= 0 or tp <= 0:
             try:
                 from jarvis.intelligence.dynamic_levels import DYNAMIC_LEVELS_ENGINE
                 ai_levels = DYNAMIC_LEVELS_ENGINE.calculate_manual_trade_levels(
                     symbol=sym,
                     action=action,
-                    current_price=current_price if current_price > 0 else None
+                    current_price=current_price if current_price > 0 else None,
+                    data_feed=self.data_feed,  # real broker bars; a bare feed generates them
                 )
                 if sl <= 0:
                     sl = float(ai_levels.get("sl", 0.0))
                 if tp <= 0:
                     tp = float(ai_levels.get("tp", 0.0))
             except Exception as ex:
+                levels_err = f" ({ex})"
                 logger.error(f"Error computing AI structural levels for {sym}: {ex}")
         if not all(math.isfinite(v) and v > 0 for v in (sl, tp)):
-            self._send_json({"status": "FAILED", "error": "Valid stop-loss and take-profit are required"}, status_code=400)
+            self._send_json({"status": "FAILED", "error": f"Valid stop-loss and take-profit are required{levels_err}"}, status_code=400)
             return
 
         risk_err = self._validate_trade_risk(
