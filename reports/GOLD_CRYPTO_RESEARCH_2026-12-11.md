@@ -101,4 +101,4 @@ Two audit bugs made the base rates look better than anything live can take:
 With the flatten, most FX H1 setups never reach stop or target within the day (EURUSD H1: 91% closed at the rollover,
 11 of 5,186 hit a 2.5R target). The engine's swing targets assume a multi-day hold that the rollover rule no longer allows.
 The 4-hour block was taken out of the live report while it was overnight-measured and is back with flattened numbers.
-M15 and M5 re-runs with the flatten are pending.
+M15 re-measured with the flatten: 0 of 128 cells clear the gate (best XAUUSD 5R and XAGUSD, about +1 point over break-even). The M5 re-run is pending.
