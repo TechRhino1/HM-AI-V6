@@ -115,4 +115,4 @@ Two audit bugs made the base rates look better than anything live can take:
 With the flatten, most FX H1 setups never reach stop or target within the day (EURUSD H1: 91% closed at the rollover,
 11 of 5,186 hit a 2.5R target). The engine's swing targets assume a multi-day hold that the rollover rule no longer allows.
 The 4-hour block was taken out of the live report while it was overnight-measured and is back with flattened numbers.
-M15 re-measured with the flatten (0 of 128 pass). The M5 re-run is pending. The 11 Dec gold exit comparison and chandelier test read the candidate files by row number; the chandelier test is re-run on aligned data below.
+M15 re-measured with the flatten (0 of 128 pass). The M5 re-run is pending. The 11 Dec gold exit comparison and chandelier test read the candidate files by row number; re-run on aligned candidates (12 Dec) the chandelier numbers barely move (H1 lock +0.030R, run +0.159R; same-day trades run -0.18R vs lock -0.10R), so its rejection stands.
