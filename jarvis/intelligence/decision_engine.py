@@ -1018,11 +1018,14 @@ class DecisionEngine:
             except Exception:  # noqa: BLE001 - offline / backtest: registry money
                 _mt5 = None
             _lots = max(0.01, planned_risk_dollars / (max(risk_dist, 1e-9) * spec.contract_size)) if risk_dist > 0 else 0.0
+            from jarvis.config.settings import practice_margin_for
+            _pm = practice_margin_for(_mt5)
+            _margin = float(getattr(_S.gates, "prob_policy_margin", 0.03)) if _pm is None else _pm
             consistent = consistent_gate(
                 context.symbol, trade_style, tentative_bias, float(getattr(context, "current_price", 0.0) or 0.0),
                 float(risk_dist), _live_rr_for_ev(context.symbol, rr_ratio), float(spread) * spec.pip_size,
                 0.02 * float(getattr(context.volatility, "atr", 0.0) or 0.0), _lots,
-                float(getattr(_S.gates, "prob_policy_margin", 0.03)), mt5=_mt5)
+                _margin, mt5=_mt5)
             if bool(getattr(_S.gates, "consistent_probability_gates", False)):
                 for _name in ("Calibrated Win Prob >= 50%", "Positive Expected Value", "Honest Base Rate + 5%"):
                     gate_checks[_name] = bool(consistent.get("passes"))

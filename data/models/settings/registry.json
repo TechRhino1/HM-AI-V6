@@ -1,5 +1,5 @@
 {
-  "active": "v30",
+  "active": "v32",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -298,6 +298,26 @@
       "created": "2026-12-10T17:18:08Z",
       "reason": "persist gates.consistent_probability_gates",
       "author": "operator",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v31": {
+      "file": "v31.json",
+      "sha256": "4d6f615b2ba59138",
+      "parent": "v30",
+      "created": "2026-12-12T17:05:29Z",
+      "reason": "persist gates.consistent_probability_gates",
+      "author": "operator: practice mode on demo (user choice 2026-12-12)",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v32": {
+      "file": "v32.json",
+      "sha256": "d06a2e8033202c61",
+      "parent": "v31",
+      "created": "2026-12-12T17:12:27Z",
+      "reason": "persist gates.consistent_probability_gates, gates.practice_margin",
+      "author": "operator: practice margin 0.0 on demo accounts (user choice 2026-12-12)",
       "validation": {},
       "status": "ACTIVE"
     }

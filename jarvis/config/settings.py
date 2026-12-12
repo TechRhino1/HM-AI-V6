@@ -4,7 +4,7 @@ import json
 import logging
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("JARVIS_Config")
 
@@ -232,6 +232,11 @@ class GateSettings:
     # probability clears break-even instead of the 0.45-0.50 confidence floors. These setups lost in
     # testing (-0.13R per trade); the switch exists to exercise the order path, not to make money.
     practice_mode: bool = False
+    # Practice margin (operator choice 2026-12-12): with practice_mode on a demo engine whose broker account is a
+    # demo, the consistent gate admits setups at break-even + this margin instead of prob_policy_margin. 0.0 is
+    # break-even on the measured base rate (journal 11-12 Dec: 24 admitted, mean ev +0.016R; -0.02 admitted 118 at
+    # -0.017R). Real accounts always use prob_policy_margin.
+    practice_margin: float = 0.0
 
 
 @dataclass
@@ -601,6 +606,23 @@ def practice_floor(mode: Any, rr: Any, default: float) -> float:
     if not SETTINGS.gates.practice_mode or str(mode or "").lower() != "demo":
         return default
     return min(default, 1.0 / (1.0 + max(0.5, float(rr or 0.0))) + SETTINGS.gates.prob_policy_margin)
+
+
+def practice_margin_for(mt5: Any = None) -> Optional[float]:
+    """gates.practice_margin when practice may loosen the consistent gate, else None (use prob_policy_margin).
+
+    Only a demo engine (trading.default_mode) whose broker account MT5 reports as a demo: an account type
+    that cannot be read, or no terminal at all, keeps the honest margin, so practice can never reach real money."""
+    if not SETTINGS.gates.practice_mode or str(SETTINGS.trading.default_mode).lower() != "demo" or mt5 is None:
+        return None
+    try:
+        from jarvis.execution.broker_lock import locked
+        info = locked(mt5.account_info)
+        if info is not None and int(info.trade_mode) == int(mt5.ACCOUNT_TRADE_MODE_DEMO):
+            return float(SETTINGS.gates.practice_margin)
+    except Exception:  # noqa: BLE001 - unknown account type fails closed
+        pass
+    return None
 
 
 def consistent_passed(obj: Any) -> bool:

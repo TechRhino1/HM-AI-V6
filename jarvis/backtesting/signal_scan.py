@@ -220,9 +220,13 @@ class SignalScanner:
         start_bar_idx: int = 60,
         min_history: int = 60,
         offline: bool = True,
+        trade_style: str = "SWING",
     ):
         # ``spread_pips=None`` means "use the real per-bar spread from the data".
         self.spread_pips = spread_pips
+        # The style live evaluates this timeframe as (M5 SCALP, M15 DAY_TRADING, ...): its stops, targets and
+        # gates differ, so a base rate measured on another style describes a trade live never takes.
+        self.trade_style = trade_style
         self.start_bar_idx = start_bar_idx
         self.min_history = min_history
         # A backtest must be hermetic: no reading live trade history, no writing
@@ -353,6 +357,7 @@ class SignalScanner:
                 decision = self.decision_engine.evaluate(
                     context, regime, reports, devil,
                     account_balance=10_000.0, risk_per_trade_pct=0.5, mtf_data=mtf,
+                    trade_style=self.trade_style,
                 )
             except Exception as exc:  # never let one bad bar kill a 40-minute scan
                 logger.warning(f"[{symbol}] bar {i} pipeline error: {exc}")
@@ -394,13 +399,13 @@ class SignalScanner:
                 continue
 
             regime_val = getattr(regime.primary_regime, "value", str(regime.primary_regime))
-            # The live verdict at dispatch time (the next bar's open, SWING like the scan).
+            # The live verdict at dispatch time (the next bar's open, in the scan's style).
             as_of = pd.Timestamp(nxt["time"])
             as_of = as_of.tz_localize("UTC") if as_of.tzinfo is None else as_of.tz_convert("UTC")
             blackout = bool(live_hour_vetoes(symbol, as_of.hour))
             n_unsoft = unsoftened_failure_count(decision)
             try:
-                cand = self.arbiter.evaluate_opportunity(decision, context, trade_style="SWING",
+                cand = self.arbiter.evaluate_opportunity(decision, context, trade_style=self.trade_style,
                                                          as_of=as_of.to_pydatetime())
             except Exception as exc:
                 logger.debug(f"[{symbol}] bar {i} arbiter error: {exc}")

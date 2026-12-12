@@ -64,6 +64,10 @@ def candidates_path(symbol: str, days: int = 95, timeframe: str = "H1") -> Path:
     return OUT_DIR / f"{symbol}_{timeframe}_{days}d_candidates.parquet"
 
 
+# The style live runs on each timeframe (honest_base_rates._STYLE_KEYS / audit_trade_quality.STYLE_TF).
+STYLE_OF_TF = {"M5": "SCALP", "M15": "DAY_TRADING", "H1": "SWING", "H4": "H4_SWING", "D1": "D1_SWING"}
+
+
 def scan_one(symbol: str, days: int = 95, timeframe: str = "H1",
              since: str | None = None) -> dict:
     """Scan a single symbol and persist its candidate table.
@@ -85,7 +89,7 @@ def scan_one(symbol: str, days: int = 95, timeframe: str = "H1",
         return {"symbol": symbol, "ok": False,
                 "error": f"only {len(df)} bars after --since {since}"}
 
-    scanner = SignalScanner(start_bar_idx=60)
+    scanner = SignalScanner(start_bar_idx=60, trade_style=STYLE_OF_TF.get(str(timeframe).upper(), "SWING"))
     t0 = time.time()
     result = scanner.scan(df, symbol)
     elapsed = time.time() - t0
