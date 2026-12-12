@@ -69,6 +69,36 @@ def weekend_rules(symbol: str, bar_time, next_time, tf_minutes: int):
     gap = (utc(next_time) - end).total_seconds() / 60.0 if next_time is not None else 0.0
     return (to_close <= WEEKEND_FLATTEN_MIN or gap >= to_close), to_close <= WEEKEND_ENTRY_CUTOFF_MIN
 
+
+def _utc(x) -> pd.Timestamp:
+    t = pd.Timestamp(x)
+    return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+
+
+def rollover_rules(bar_time, next_time, tf_minutes: int):
+    """(flatten_now, block_entry) for the bar starting at `bar_time`, mirroring live's rollover rule
+    (position_monitor ROLLOVER_FLATTEN: every engine position, crypto included, closes 15 min before
+    17:00 New York; orchestrator ROLLOVER_FLAT: no entry within 30 min of it). A bar exits at its close,
+    so the trade is flattened at the last close before the flatten instant falls inside the next bar."""
+    from jarvis.config.settings import SETTINGS
+    from jarvis.market.sessions import next_rollover, ROLLOVER_FLATTEN_MIN, ROLLOVER_ENTRY_CUTOFF_MIN
+    if bar_time is None or str(getattr(SETTINGS.monitor_layers, "rollover_flatten", "off")).lower() != "enforce":
+        return False, False
+    start = _utc(bar_time)
+    end = start + pd.Timedelta(minutes=tf_minutes)
+    flat_at = _utc(next_rollover(start.to_pydatetime())) - pd.Timedelta(minutes=ROLLOVER_FLATTEN_MIN)
+    next_end = (_utc(next_time) if next_time is not None else end) + pd.Timedelta(minutes=tf_minutes)
+    to_roll = (_utc(next_rollover(end.to_pydatetime())) - end).total_seconds() / 60.0
+    return flat_at < next_end, to_roll <= ROLLOVER_ENTRY_CUTOFF_MIN
+
+
+def entry_hour_vetoes(symbol: str, bar_time, tf_minutes: int) -> List[str]:
+    """Live's hour blackouts (Asian / 21-23 UTC / profile session window) at the fill time, the bar's close."""
+    from jarvis.backtesting.signal_scan import live_hour_vetoes
+    if bar_time is None:
+        return []
+    return live_hour_vetoes(symbol, (_utc(bar_time) + pd.Timedelta(minutes=tf_minutes)).hour)
+
 class BacktestEngine:
     def __init__(
         self,
@@ -416,6 +446,7 @@ class BacktestEngine:
             next_time = (next_bar.get("time") if "time" in next_bar else
                          (df_h1.index[i + 1] if isinstance(df_h1.index, pd.DatetimeIndex) else None))
             _wk_flatten, _wk_no_entry = weekend_rules(symbol, bar_time, next_time, _tf_minutes)
+            _ro_flatten, _ro_no_entry = rollover_rules(bar_time, next_time, _tf_minutes)
             b_date = None
             if bar_time is not None:
                 b_date = bar_time.date() if hasattr(bar_time, "date") else None
@@ -656,6 +687,12 @@ class BacktestEngine:
                     result = "WEEKEND_FLATTEN"
                     closed = True
 
+                # 5.1e Rollover flatten (live parity): no engine position is held through 17:00 New York
+                elif _ro_flatten:
+                    exit_price = float(current_bar["close"])
+                    result = "ROLLOVER_FLATTEN"
+                    closed = True
+
                 if closed:
                     # Stop and time exits are market fills and take adverse slippage; a TP is a
                     # resting limit and fills at its price (2026-11-26 gold audit: stops were free).
@@ -706,6 +743,13 @@ class BacktestEngine:
                     continue
                 if _wk_no_entry:
                     rejection_stats["WEEKEND_ENTRY_CUTOFF"] = rejection_stats.get("WEEKEND_ENTRY_CUTOFF", 0) + 1
+                    continue
+                if _ro_no_entry or _ro_flatten:  # stricter than live: a fill here is next checked after 17:00 NY
+                    rejection_stats["ROLLOVER_ENTRY_CUTOFF"] = rejection_stats.get("ROLLOVER_ENTRY_CUTOFF", 0) + 1
+                    continue
+                _hour_veto = entry_hour_vetoes(symbol, bar_time, _tf_minutes)
+                if _hour_veto:
+                    rejection_stats[_hour_veto[0]] = rejection_stats.get(_hour_veto[0], 0) + 1
                     continue
 
                 if mtf_prepared and bar_time is not None:

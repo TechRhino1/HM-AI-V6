@@ -1,0 +1,48 @@
+{
+  "generated": "2026-12-12T07:30:34+00:00",
+  "source": "D:\\HM_V5.0\\HM_Algo_5.0\\reports\\staging\\cells\\2efad057f1db\\holdout",
+  "holdout_window": "2026-06-10..2026-12-10",
+  "exit_mode": "institutional_lock",
+  "n_trials": 384,
+  "data": "MT5 real bars, data/market/real/*_365d.parquet",
+  "modes": [],
+  "exit_hold_symbols": [
+    "BTCUSD",
+    "ETHUSD",
+    "SOLUSD"
+  ],
+  "scope": {
+    "symbols": [
+      "XAUUSD",
+      "XAGUSD",
+      "BTCUSD",
+      "ETHUSD",
+      "SOLUSD",
+      "EURUSD",
+      "GBPUSD",
+      "USDJPY",
+      "USDCHF",
+      "USDCAD",
+      "AUDUSD",
+      "NZDUSD",
+      "US30",
+      "NAS100",
+      "GER40",
+      "UK100"
+    ],
+    "styles": [
+      "SCALP",
+      "DAY_TRADING",
+      "SWING",
+      "H4_SWING"
+    ]
+  },
+  "exit_cells": {},
+  "fingerprint": "2efad057f1db",
+  "parity": {
+    "status": "NO_REPLAY",
+    "match_pct": null,
+    "cells": "reports/staging/cells/2efad057f1db/holdout",
+    "run_at": "2026-12-12T07:30:38Z"
+  }
+}

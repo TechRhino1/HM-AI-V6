@@ -1,5 +1,5 @@
 {
-  "active": "v3",
+  "active": "v4",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -42,6 +42,23 @@
           "ETHUSD DAY_TRADING stops: STYLE_HOLDOUT_GATE: ETHUSD DAY_TRADING engine holdout -0.022R over 52 trades (needs >= +0.020R over >= 10)",
           "SOLUSD DAY_TRADING stops: STYLE_TRAIN_GATE: SOLUSD DAY_TRADING lost on the train window (-0.084R over 46 trades) before its holdout +0.413R",
           "XAGUSD DAY_TRADING stops: STYLE_HOLDOUT_GATE: XAGUSD DAY_TRADING engine holdout +0.134R over 36 trades (needs >= +0.020R over >= 50)"
+        ],
+        "loosen": [],
+        "exit_policy": [],
+        "source": "D:\\HM_V5.0\\HM_Algo_5.0\\reports\\staging\\mode_backtest_report.candidate.json"
+      },
+      "status": "ACTIVE"
+    },
+    "v4": {
+      "file": "v4.json",
+      "sha256": "4b757d2032abf591",
+      "parent": "v3",
+      "created": "2026-12-12T07:30:38Z",
+      "reason": "weekly revalidation 2026-06-10..2026-12-10 fp=2efad057f1db",
+      "author": "revalidate",
+      "validation": {
+        "tighten": [
+          "USDCAD SWING stops: STYLE_HOLDOUT_GATE: USDCAD SWING has no engine holdout evidence"
         ],
         "loosen": [],
         "exit_policy": [],
