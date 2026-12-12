@@ -91,9 +91,23 @@ Two audit bugs made the base rates look better than anything live can take:
 1. **Overnight holds.** `tools/audit_trade_quality.py` let every replayed trade run until stop or target, often for days.
    The live engine closes every engine position, crypto included, before the 17:00 New York rollover (`position_monitor`
    ROLLOVER_FLATTEN, since b6c9648). The audit now closes each trade at the last bar of its entry broker day by default
-   (`--hold-overnight` restores the old behaviour). The overnight version showed ETHUSD H1 +0.31R and BTC/ETH H4 +0.4R at
-   4-5R targets; with the flatten **0 of 256 H1/H4 cells clear the gate**. Closest: XAGUSD H4 and XAUUSD H1/H4 at 3-5R,
-   about 1.6 points above break-even where the gate needs 3.
+   (`--hold-overnight` restores the old behaviour). With the flatten **0 of 384 H1/M15/H4 cells clear the gate**. Closest:
+   gold and silver at 3-5R, about 1-1.6 points above break-even where the gate needs 3. These are biased upward: the audit
+   still takes entries the engine blocks in the 21-23 and 00-06 UTC blackouts, which have the most time before the rollover.
+
+   Is the flatten blocking a real edge? Re-measured on aligned candidates, held overnight, net of spread, slippage and swap
+   (day-clustered t; `scratch/gatefix/overnight_check.py`):
+
+   | Cell (4R target) | Held overnight | Closed at rollover | Why the overnight number is not an edge |
+   |---|---|---|---|
+   | ETHUSD H4 | +0.32R, t 3.0 | +0.01R | first half -0.38R, second +1.02R; all from SELLs (BUY -0.01R) |
+   | BTCUSD H4 | +0.21R, t 1.9 | +0.01R | first half -0.43R, second +0.86R; SELLs only |
+   | USDCAD H4 | +0.24R, t 2.3 | -0.03R | BUYs only (SELL -0.25R); second half +0.03R |
+   | USDCAD H1 | +0.25R, t 2.4 | -0.03R | BUYs only; second half +0.16R |
+   | XAUUSD H1 | +0.10R, t 1.7 | +0.06R | not significant |
+
+   The overnight gains are one-directional trends of this one year (the crypto sell-off, the USDCAD rise), which fail the
+   house rule of both halves positive. The rollover flatten is not costing a measured edge.
 2. **Stale bar indices.** Candidates carry a row number into the bars file the scan read; the 02:00 daily refresh rolls
    that 365-day window forward, so every candidate pointed at another day's bar (gold H1 showed -2.2R per trade).
    Candidates are now re-anchored on their bar timestamp.
@@ -101,4 +115,4 @@ Two audit bugs made the base rates look better than anything live can take:
 With the flatten, most FX H1 setups never reach stop or target within the day (EURUSD H1: 91% closed at the rollover,
 11 of 5,186 hit a 2.5R target). The engine's swing targets assume a multi-day hold that the rollover rule no longer allows.
 The 4-hour block was taken out of the live report while it was overnight-measured and is back with flattened numbers.
-M15 re-measured with the flatten: 0 of 128 cells clear the gate (best XAUUSD 5R and XAGUSD, about +1 point over break-even). The M5 re-run is pending.
+M15 re-measured with the flatten (0 of 128 pass). The M5 re-run is pending. The 11 Dec gold exit comparison and chandelier test read the candidate files by row number; the chandelier test is re-run on aligned data below.
