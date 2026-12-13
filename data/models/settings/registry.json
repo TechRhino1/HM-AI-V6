@@ -1,5 +1,5 @@
 {
-  "active": "v32",
+  "active": "v33",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -318,6 +318,16 @@
       "created": "2026-12-12T17:12:27Z",
       "reason": "persist gates.consistent_probability_gates, gates.practice_margin",
       "author": "operator: practice margin 0.0 on demo accounts (user choice 2026-12-12)",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v33": {
+      "file": "v33.json",
+      "sha256": "87e657ada765e720",
+      "parent": "v32",
+      "created": "2026-12-13T12:26:39Z",
+      "reason": "persist trading.engine_dispatch_styles, trading.engine_dispatch",
+      "author": "admin",
       "validation": {},
       "status": "ACTIVE"
     }
