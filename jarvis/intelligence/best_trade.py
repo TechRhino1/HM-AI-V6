@@ -23,6 +23,7 @@ MIN_HOLD_SEC = 900.0  # a setup flickers in and out between scans; keep it at le
 # Why a setup the engine liked was not sent, in plain words (gate name from the dispatch trace).
 PLAIN = {
     "STYLE_DISPATCH_OFF": "this trading style is set to watch only in your settings",
+    "SCALP_DEMO_ONLY": "scalps trade on a demo account only",
     "STRATEGY_PAPER_ONLY": "this strategy is set to watch only in your settings",
     "PENDING_ORDER_EXISTS": "an order for this symbol is already waiting",
     "HARD_SYMBOL_LIMIT": "this symbol already has its maximum trades",

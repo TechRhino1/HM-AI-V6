@@ -144,3 +144,28 @@ def test_engine_dispatch_styles_limits_which_legacy_styles_may_send(monkeypatch)
     rec.assert_called_once()
     assert rec.call_args[0][0]["blocked_by"] == "STYLE_DISPATCH_OFF"
     o.mt5_client.get_account_snapshot.assert_not_called()
+
+
+def test_scalps_are_sent_on_a_demo_account_only(monkeypatch):
+    """Operator choice 2026-12-13: with SCALP switched on, a live account still refuses it."""
+    from unittest.mock import MagicMock
+
+    from jarvis.forward_tests import modes
+    monkeypatch.setattr(SETTINGS.trading, "engine_dispatch_styles", ["SCALP"])
+    monkeypatch.setattr(SETTINGS.trading, "paper_only_strategies", ["STOP_HERE"])
+
+    def blocked_by(demo):
+        monkeypatch.setattr(modes, "is_demo", lambda: demo)
+        o = _orch()
+        o.trade_style, o.order_manager, o.state_manager, o.mt5_client = "SWING", MagicMock(), MagicMock(), MagicMock()
+        o.order_manager.cleanup_stale_pending_orders.return_value = []
+        cand = SimpleNamespace(symbol="EURUSD", trade_style="SCALP", bias="BUY", strategy="STOP_HERE",
+                               decision_obj=SimpleNamespace(decision="BUY", order_type="MARKET", dispatch_vetoes=[]),
+                               setup_grade="GRADE A", is_actionable=True, expected_value=1.0, risk_reward_ratio=2.0,
+                               to_radar_item=lambda: {})
+        with patch.object(JarvisOrchestrator, "scan_all_modes", return_value=(None, [cand], [])), \
+             patch("jarvis.observability.decision_journal.record_dispatch") as rec:
+            o._orchestration_loop_single_pass()
+        return rec.call_args[0][0]["blocked_by"]
+    assert blocked_by(False) == "SCALP_DEMO_ONLY"
+    assert blocked_by(True) == "STRATEGY_PAPER_ONLY"  # past the scalp guard; the next check stops this fixture

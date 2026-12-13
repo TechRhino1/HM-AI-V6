@@ -40,6 +40,7 @@
       "D1_SWING",
       "DAY_TRADING",
       "H4_SWING",
+      "SCALP",
       "SWING"
     ],
     "scalp_max_spread_to_stop": 0.08,

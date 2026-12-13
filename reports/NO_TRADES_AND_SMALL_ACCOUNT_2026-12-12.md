@@ -40,7 +40,7 @@
   - Next in reach: BTC scalps at about $180, ETH swing trades at about $190, gold scalps at about $240.
   - At $422, 44 of 64 fit (first version: 40).
   - Day and swing trades on indices, BTC and silver need about $435–2,500 (silver day trades $6,100).
-  - Ten of the 12 pairs that fit $90 are scalps, and `trading.engine_dispatch_styles` leaves SCALP out, so the engine watches scalps but does not send them.
+  - Ten of the 12 pairs that fit $90 are scalps, and scalp orders were off until 2026-12-13. The user then turned them on for demo; a live account still refuses them (`SCALP_DEMO_ONLY`).
 - **Why it needs so much.** On Standard, one 0.01 lot of gold is 1 oz ($1 per $1 move), so a $9–18 stop is 9–18% of $100. Trading $100 by hand "works" only by risking that much per trade.
 - **XM Micro / Ultra Low Micro.** XM's documents give a round lot of 1,000 units for FX, 1 oz for gold and 50 oz for silver, with a 0.01-lot minimum. That makes the minimum position about 100× smaller than Standard. A $100 account could then size every symbol at 0.5–1% risk.
   - Sizing already reads contract size, tick value and minimum volume live from MT5, so a Micro account needs no sizing change.

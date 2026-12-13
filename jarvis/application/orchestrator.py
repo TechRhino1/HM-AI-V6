@@ -3461,6 +3461,10 @@ class JarvisOrchestrator:
                     _trace.reject("STYLE_DISPATCH_OFF", f"{candidate.trade_style} not in trading.engine_dispatch_styles")
                     _dj.record_attempt(_trace)
                     continue
+                if str(candidate.trade_style or "").upper() == "SCALP" and not _calibration._demo():
+                    _trace.reject("SCALP_DEMO_ONLY", "operator choice 2026-12-13: scalp orders on a demo account only")
+                    _dj.record_attempt(_trace)
+                    continue
                 _strategy = getattr(candidate, "strategy", "")
                 _strategy = str(getattr(_strategy, "value", _strategy) or "").upper()
                 if _strategy in (getattr(SETTINGS.trading, "paper_only_strategies", None) or []):
