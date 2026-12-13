@@ -30,7 +30,7 @@ export interface PatternsOut { events?: PatternEvent[]; summary?: Record<string,
 export const LAYERS = [
   { key: "levels", label: "Levels" }, { key: "vp", label: "Volume profile" }, { key: "patterns", label: "Patterns" },
   { key: "signal", label: "Engine signal" }, { key: "positions", label: "Positions" },
-  { key: "history", label: "Past trades" }, { key: "forecast", label: "Forecast" },
+  { key: "history", label: "Past trades" }, { key: "forecast", label: "Expected range" },
   { key: "ema20", label: "EMA 20" }, { key: "ema50", label: "EMA 50" }, { key: "ema200", label: "EMA 200" }, { key: "vwap", label: "VWAP" },
 ] as const;
 export type LayerKey = (typeof LAYERS)[number]["key"];
@@ -133,8 +133,12 @@ export interface ForecastOut {
   band: { time: number; p10: number; p25: number; p50: number; p75: number; p90: number }[];
   zones: { price: number; role: "support" | "resistance"; hold_rate: number | null; n: number | null; label?: string | null; reach_chance: number }[];
   direction: { state: "up" | "down" | "mixed"; up_share: number | null; n: number; ci: [number, number]; lean: "up" | "down" | "none" } | null;
+  /** BTC and ETH only: both coins' H4 trend (jarvis/market/crypto_direction.py), so the two charts never tell different stories. */
+  crypto_trend?: { tf: string; call: Trend; pair: Record<string, Trend>; disagree: boolean; note: string } | null;
   note?: string; prov?: Prov;
 }
+type Trend = "up" | "down" | "mixed" | null;
+const CALL = { up: "▲ UP", down: "▼ DOWN", mixed: "NO CLEAR DIRECTION" };
 
 /** Measured behaviour over the next bars (range, next levels, direction lean). Read-only: nothing here reaches the engine. */
 export function useForecast(symbol: string, market: Market, interval: string, on: boolean) {
@@ -146,19 +150,38 @@ export function useForecast(symbol: string, market: Market, interval: string, on
 
 const TREND = { up: "an up-trend (price above a rising EMA 50)", down: "a down-trend (price below a falling EMA 50)", mixed: "a mixed trend (price and EMA 50 disagree)" };
 
+/** One direction, or none: UP / DOWN only where past moves from this trend state leaned that way in both halves of the sample. */
+export function DirectionLine({ f }: { f?: ForecastOut }) {
+  const ct = f?.crypto_trend;
+  if (ct) return (
+    <div className="direction-line" role="status">
+      <b className={ct.call === "up" || ct.call === "down" ? ct.call : ""}>{ct.call ? CALL[ct.call] : "NO DATA"}</b>
+      {Object.entries(ct.pair).map(([s, t]) => <Badge key={s} tone={t === "up" || t === "down" ? t : "flat"}>{s.slice(0, 3)} {t === "mixed" ? "no clear direction" : t ?? "no data"}</Badge>)}
+      {ct.disagree && <b className="warn" style={{ fontSize: 13 }}>BTC and ETH disagree: treat both as unclear.</b>}
+      <span className="faint">{ct.note}</span>
+    </div>
+  );
+  if (!f || f.status !== "ok" || !f.direction) return null;
+  const { lean, up_share, n } = f.direction;
+  const hit = isNum(up_share) ? pctOf(lean === "down" ? 1 - up_share : up_share) : null;
+  return (
+    <div className="direction-line" role="status">
+      <b className={lean === "none" ? "" : lean}>{lean === "up" ? "▲ UP" : lean === "down" ? "▼ DOWN" : "NO CLEAR DIRECTION"}</b>
+      <span className="faint">{lean === "none"
+        ? `Past moves from here went both ways (higher ${hit ?? "—"} of ${n} times).`
+        : `Right ${hit} of ${n} past times over the next ${f.horizon_bars} bars.`}</span>
+    </div>
+  );
+}
+
 export function ForecastStrip({ f, error, digits }: { f?: ForecastOut; error?: string | null; digits?: number }) {
   if (!f) return error ? <div className="chart-foot faint" style={{ fontSize: 12 }}>Forecast unavailable: {error}</div> : null;
   if (f.status !== "ok") return <div className="chart-foot faint" style={{ fontSize: 12 }}>Forecast unavailable: {f.status} ({f.bars_used} bars).</div>;
   const d = f.direction, end = f.band[f.band.length - 1], h = f.horizon_bars;
   return (
-    <div className="chart-foot">
-      <div className="row between" style={{ marginBottom: 4 }}>
-        <span className="row" style={{ gap: 8 }}>
-          <span className="faint" style={{ fontSize: 12 }}>Next {h} bars, from past behaviour</span>
-          <Badge tone={d?.lean === "up" ? "up" : d?.lean === "down" ? "down" : "flat"}>{d?.lean === "up" ? "Lean up" : d?.lean === "down" ? "Lean down" : "No reliable lean"}</Badge>
-        </span>
-        <ProvBadge prov={f.prov} loading={false} />
-      </div>
+    <details className="fold chart-foot">
+      <summary>How the direction and expected range are measured</summary>
+      <div className="row" style={{ justifyContent: "flex-end", marginBottom: 4 }}><ProvBadge prov={f.prov} loading={false} /></div>
       <ul className="read-list">
         {d && <li>Direction: in {TREND[d.state]}, {d.n
           ? `price was higher ${h} bars later in ${pctOf(d.up_share)} of ${d.n} past cases (95% interval ${pctOf(d.ci[0])} to ${pctOf(d.ci[1])})${d.lean === "none" ? ". Not clear enough to call a direction." : ", and both halves of the sample agree."}`
@@ -169,7 +192,7 @@ export function ForecastStrip({ f, error, digits }: { f?: ForecastOut; error?: s
         ))}
       </ul>
       {f.note && <div className="faint" style={{ fontSize: 12 }}>{f.bars_used} bars: {f.note}.</div>}
-    </div>
+    </details>
   );
 }
 

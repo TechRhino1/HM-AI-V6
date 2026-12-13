@@ -1,6 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { usePoll } from "../lib/hooks";
+import { useLocalStorage, usePoll } from "../lib/hooks";
 import type { AutoTuneState, RiskStatus, SymbolIntel, Telemetry } from "../lib/types";
 import type { Prov } from "../features/markets/logic";
 
@@ -31,6 +31,9 @@ interface Store {
   reloadSymbols: () => void;
   symbol: string;
   setSymbol: (s: string) => void;
+  /** Chart timeframe on the Trade page (an alert or a setup can switch it). */
+  tf: string;
+  setTf: (tf: string) => void;
   draft: TicketDraft | null;
   setDraft: (d: TicketDraft | null) => void;
   alerts: FiredAlert[];
@@ -119,6 +122,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         const a = JSON.parse((ev as MessageEvent).data) as FiredAlert;
         setLastAlert(a);
+        if (a.type.startsWith("best_trade")) refresh(); // the chart's dotted lines come with the full snapshot
         setFired((prev) => (prev.some((x) => x.id === a.id) ? prev : [a, ...prev]));
       } catch {
         /* malformed frame */
@@ -129,7 +133,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setLink((l) => (l === "live" ? "polling" : l));
     };
     return () => es.close();
-  }, []);
+  }, [refresh]);
 
   useEffect(() => {
     const on = () => !document.hidden && refresh();
@@ -161,6 +165,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSymbolState(s);
     try { localStorage.setItem("hm.symbol", s); } catch { /* storage blocked */ }
   }, []);
+  const [tf, setTf] = useLocalStorage<string>("hm.tf", "H1");
   const [draft, setDraft] = useState<TicketDraft | null>(null);
 
   const value = useMemo<Store>(() => ({
@@ -169,10 +174,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     symbols: symRes.data?.symbols || [], reloadSymbols: symRes.reload,
     autoTune: { mode: symRes.data?.auto_tune === "dynamic" ? "dynamic" : "off", last: symRes.data?.last_auto_tune ?? null,
       engineDispatch: symRes.data?.engine_dispatch !== false, routes: symRes.data?.strategy_routes ?? [] },
-    symbol, setSymbol, draft, setDraft,
+    symbol, setSymbol, tf, setTf, draft, setDraft,
     alerts: fired, unread: fired.filter((a) => !a.acked).length, lastAlert, reloadAlerts: firedRes.reload, markAcked,
     panel, setPanel, askAI, aiPrompt, clearAiPrompt, pageCtx, setPageCtx, alertDraft, setAlertDraft,
-  }), [alertDraft, telemetry, link, lastUpdate, refresh, riskRes.data, riskRes.reload, riskRes.error, symRes.error, symRes.data, symRes.reload, symbol, setSymbol, draft,
+  }), [alertDraft, telemetry, link, lastUpdate, refresh, riskRes.data, riskRes.reload, riskRes.error, symRes.error, symRes.data, symRes.reload, symbol, setSymbol, tf, setTf, draft,
     fired, lastAlert, firedRes.reload, markAcked, panel, askAI, aiPrompt, clearAiPrompt, pageCtx]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

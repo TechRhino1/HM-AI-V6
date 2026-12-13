@@ -85,6 +85,16 @@ def min_lot_risk_cap(equity: float, symbol: str = "", trade_style: str = "") -> 
     return usd, pct
 
 
+def min_lot_fit(equity: float, symbol: str, trade_style: str, stop_distance: float, min_lot: float,
+                usd_per_price: float) -> dict:
+    """What one broker-minimum lot risks at this stop, whether it fits the executor's ceiling, and the
+    smallest balance (to $5) that would fit it. The ceiling's % can step with the balance, so it is searched."""
+    risk = float(min_lot) * abs(float(stop_distance)) * float(usd_per_price)
+    fits = risk <= min_lot_risk_cap(equity, symbol, trade_style)[0] + 1e-9
+    needs = next((float(b) for b in range(10, 100000, 5) if min_lot_risk_cap(b, symbol, trade_style)[0] >= risk), None)
+    return {"risk_usd": round(risk, 2), "fits": fits, "needs_usd": needs}
+
+
 def min_lot_override_pct(symbol: str) -> float:
     """The operator's wider min-lot ceiling for `symbol` (risk.min_lot_override_symbols), else 0.
     Default ceiling: half the drawdown limit, so two stop-outs fit before the drawdown halt."""

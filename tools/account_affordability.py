@@ -22,7 +22,7 @@ if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
 from jarvis.data.broker_symbols import resolve_broker_symbol  # noqa: E402
-from jarvis.risk.account_tier import min_lot_risk_cap  # noqa: E402
+from jarvis.risk.account_tier import min_lot_fit  # noqa: E402
 
 SIGNAL_DIR = os.path.join(REPO, "data", "signals")
 STYLE_TF = (("SCALP", "M5"), ("DAY_TRADING", "M15"), ("SWING", "H1"), ("H4_SWING", "H4"))
@@ -38,14 +38,6 @@ def median_stop(symbol: str, tf: str) -> float:
     return float(np.median(np.abs(c["fill"] - c["sl"])))
 
 
-def needed_balance(risk_usd: float, symbol: str, style: str) -> float:
-    """Smallest balance whose min-lot ceiling covers ``risk_usd`` (the ceiling's % can step with balance)."""
-    for bal in np.arange(10.0, 100000.0, 5.0):
-        if min_lot_risk_cap(bal, symbol, style)[0] >= risk_usd:
-            return float(bal)
-    return float("inf")
-
-
 def table(mt5, balances):
     rows = []
     for sym in SYMBOLS:
@@ -58,11 +50,12 @@ def table(mt5, balances):
             stop = median_stop(sym, tf)
             if not np.isfinite(stop):
                 continue
-            risk = info.volume_min * stop * usd_per_price
+            fit = {b: min_lot_fit(b, sym, style, stop, info.volume_min, usd_per_price) for b in balances}
+            first = fit[balances[0]]
             row = {"symbol": sym, "broker": name, "style": style, "min_lot": info.volume_min,
-                   "risk_usd": round(risk, 2), "needs_usd": needed_balance(risk, sym, style)}
+                   "risk_usd": first["risk_usd"], "needs_usd": first["needs_usd"]}
             for b in balances:
-                row[f"fits_{b:g}"] = risk <= min_lot_risk_cap(b, sym, style)[0] + 1e-9
+                row[f"fits_{b:g}"] = fit[b]["fits"]
             rows.append(row)
     return pd.DataFrame(rows)
 

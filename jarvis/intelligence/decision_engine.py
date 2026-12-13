@@ -591,11 +591,6 @@ class DecisionEngine:
             or (is_bull_regime and not (htf_bias == "BEARISH" and (d1_anchor_bias == "BEARISH" and not is_intraday) and trend_score < 30.0))
             or mtf_score >= 25.0
         ):
-            # 0. Intermarket Crypto Lead-Lag Guard: Never buy ETH when ETH/BTC ratio is breaking down
-            eth_btc_trend = getattr(context, "crypto_lead_lag", {}).get("eth_btc_trend", "NEUTRAL") if hasattr(context, "crypto_lead_lag") else "NEUTRAL"
-            if is_crypto and "ETH" in sym_name and eth_btc_trend == "BEARISH":
-                return "HOLD"
-
             if bear_votes >= 3 and bear_votes > bull_votes and trend_score <= 0.0:
                 return "SELL"
 
@@ -1463,23 +1458,12 @@ class DecisionEngine:
                 pa_info = getattr(context, "candlestick_pattern", {}) or {}
                 has_pa = bool(pa_info.get("pattern_detected", False) and pa_info.get("bias") == tentative_bias)
 
-                # Intermarket Crypto Lead-Lag Guard (ETH/BTC relative strength):
-                eth_btc_trend = getattr(context, "crypto_lead_lag", {}).get("eth_btc_trend", "NEUTRAL") if hasattr(context, "crypto_lead_lag") else "NEUTRAL"
-                if "ETH" in sym_name and tentative_bias == "BUY" and eth_btc_trend == "BEARISH":
-                    # Strictly prohibit buying ETH when ETH/BTC is falling unless extreme reversal at deep discount
-                    if not (has_choch and has_sweep and st_zone == "DISCOUNT" and ai_score >= 85.0):
-                        crypto_macro_trend_valid = False
-
                 if tentative_bias == "BUY" and not (has_sweep or st_zone in ("DISCOUNT", "EQUILIBRIUM") or has_choch or is_breakout_expansion or has_pa or ts_val >= 30.0):
                     crypto_macro_trend_valid = False
                 elif tentative_bias == "SELL" and not (has_sweep or st_zone in ("PREMIUM", "EQUILIBRIUM") or has_choch or is_breakout_expansion or has_pa or ts_val <= -30.0):
                     crypto_macro_trend_valid = False
             elif tentative_bias == "BUY":
-                eth_btc_trend = getattr(context, "crypto_lead_lag", {}).get("eth_btc_trend", "NEUTRAL") if hasattr(context, "crypto_lead_lag") else "NEUTRAL"
-                if "ETH" in sym_name and eth_btc_trend == "BEARISH":
-                    if not (has_choch and has_sweep and st_zone == "DISCOUNT" and ai_score >= 85.0):
-                        crypto_macro_trend_valid = False
-                elif regime.primary_regime in (MarketRegime.STRONG_TREND_BEAR, MarketRegime.TREND_BEAR) or ts_val <= -15.0:
+                if regime.primary_regime in (MarketRegime.STRONG_TREND_BEAR, MarketRegime.TREND_BEAR) or ts_val <= -15.0:
                     has_reversal = bool(has_choch and has_sweep)
                     if not (has_reversal and ai_score >= 82.0 and calibrated_win_p >= 0.65):
                         crypto_macro_trend_valid = False

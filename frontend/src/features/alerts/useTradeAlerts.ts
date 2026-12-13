@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useStore } from "../../state/store";
 import { useFeedback } from "../../components/feedback";
 import { cleanSymbol, signedMoney } from "../../lib/format";
+import type { BestTrade } from "../../lib/types";
 
 export const NOTIFY_KEY = "hm.notify";
 
@@ -14,16 +15,19 @@ export const notificationsEnabled = () => {
 };
 
 /** Toasts (and optional desktop notifications) when positions open or close, the circuit breaker trips, or a market alert fires. */
-export function useTradeAlerts() {
-  const { telemetry, risk, lastAlert } = useStore();
+export function useTradeAlerts(go: (r: string) => void) {
+  const { telemetry, risk, lastAlert, setSymbol, setTf } = useStore();
   const { toast } = useFeedback();
   const prev = useRef<Map<number, { symbol: string; type: string; profit: number }> | null>(null);
   const prevCb = useRef<boolean | null>(null);
 
-  const notify = (title: string, body: string, tone: "up" | "down" | "info") => {
-    toast(tone, title, body);
+  const notify = (title: string, body: string, tone: "up" | "down" | "info", open?: () => void) => {
+    toast(tone, title, body, open && { label: "Show on chart", run: open });
     if (notificationsEnabled() && document.hidden) {
-      try { new Notification(title, { body, tag: title }); } catch { /* unsupported context */ }
+      try {
+        const n = new Notification(title, { body, tag: title });
+        if (open) n.onclick = () => { window.focus(); open(); n.close(); };
+      } catch { /* unsupported context */ }
     }
   };
 
@@ -48,7 +52,11 @@ export function useTradeAlerts() {
   }, [risk?.circuit_breaker_active]);
 
   useEffect(() => {
-    if (lastAlert) notify(`Alert · ${lastAlert.type.replace(/_/g, " ")}`, lastAlert.message, "info");
+    if (lastAlert?.type.startsWith("best_trade")) {
+      const b = lastAlert.value as BestTrade, what = lastAlert.type.slice("best_trade_".length);
+      notify(`Best trade ${what}: ${b.side} ${b.symbol} · ${b.timeframe}`, lastAlert.message, what === "opened" ? "up" : "info",
+        () => { setSymbol(b.symbol); setTf(b.timeframe); go("trade"); });
+    } else if (lastAlert) notify(`Alert · ${lastAlert.type.replace(/_/g, " ")}`, lastAlert.message, "info");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastAlert?.id]);
 }

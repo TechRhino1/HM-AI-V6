@@ -21,7 +21,7 @@ function baseOptions() {
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume?: number }
 export interface PriceLevel { price: number; label: string; tone: "up" | "down" | "accent" | "warn" | "flat"; dashed?: boolean }
 /** An extra line over the candles (a moving average, a forecast range). A label shows it on the price axis. */
-export interface ChartLine { id: string; tone: PriceLevel["tone"]; data: { time: number; value: number }[]; dashed?: boolean; label?: string }
+export interface ChartLine { id: string; tone: PriceLevel["tone"]; data: { time: number; value: number }[]; dashed?: boolean; dotted?: boolean; label?: string }
 
 const toneColor = (t: PriceLevel["tone"]) => css(t === "accent" ? "--accent" : t === "flat" ? "--text-3" : `--${t}`);
 const two = (n: number) => String(n).padStart(2, "0");
@@ -172,7 +172,7 @@ export function CandleChart({ candles, levels, markers, digits, tips, lines, res
         s = c.addLineSeries({ lineWidth: 1, priceLineVisible: false, crosshairMarkerVisible: false });
         extra.current.set(l.id, s);
       }
-      s.applyOptions({ color: toneColor(l.tone), lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, lastValueVisible: !!l.label, title: l.label || "",
+      s.applyOptions({ color: toneColor(l.tone), lineWidth: l.dotted ? 2 : 1, lineStyle: l.dotted ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid, lastValueVisible: !!l.label, title: l.label || "",
         ...(digits !== undefined ? { priceFormat: { type: "price" as const, precision: digits, minMove: 1 / 10 ** digits } } : {}) });
       s.setData(l.data.map((d) => ({ time: d.time as UTCTimestamp, value: d.value })));
     }

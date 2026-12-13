@@ -10,6 +10,7 @@ import threading
 import atexit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
+from dataclasses import replace
 from typing import Callable, Dict, List, Any, Optional, Tuple
 
 from jarvis.application.state_manager import GLOBAL_STATE
@@ -38,7 +39,6 @@ from jarvis.data.symbol_registry import is_crypto
 from jarvis.data.symbol_registry import resolve as _resolve_sym
 from jarvis.risk.circuit_breaker import CircuitBreaker
 from jarvis.risk.drawdown import DrawdownGuard
-from jarvis.risk.account_tier import get_max_lot_cap
 from jarvis.config.settings import verify_execution_mode, practice_floor, consistent_floor, SETTINGS
 from jarvis.config.paths import mode_scoped_db_path
 from jarvis.common.phases import PhaseDone
@@ -3090,10 +3090,7 @@ class JarvisOrchestrator:
         if not dry_run and auth_res.get("authorized") and decision.decision == "EXECUTE":
             decision.execution_authorized = True
             lots = auth_res.get("lots", 0.01)
-            # Unified lot cap based on account tier (§4)
-            if account:
-                _min_vol = float((sym_info or {}).get("volume_min", 0.01) or 0.01)
-                lots = min(lots, max(_min_vol, get_max_lot_cap(account.equity, canonical_sym)))
+            # The sizer's lots stand: it already applies the tier lot cap, and only to large contracts.
 
             # Claim in-process lock & reserve risk capacity BEFORE sending to MT5
             risk_dist = abs(decision.entry_price - decision.stop_loss)
@@ -3279,6 +3276,9 @@ class JarvisOrchestrator:
             except Exception as e:
                 logger.error(f"Arbiter evaluation error for {sym} ({style}): {e}", exc_info=True)
 
+        from jarvis.market.crypto_direction import block_disagreement
+        block_disagreement(candidates)
+
         # 2. Rank candidates by Utility score & select best actionable opportunity across styles
         best_opportunity, ranked_candidates = self.opportunity_arbiter.rank_and_select_best(candidates)
         return best_opportunity, ranked_candidates, raw_results
@@ -3351,6 +3351,46 @@ class JarvisOrchestrator:
         kept = {id(c) for c in keep}
         return [c for c in ranked if id(c) in kept]
 
+    def _would_send(self, c: Any) -> bool:
+        """Whether the dispatch loop would send on this setup: exec-ready, no promotion hole, no dispatch veto."""
+        d = c.decision_obj
+        action = getattr(d, "decision", "") if d else ""
+        if not _is_exec_ready(c, action, _unsoftened_failure_count(d)) or getattr(d, "dispatch_vetoes", None) != []:
+            return False
+        return not (SETTINGS.gates.promotion_hole_mode == "enforce" and _promotion_hole(d, action, practice_floor(
+            self.mode, c.risk_reward_ratio, max(_CONFIDENCE_FLOOR, float(getattr(d, "min_confidence", 0.0) or 0.0)))))
+
+    def _find_best_trades(self, ranked: List[Any]) -> List[Any]:
+        """The setups to announce, read before dispatch changes their decisions. One that only the balance
+        rules out counts too: the alert then says what balance it needs."""
+        out = []
+        for c in ranked or []:
+            try:
+                sized = getattr(c.decision_obj, "size_blocked", False) is True
+                if self._would_send(replace(c, is_actionable=True) if sized else c):
+                    out.append(c)
+            except Exception as exc:  # noqa: BLE001 - alerts never reach the trading path
+                logger.debug("best trade skipped %s: %s", getattr(c, "symbol", "?"), exc)
+        return out
+
+    def _announce_best_trades(self, found: List[Any], sent: Dict[int, Tuple[Dict[str, Any], float]]) -> None:
+        """Alert once per best trade and publish them for the chart. `sent`: id(candidate) -> (broker result, lots)."""
+        from jarvis.intelligence.best_trade import BestTrades, announce, setup_row
+        try:
+            account = self.state_manager.account
+            equity = float(getattr(account, "equity", 0.0) or 0.0)
+            if equity <= 0:
+                return
+            rows = [setup_row(c, equity, self.mt5_client.get_symbol_trading_spec(c.symbol),
+                              getattr(c.decision_obj, "gate_trace", None), *sent.get(id(c), (None, None))) for c in found]
+            book = self.__dict__.setdefault("_best_trades", BestTrades())
+            live, events = book.update(rows)
+            self.state_manager.update_best_trades(live)
+            for event, row in events:
+                announce(event, row)
+        except Exception as exc:  # noqa: BLE001 - alerts never reach the trading path
+            logger.warning("best-trade pass failed: %s", exc)
+
     def _journal_paper(self, ranked: List[Any]) -> None:
         """The paper record: every setup the dispatch loop would send on (exec-ready, no promotion hole,
         no dispatch veto), whether or not its style or symbol x style cell may trade. Scored daily on
@@ -3359,14 +3399,9 @@ class JarvisOrchestrator:
         from jarvis.observability import decision_journal as _dj
         for c in ranked or []:
             try:
+                if not self._would_send(c):
+                    continue
                 d = c.decision_obj
-                action = getattr(d, "decision", "") if d else ""
-                if not _is_exec_ready(c, action, _unsoftened_failure_count(d)) or getattr(d, "dispatch_vetoes", None) != []:
-                    continue
-                if SETTINGS.gates.promotion_hole_mode == "enforce" and _promotion_hole(d, action, practice_floor(
-                        self.mode, c.risk_reward_ratio,
-                        max(_CONFIDENCE_FLOOR, float(getattr(d, "min_confidence", 0.0) or 0.0)))):
-                    continue
                 from jarvis.market.news import minutes_since_high_impact
                 _regime = getattr(getattr(d, "regime", None), "primary_regime", None)
                 _dj.record_paper(c, cal_refuse=_calibration.shadow_refuses(c.symbol, c.trade_style),
@@ -3397,8 +3432,11 @@ class JarvisOrchestrator:
                 f"WinP={best_opportunity.win_prob:.0f}% | EV={best_opportunity.expected_value:.2f}R | Confluence={best_opportunity.confluence_score:.1f}"
             )
 
+        best_found: List[Any] = []
+        sent: Dict[int, Tuple[Dict[str, Any], float]] = {}
         if not dry_run:
             self._journal_paper(ranked_candidates)
+            best_found = self._find_best_trades(ranked_candidates)
         dispatch_candidates = ranked_candidates
         if (self.trade_style or "").upper() == "AUTO" and ranked_candidates:
             dispatch_candidates = self._apply_auto_style(ranked_candidates)
@@ -3741,6 +3779,7 @@ class JarvisOrchestrator:
                             )
                         logger.info(f"🚀 Autonomous Multi-Style Execution dispatched for {candidate.symbol} ({candidate.trade_style})")
                         exec_res = self.execution_engine.execute_decision(decision, lots)
+                        sent[id(candidate)] = (exec_res or {}, lots)
                         if (exec_res or {}).get("status") not in _dj.SENT_STATUSES and _trace.blocked_by() is None:
                             _trace.reject("EXECUTION_ENGINE", str((exec_res or {}).get("reason") or (exec_res or {}).get("status")))
                         _dj.record_attempt(_trace, **{
@@ -3782,6 +3821,9 @@ class JarvisOrchestrator:
                     if _trace.blocked_by() is None:
                         _trace.reject("RISK_ENGINE", "; ".join(map(str, reasons_disp)) if isinstance(reasons_disp, list) else str(reasons_disp))
                     _dj.record_attempt(_trace)
+
+        if not dry_run:
+            self._announce_best_trades(best_found, sent)
 
         # Liveness: the watchdog's loop-stall check reads this (it was set once at boot).
         self._last_heartbeat = time.time()

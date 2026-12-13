@@ -1,0 +1,100 @@
+{
+ "chosen": "own_4h",
+ "main": {
+  "days": 700,
+  "net_day": -13.06,
+  "t": -1.35,
+  "all": {
+   "n": 1664,
+   "gross": 0.17,
+   "net": -10.99,
+   "win": 0.421
+  },
+  "BTCUSD": {
+   "n": 833,
+   "gross": -2.89,
+   "net": -6.51,
+   "win": 0.437
+  },
+  "ETHUSD": {
+   "n": 831,
+   "gross": 3.22,
+   "net": -15.47,
+   "win": 0.406
+  },
+  "long": {
+   "n": 787,
+   "gross": -0.05,
+   "net": -11.0,
+   "win": 0.431
+  },
+  "short": {
+   "n": 877,
+   "gross": 0.35,
+   "net": -10.97,
+   "win": 0.413
+  },
+  "weekend": {
+   "n": 446,
+   "gross": 4.93,
+   "net": -6.3,
+   "win": 0.435
+  }
+ },
+ "judge": {
+  "gates": {
+   "1_net_t2": false,
+   "2_both_halves": false,
+   "3_beats_long": false,
+   "4_shorts": false,
+   "5_each_coin": false
+  },
+  "verdict": "FAIL",
+  "hold_net_day": -11.11,
+  "halves": {
+   "2025": -27.56,
+   "2026": 2.74
+  }
+ },
+ "overnight": {
+  "days": 280,
+  "net_day": -15.02,
+  "t": -0.72,
+  "all": {
+   "n": 479,
+   "gross": 2.06,
+   "net": -17.56,
+   "win": 0.215
+  },
+  "BTCUSD": {
+   "n": 237,
+   "gross": -10.11,
+   "net": -22.32,
+   "win": 0.241
+  },
+  "ETHUSD": {
+   "n": 242,
+   "gross": 13.98,
+   "net": -12.89,
+   "win": 0.19
+  },
+  "long": {
+   "n": 244,
+   "gross": -0.41,
+   "net": -20.8,
+   "win": 0.209
+  },
+  "short": {
+   "n": 235,
+   "gross": 4.63,
+   "net": -14.19,
+   "win": 0.221
+  },
+  "weekend": {
+   "n": 88,
+   "gross": 14.53,
+   "net": -4.51,
+   "win": 0.227
+  }
+ }
+}

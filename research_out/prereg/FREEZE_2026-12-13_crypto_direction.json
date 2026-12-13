@@ -1,0 +1,10 @@
+{
+ "frozen_utc": "2026-12-13T12:07:04.480019+00:00",
+ "chosen": "own_4h",
+ "sha256": {
+  "crypto_direction.py": "e153b96c66149dbffcdf6959c9523f02ffa9131518a792fe5a202d65e250d296",
+  "CRYPTO_DIRECTION_PREREG_2026-12-13.md": "a00a4f98dc2ccdfe01bd13fed64ccb06dfaf09df992436a81950691dd510b254",
+  "BTCUSD_M5_5475d.parquet": "477ab445a8e56bf00430645d69b945ce00785ef0c37ffdf7375be8f0b4d372f0",
+  "ETHUSD_M5_5475d.parquet": "43a3cc472ec8df7c763f5d695e6feade3c5c61bc0a97df754eb909af7e22928a"
+ }
+}

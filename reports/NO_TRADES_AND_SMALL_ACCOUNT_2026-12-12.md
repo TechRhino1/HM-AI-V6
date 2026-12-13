@@ -36,10 +36,11 @@
 ## 4. What $100 can trade
 `python -m tools.account_affordability --balance 100 --balance 422` prices one broker-minimum lot at the median stop with live MT5 specs, and compares it with the executor's ceiling (2.5% of balance; gold 3.5–5%).
 - **This XM Standard account:**
-  - $100 fits **0 of 64** symbol/style pairs.
-  - The cheapest need about $180: USDCAD, gold scalps, ETH.
-  - At $422, 40 of 64 fit.
-  - Indices, BTC and silver need $500–2,500.
+  - **Corrected 2026-12-13:** $90 fits **12 of 64** symbol/style pairs: scalps on seven FX pairs, ETH, SOL and UK100, and day trades on ETH and SOL. The first version said $100 fits 0 of 64; it used swing-sized stops for scalps.
+  - Next in reach: BTC scalps at about $180, ETH swing trades at about $190, gold scalps at about $240.
+  - At $422, 44 of 64 fit (first version: 40).
+  - Day and swing trades on indices, BTC and silver need about $435–2,500 (silver day trades $6,100).
+  - Ten of the 12 pairs that fit $90 are scalps, and `trading.engine_dispatch_styles` leaves SCALP out, so the engine watches scalps but does not send them.
 - **Why it needs so much.** On Standard, one 0.01 lot of gold is 1 oz ($1 per $1 move), so a $9–18 stop is 9–18% of $100. Trading $100 by hand "works" only by risking that much per trade.
 - **XM Micro / Ultra Low Micro.** XM's documents give a round lot of 1,000 units for FX, 1 oz for gold and 50 oz for silver, with a 0.01-lot minimum. That makes the minimum position about 100× smaller than Standard. A $100 account could then size every symbol at 0.5–1% risk.
   - Sizing already reads contract size, tick value and minimum volume live from MT5, so a Micro account needs no sizing change.

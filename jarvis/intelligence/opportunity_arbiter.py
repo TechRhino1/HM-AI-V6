@@ -783,19 +783,22 @@ class UniversalOpportunityArbiter:
         )
 
         # Nano account risk ceiling sanity check ($50 - $250 equity)
-        from jarvis.risk.account_tier import is_nano_account, get_nano_risk_cap
-        from jarvis.data.symbol_registry import get_dollar_risk_per_price_unit
+        from jarvis.risk.account_tier import is_nano_account, min_lot_risk_cap
+        from jarvis.data.symbol_registry import LIVE_SPECS, get_dollar_risk_per_price_unit, resolve as _resolve
         acct_bal = float(getattr(decision_obj, "account_balance", 0.0) or (getattr(context, "account_equity", 0.0) if context else 0.0) or 0.0)
         if is_actionable and acct_bal > 0 and is_nano_account(acct_bal):
-            max_risk_usd, _ = get_nano_risk_cap(acct_bal, symbol)
+            # The executor's own ceiling and the broker's own minimum (ETH 0.02, SOL 0.05, indices 0.1).
+            max_risk_usd, _ = min_lot_risk_cap(acct_bal, symbol, style_norm)
+            min_lot = float((LIVE_SPECS.get(_resolve(symbol).canonical) or {}).get("volume_min") or 0.01)
             mpu = float(get_dollar_risk_per_price_unit(symbol) or 0.0)
-            planned_risk_usd = abs(entry_price - stop_loss) * mpu * 0.01  # minimum 0.01 lot
+            planned_risk_usd = abs(entry_price - stop_loss) * mpu * min_lot
             if planned_risk_usd > max_risk_usd + 1e-9:
                 is_actionable = False
+                decision_obj.size_blocked = True  # otherwise tradable: the best-trade alert says what balance it needs
                 risk_factors.append(f"Exceeds nano account risk ceiling (${planned_risk_usd:.2f} > ${max_risk_usd:.2f})")
                 logger.info(
                     f"🛡️ Arbiter: Disqualifying {symbol} setup for nano account (${acct_bal:.1f}): "
-                    f"0.01 lot planned risk ${planned_risk_usd:.2f} exceeds nano ceiling ${max_risk_usd:.2f}"
+                    f"{min_lot:g} lot planned risk ${planned_risk_usd:.2f} exceeds nano ceiling ${max_risk_usd:.2f}"
                 )
 
         # Dynamic Market Conduction & High-Profit Priority Analysis

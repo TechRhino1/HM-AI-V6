@@ -97,6 +97,7 @@ class StateManager:
         self.market_contexts: Dict[str, MarketContext] = {}
         self.latest_decisions: Dict[str, DecisionObject] = {}
         self.radar_opportunities: List[Dict[str, Any]] = []
+        self.best_trades: List[Dict[str, Any]] = []  # setups the engine would send, for the chart (best_trade.py)
         self.llm_governor_state: Dict[str, Any] = {}
         self.services_health: Dict[str, str] = {
             "MT5": "DISCONNECTED",
@@ -248,6 +249,12 @@ class StateManager:
             self.radar_opportunities = opportunities
             self._bump_version()
 
+    def update_best_trades(self, rows: List[Dict[str, Any]]):
+        with self._rw_lock:
+            if rows != self.best_trades:
+                self.best_trades = rows
+                self._bump_version()
+
     def update_service_health(self, service: str, status: str):
         with self._rw_lock:
             self.services_health[service] = status
@@ -322,6 +329,7 @@ class StateManager:
                 "positions": pos_list,
                 "services": dict(self.services_health),
                 "radar_opportunities": list(self.radar_opportunities),
+                "best_trades": list(self.best_trades),
                 "latest_decisions": dec_dict,
                 "llm_governor": dict(self.llm_governor_state),
                 "recent_logs": list(self.logs[-50:]),

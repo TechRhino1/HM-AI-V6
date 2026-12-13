@@ -25,6 +25,12 @@ export interface Opportunity {
   setup_grade?: string; is_actionable?: boolean;
 }
 
+/** A setup the engine would send (jarvis/intelligence/best_trade.py): drawn dotted on the chart, announced once. */
+export interface BestTrade {
+  symbol: string; style: string; timeframe: string; side: "BUY" | "SELL"; entry: number; stop: number; target: number; rr: number;
+  lots: number; risk_usd: number; needs_usd: number | null; status: "opened" | "too_small" | "waiting"; note: string; found_at: number;
+}
+
 export interface MarketStatus {
   is_open: boolean; status: string; status_text?: string; next_event?: string; countdown_formatted?: string;
   countdown_seconds?: number; market_type?: string; current_session?: string;
@@ -33,7 +39,7 @@ export interface MarketStatus {
 export interface Telemetry {
   execution_mode: string; trade_style: string; safe_mode: boolean; is_running: boolean;
   account: Account | null; positions: Position[]; positions_count: number;
-  services: Record<string, string>; radar_opportunities: Opportunity[];
+  services: Record<string, string>; radar_opportunities: Opportunity[]; best_trades?: BestTrade[];
   latest_decisions: Record<string, any>; market_statuses: Record<string, MarketStatus>;
   timestamp?: string;
 }

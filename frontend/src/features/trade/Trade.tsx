@@ -19,10 +19,13 @@ export default function Trade({ go }: { sub: string; go: (r: string) => void }) 
       <div className="watch"><Watchlist /></div>
       <div className="stack" style={{ gap: 18, minWidth: 0 }}>
         <ChartPanel quote={quote} />
-        <div className="trade-engine">
-          <EngineView go={go} />
-          <SignalPanel />
-        </div>
+        <details className="fold card">
+          <summary>Engine details: plan, checks and risks</summary>
+          <div className="trade-engine">
+            <EngineView go={go} />
+            <SignalPanel />
+          </div>
+        </details>
       </div>
       <OrderTicket quote={quote} />
     </div>

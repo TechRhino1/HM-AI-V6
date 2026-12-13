@@ -6,23 +6,25 @@ import { cleanSymbol, price, signedMoney, tone } from "../../lib/format";
 import type { ClosedTrade, PendingOrder } from "../../lib/types";
 import { CandleChart, Candle, ChartLine, PriceLevel } from "../../components/Chart";
 import { Badge, Card, ErrorNote, Seg } from "../../components/ui";
-import { ChartRead, DEFAULT_LAYERS, ForecastStrip, LayerBar, Layers, LevelList, useChartIntel, useForecast } from "../../components/ChartIntel";
+import { ChartRead, DEFAULT_LAYERS, DirectionLine, ForecastStrip, LayerBar, Layers, LevelList, useChartIntel, useForecast } from "../../components/ChartIntel";
 import { useSignal } from "./SignalPanel";
-import { bandLines, emaLine, mergeTick, Quote, TF_SEC, tradeOverlays } from "./chartModel";
+import { BestSetups } from "./BestSetups";
+import { bandLines, bestTradeLines, emaLine, mergeTick, Quote, TF_SEC, tradeOverlays } from "./chartModel";
 
 const TFS = ["M1", "M5", "M15", "H1", "H4", "D1"] as const;
 const MTF = ["D1", "H4", "H1", "M15", "M5"];
 const NONE: Candle[] = [];
+/** First view: price, direction, the best setup and your trades. Everything else is one click away under Layers. */
+const SIMPLE: Layers = { ...DEFAULT_LAYERS, levels: false, patterns: false, history: false };
 
 /** Candles moved by the broker's live tick, plus real overlays only: measured levels, patterns, the engine's plan,
  *  your open, pending and closed trades, moving averages and the measured forecast. */
 export function ChartPanel({ quote }: { quote?: Quote }) {
-  const { symbol, symbols, telemetry, setDraft } = useStore();
-  const [savedTf, setTf] = useLocalStorage<string>("hm.tf", "H1");
+  const { symbol, symbols, telemetry, setDraft, tf: savedTf, setTf } = useStore();
   const tf = (TFS as readonly string[]).includes(savedTf) ? savedTf : "H1";
   const sec = TF_SEC[tf];
-  const [saved, setLayers] = useLocalStorage<Layers>("hm.chart.layers", DEFAULT_LAYERS);
-  const layers = useMemo<Layers>(() => ({ ...DEFAULT_LAYERS, ...saved }), [saved]); // choices saved before the newer layers existed
+  const [saved, setLayers] = useLocalStorage<Layers>("hm.chart.simple", SIMPLE);
+  const layers = useMemo<Layers>(() => ({ ...SIMPLE, ...saved }), [saved]); // choices saved before the newer layers existed
   const [full, setFull] = useState(false);
   const [pick, setPick] = useState<"sl" | "tp" | null>(null);
   const res = usePoll<{ candles: Candle[]; symbol?: string; timeframe?: string }>(`/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${tf}&bars=500`, sec <= 300 ? 5000 : 20000);
@@ -70,20 +72,23 @@ export function ChartPanel({ quote }: { quote?: Quote }) {
     since: Date.now() / 1000 - 30 * 86400,
   }), [symbol, times, spec?.digits, perLot, mine, pending, closed, layers.positions, layers.history]);
 
+  const best = telemetry?.best_trades?.find((b) => b.symbol === symbol);
+  const bestKey = best && JSON.stringify(best);
+  const bestDraw = useMemo(() => bestTradeLines(layers.signal ? best : undefined, times, sec), [bestKey, layers.signal, times, sec]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const levels = useMemo<PriceLevel[]>(() => {
     const out: PriceLevel[] = [...intel.lines, ...trades.levels];
-    if (layers.signal && eng && isFinite(eng.entry) && eng.entry > 0) {
+    // The engine's plan only when it has no best trade here: two sets of entry lines read as two predictions.
+    if (layers.signal && !best && eng && isFinite(eng.entry) && eng.entry > 0) {
       out.push({ price: eng.entry, label: `Engine ${eng.side} entry`, tone: "flat", dashed: true });
       out.push({ price: eng.stop_loss, label: "Engine SL", tone: "down", dashed: true });
       out.push({ price: eng.take_profit, label: "Engine TP", tone: "up", dashed: true });
     }
-    // With the Levels layer on, the forecast's two zones are already among its lines.
-    if (!layers.levels) for (const z of fc.f?.zones || []) out.push({ price: z.price, label: `Next ${z.role}`, tone: z.role === "resistance" ? "down" : "up", dashed: true });
     return out;
-  }, [intel.lines, trades.levels, eng, layers.signal, layers.levels, fc.f]);
+  }, [intel.lines, trades.levels, eng, best, layers.signal]);
 
   const markers = useMemo<SeriesMarker<Time>[]>(
-    () => [...trades.markers, ...intel.markers].sort((a, b) => (a.time as number) - (b.time as number)), [trades.markers, intel.markers]);
+    () => [...trades.markers, ...intel.markers, ...bestDraw.markers].sort((a, b) => (a.time as number) - (b.time as number)), [trades.markers, intel.markers, bestDraw]);
 
   const tips = useMemo(() => {
     const m = new Map(intel.tips);
@@ -97,8 +102,8 @@ export function ChartPanel({ quote }: { quote?: Quote }) {
     if (layers.ema50) out.push({ id: "ema50", tone: "warn", label: "EMA 50", data: emaLine(candles, 50) });
     if (layers.ema200) out.push({ id: "ema200", tone: "flat", label: "EMA 200", data: emaLine(candles, 200) });
     if (fc.f?.status === "ok") out.push(...bandLines(fc.f.band, fc.f.last_close));
-    return out;
-  }, [candles, layers.ema20, layers.ema50, layers.ema200, fc.f]);
+    return [...out, ...bestDraw.lines];
+  }, [candles, layers.ema20, layers.ema50, layers.ema200, fc.f, bestDraw]);
 
   const onPick = pick ? (p: number) => {
     const v = Number(p.toFixed(spec?.digits ?? 5));
@@ -117,6 +122,7 @@ export function ChartPanel({ quote }: { quote?: Quote }) {
   );
   return (
     <>
+    <BestSetups />
     <Card className={full ? "chart-card full" : "chart-card"}
       title={<span className="row" style={{ gap: 10 }}>{symbol}
         <span className="mono" style={{ fontWeight: 500 }}>{last ? price(last.close, spec?.digits) : ""}</span>
@@ -130,23 +136,30 @@ export function ChartPanel({ quote }: { quote?: Quote }) {
       actions={<Seg value={tf} onChange={setTf} options={TFS.map((t) => ({ value: t, label: t }))} />}
       flush>
       <div className="chart-strip">
-        <LayerBar layers={layers} setLayers={setLayers} />
+        <DirectionLine f={fc.f} />
+        {best && best.timeframe !== tf && (
+          <button type="button" className="btn sm" onClick={() => setTf(best.timeframe)}>{best.side} found on {best.timeframe} · Open</button>
+        )}
         <div className="row wrap layer-bar" role="group" aria-label="Chart tools">
           {tool("sl", "Set stop")}
           {tool("tp", "Set target")}
           <button type="button" className={`chip ${full ? "on" : ""}`} aria-pressed={full} title={full ? "Esc also leaves full screen" : "Chart over the whole window"}
             onClick={() => setFull(!full)}>{full ? "Exit full screen" : "Full screen"}</button>
         </div>
-        {eng && (
-          <div className="row wrap" style={{ gap: 6 }}>
+        <details className="fold" style={{ flexBasis: "100%" }}>
+          <summary>Layers and trend details</summary>
+          <div className="stack" style={{ gap: 8, paddingTop: 6 }}>
+          <LayerBar layers={layers} setLayers={setLayers} />
+          {eng && <div className="row wrap" style={{ gap: 6 }}>
             {eng.regime && <Badge tone="accent">{String(eng.regime).replace(/_/g, " ").toLowerCase()}{eng.regime_confidence != null ? ` · ${Math.round(eng.regime_confidence * 100)}%` : ""}</Badge>}
             {MTF.filter((k) => eng.mtf?.[k]).map((k) => {
               const v = String(eng.mtf[k]).toUpperCase();
               return <span key={k} className={`badge ${v.includes("BULL") ? "up" : v.includes("BEAR") ? "down" : ""}`} title={`${k}: ${v}`}>{k} {v.includes("BULL") ? "▲" : v.includes("BEAR") ? "▼" : "•"}</span>;
             })}
             {layers.signal && eng.gate_chips.slice(0, 2).map((c) => <span key={c} className="badge down" title={c}>{c}</span>)}
+          </div>}
           </div>
-        )}
+        </details>
       </div>
       {pick && <div className="chart-hint" role="status">Click the chart at the {pick === "sl" ? "stop" : "target"} price. It only fills the order ticket; nothing is sent. Esc cancels.</div>}
       <ErrorNote error={res.error && !candles.length ? `Chart data unavailable: ${res.error}` : !res.error && res.data && !candles.length && base === res.data.candles ? `Chart data unavailable: ${barsProv?.note || "the broker returned no bars"}` : null} onRetry={res.reload} />

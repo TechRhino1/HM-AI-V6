@@ -86,6 +86,14 @@ def _hermetic_news_disk_cache(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_alert_rows(monkeypatch):
+    """The engine raises best-trade alerts itself: a test that drives the dispatch loop must not add rows to the
+    operator's alert history (data/markets.db). Tests of the alert call the module's own function."""
+    import jarvis.intelligence.best_trade as best_trade
+    monkeypatch.setattr(best_trade, "announce", lambda event, row: None)
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_trade_journal(monkeypatch):
     """Keep tests out of the real trade journal.
 

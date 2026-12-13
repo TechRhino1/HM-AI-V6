@@ -692,7 +692,9 @@ def forecast(symbol: str, market: str, interval: str) -> Dict[str, Any]:
         src = get_bars(sym, market, interval)
         sec = FX_INTERVALS[interval] if market == "FX" else YAHOO_INTERVALS[interval][2]
         out = forecast_from(src["bars"], levels(sym, market, interval).get("zones") or [], sec)
-        return {"symbol": sym, "market": market, "interval": interval, **out, "note": FORECAST_NOTE, "prov": src["prov"]}
+        from jarvis.market import crypto_direction
+        pair = crypto_direction.view(sym, lambda s: [x["close"] for x in get_bars(s, "FX", crypto_direction.TF)["bars"]]) if market == "FX" else None
+        return {"symbol": sym, "market": market, "interval": interval, **out, "crypto_trend": pair, "note": FORECAST_NOTE, "prov": src["prov"]}
     return _cached(("forecast", sym, market, interval), ttl_for(interval), build)
 
 

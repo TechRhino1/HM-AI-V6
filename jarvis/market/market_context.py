@@ -472,6 +472,11 @@ class MarketContextEngine:
 
         # 9. Institutional Candlestick & Price Action Analysis
         candlestick_pattern = self.candlestick_engine.analyze(df_primary, symbol)
+        from jarvis.data.symbol_registry import is_crypto
+        if is_crypto(symbol):
+            # Information only on crypto: 8,900 pattern readings before 2025 had no edge (t 0.44 BTC, -0.69 ETH;
+            # reports/CRYPTO_DIRECTION_RESULT_2026-12-13.md). Every entry check reads pattern_detected.
+            candlestick_pattern = {**candlestick_pattern, "pattern_detected": False}
 
         # 10. Context Quality Score
         quality = 0.0

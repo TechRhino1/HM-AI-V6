@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { appendFrom, bandLines, emaLine, mergeTick, snapToBar, tradeOverlays } from "./chartModel";
-import type { ClosedTrade, PendingOrder, Position } from "../../lib/types";
+import { appendFrom, bandLines, bestTradeLines, emaLine, mergeTick, setupRows, snapToBar, tradeOverlays } from "./chartModel";
+import type { BestTrade, ClosedTrade, Opportunity, PendingOrder, Position } from "../../lib/types";
 
 const bar = (time: number, close: number, o = close, h = Math.max(o, close), l = Math.min(o, close)) => ({ time, open: o, high: h, low: l, close });
 const M1 = [bar(600, 10), bar(660, 11), bar(720, 12)];
@@ -63,12 +63,37 @@ describe("bandLines", () => {
   it("starts every line at the last close, one bar before the band", () => {
     const band = [1, 2, 3].map((k) => ({ time: 720 + 60 * k, p10: 12 - k, p25: 12 - k / 2, p50: 12, p75: 12 + k / 2, p90: 12 + k }));
     const lines = bandLines(band, 12);
-    expect(lines.map((l) => l.id)).toEqual(["fc-p90", "fc-p75", "fc-p25", "fc-p10"]);
+    expect(lines.map((l) => l.id)).toEqual(["fc-p90", "fc-p10"]);
     expect(lines[0].data[0]).toEqual({ time: 720, value: 12 });
     expect(lines[0].data[3]).toEqual({ time: 900, value: 15 });
     expect(lines[0].dashed).toBe(true);
     expect(bandLines([], 12)).toEqual([]);
     expect(bandLines(band, undefined)).toEqual([]);
+  });
+});
+
+const BEST: BestTrade = { symbol: "ETHUSD", style: "DAY_TRADING", timeframe: "M15", side: "BUY", entry: 1470, stop: 1440, target: 1530, rr: 2,
+  lots: 0.02, risk_usd: 0.6, needs_usd: null, status: "waiting", note: "high-impact news is close", found_at: 1000 };
+
+describe("bestTradeLines", () => {
+  it("draws dotted entry, stop and target from the bar it was found on, naming the timeframe", () => {
+    const { lines, markers } = bestTradeLines(BEST, [0, 900, 1800], 900);
+    expect(lines.map((l) => [l.label, l.dotted, l.data[0].value])).toEqual([["BUY entry · M15", true, 1470], ["Stop · M15", true, 1440], ["Target · M15", true, 1530]]);
+    expect(lines[0].data.map((d) => d.time)).toEqual([900, 1800 + 12 * 900]);
+    expect(markers[0]).toMatchObject({ time: 900, position: "belowBar", text: "BUY found · M15" });
+  });
+  it("draws nothing without a best trade or bars", () => {
+    expect(bestTradeLines(undefined, [0, 900], 900).lines).toEqual([]);
+    expect(bestTradeLines(BEST, [], 900).lines).toEqual([]);
+  });
+});
+
+describe("setupRows", () => {
+  const near = (symbol: string, bias: string) => ({ symbol, bias, trade_style: "DAY_TRADING", failing_reasons: ["Honest Base Rate + 5%"] }) as unknown as Opportunity;
+  it("puts open and best trades first, then near misses with one plain reason, three at most", () => {
+    const rows = setupRows([BEST, { ...BEST, symbol: "EURUSD", status: "opened" }], [near("ETHUSD", "SELL"), near("XAUUSD", "HOLD"), near("BTCUSD", "SELL"), near("GBPUSD", "BUY")]);
+    expect(rows.map((r) => [r.symbol, r.timeframe, r.state, r.best])).toEqual([["EURUSD", "M15", "Trading", true], ["ETHUSD", "M15", "Waiting", true], ["BTCUSD", "M15", "Waiting", false]]);
+    expect(rows[2].note).toBe("win chance too low");
   });
 });
 

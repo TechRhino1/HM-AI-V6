@@ -50,7 +50,7 @@ export default function App() {
   const [user, setUser] = useState<{ username: string; role: string; full_name?: string } | null>(null);
   const [palette, setPalette] = useState(false);
   const { telemetry, panel, setPanel } = useStore();
-  useTradeAlerts();
+  useTradeAlerts(go);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;

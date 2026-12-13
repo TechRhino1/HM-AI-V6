@@ -293,19 +293,106 @@ class NoiseBandPaper:
             logger.warning("Forward test %s %s failed: %s", TAG, NB_RULE, e)
 
 
+# ── BTC/ETH H4 trend (reports/CRYPTO_DIRECTION_PREREG_2026-12-13.md: failed its test, so paper only) ──────────
+CT_RULE = "crypto_trend_h4"
+
+
+class CryptoTrendPaper:
+    """The frozen rule of tools/research/crypto_direction.py (`own_4h`), seven days a week: follow each coin's H4 trend from
+    the close of a bar, 3 x ATR stop, flat by the 17:00 New York rollover. No order code."""
+
+    def __init__(self, orchestrator, state_dir: str = STATE_DIR):
+        self.orch = orchestrator
+        self.state_dir = state_dir
+        self.state_path = os.path.join(state_dir, "paper_crypto_trend_state.json")
+        self._last_check = 0.0
+        try:
+            with open(self.state_path, encoding="utf-8") as f:
+                self.state = json.load(f)
+        except (OSError, ValueError):
+            self.state = {}
+
+    _save = PaperLab._save
+
+    def step(self) -> None:
+        """Every CHECK_SEC. Never raises."""
+        from jarvis.market.crypto_direction import PAIR
+        try:
+            from jarvis.forward_tests.research_leads import forward_test_enabled
+            if not forward_test_enabled(self.orch) or time.time() - self._last_check < CHECK_SEC:
+                return
+            self._last_check = time.time()
+            now = datetime.now(timezone.utc)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Forward test %s step failed: %s", TAG, e)
+            return
+        for sym in PAIR:
+            try:
+                self._step_coin(sym, now)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Forward test %s %s %s failed: %s", TAG, CT_RULE, sym, e)
+
+    def _step_coin(self, sym: str, now: datetime) -> None:
+        from jarvis.market.crypto_direction import TF, trend
+        st = self.state.setdefault(sym, {"bar": None, "open": None, "stopped": None})
+        day = (now.astimezone(NY) + timedelta(hours=7)).date().isoformat()   # the broker day starts at the rollover
+        tick = self.orch.mt5_client.get_tick(sym)
+        if not isinstance(tick, dict) or float(tick.get("age_s", 1e9)) > FRESH_TICK_S:
+            return
+        o = st["open"]
+        if o:
+            px = float(tick["bid" if o["side"] > 0 else "ask"])
+            if (px - o["stop"]) * o["side"] <= 0:
+                st["stopped"] = [o["side"], o["day"]]
+                return self._close(sym, st, px, now)
+            if o["day"] != day:
+                self._close(sym, st, px, now)
+        df = self.orch.data_feed.fetch_rates(sym, timeframe=TF, num_bars=400, include_current_bar=False)
+        if df is None or "SYNTHETIC" in str(getattr(df, "attrs", {}).get("data_source", "")).upper():
+            return
+        bar = str(df["time"].iloc[-1])
+        if bar == st["bar"]:
+            return
+        st["bar"] = bar
+        want = {"up": 1, "down": -1}.get(trend([float(x) for x in df["close"]]), 0)
+        o = st["open"]
+        if o and o["side"] != want:
+            self._close(sym, st, float(tick["bid" if o["side"] > 0 else "ask"]), now)
+            o = None
+        if st["stopped"] and st["stopped"] != [want, day]:
+            st["stopped"] = None                                         # the call changed or a new day began
+        if want and not o and not st["stopped"]:
+            prev = df["close"].shift()
+            tr = df["high"].combine(prev, max) - df["low"].combine(prev, min)
+            atr, px = float(tr.ewm(alpha=1 / 14, adjust=False).mean().iloc[-1]), float(tick["ask" if want > 0 else "bid"])
+            st["open"] = {"side": want, "day": day, "entry_utc": now.isoformat(), "entry_px": px, "stop": px - want * 3.0 * atr}
+            logger.info("%s paper opened %s %s %+d at %s", TAG, CT_RULE, sym, want, px)
+        self._save()
+
+    def _close(self, sym: str, st: Dict[str, Any], px: float, now: datetime) -> None:
+        o = st["open"]
+        rule = Rule(CT_RULE, sym, "BUY" if o["side"] > 0 else "SELL", NY, ALL, "", NY, None, "")
+        row = net_row(rule, o, px, now, None)                            # flat by the rollover: no swap
+        with open(os.path.join(self.state_dir, f"lab_{CT_RULE}_shadow.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+        st["open"] = None
+        self._save()
+        logger.info("%s paper closed: %s", TAG, row)
+
+
 ST204 = "usdjpy_st20_4"   # ROUND4 prereg addendum 2: USDJPY H1 SuperTrend(20, 4), otherwise the live rule
 
 
 def build(orchestrator) -> list:
     from jarvis.forward_tests.usdjpy_carry import USDJPYCarryForwardTest
-    return [PaperLab(orchestrator), NoiseBandPaper(orchestrator),
+    return [PaperLab(orchestrator), NoiseBandPaper(orchestrator), CryptoTrendPaper(orchestrator),
             USDJPYCarryForwardTest(orchestrator, period=20, mult=4.0, name=f"lab_{ST204}", real=False)]
 
 
 def scoreboard(state_dir: str = STATE_DIR) -> List[Dict[str, Any]]:
     """Per rule: closed paper trades, summed and mean net %, t-stat (None below 2 trades)."""
     out = []
-    for rule in [*RULES, Rule(NB_RULE, NB_SYMBOL, "", NY, WEEK, "", NY, None, ""),
+    for rule in [*RULES, Rule(CT_RULE, "BTCUSD+ETHUSD", "", NY, ALL, "", NY, None, ""), Rule(NB_RULE, NB_SYMBOL, "", NY, WEEK, "", NY, None, ""),
                  Rule(ST204, "USDJPY#", "BUY", NY, WEEK, "", NY, None, "")]:
         xs: List[float] = []
         try:

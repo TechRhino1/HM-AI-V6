@@ -1,7 +1,7 @@
 // Pure chart logic for the Trade chart: bar snapping, live-tick merge, EMA, trade overlays, forecast band lines.
 import type { SeriesMarker, Time } from "lightweight-charts";
 import type { Candle, ChartLine, PriceLevel } from "../../components/Chart";
-import type { ClosedTrade, PendingOrder, Position } from "../../lib/types";
+import type { BestTrade, ClosedTrade, Opportunity, PendingOrder, Position } from "../../lib/types";
 import { cleanSymbol, exitReason, isNum, parseTime, price, signedMoney } from "../../lib/format";
 
 export const TF_SEC: Record<string, number> = { M1: 60, M5: 300, M15: 900, H1: 3600, H4: 14400, D1: 86400 };
@@ -55,14 +55,52 @@ export function emaLine(candles: Candle[], n: number): { time: number; value: nu
 
 export interface BandPoint { time: number; p10: number; p25: number; p50: number; p75: number; p90: number }
 
-/** Four lines fanning out from the last closed bar: the middle 80% (dashed) and the middle 50% of past moves. */
+/** The range past moves covered, from the last closed bar: only its 80% edges, so it does not read as several predictions. */
 export function bandLines(band: BandPoint[], lastClose: number | undefined): ChartLine[] {
   if (band.length < 2 || !isNum(lastClose)) return [];
   const t0 = band[0].time - (band[1].time - band[0].time);
-  const line = (k: "p10" | "p25" | "p75" | "p90", dashed: boolean, label?: string): ChartLine => ({
-    id: `fc-${k}`, tone: "flat", dashed, label, data: [{ time: t0, value: lastClose }, ...band.map((p) => ({ time: p.time, value: p[k] }))],
+  const line = (k: "p10" | "p90", label: string): ChartLine => ({
+    id: `fc-${k}`, tone: "flat", dashed: true, label, data: [{ time: t0, value: lastClose }, ...band.map((p) => ({ time: p.time, value: p[k] }))],
   });
-  return [line("p90", true, "80% high"), line("p75", false), line("p25", false), line("p10", true, "80% low")];
+  return [line("p90", "Expected range high"), line("p10", "Expected range low")];
+}
+
+/** The engine's best trade as dotted lines from the bar it was found on to 12 bars ahead, each named with its timeframe. */
+export function bestTradeLines(b: BestTrade | undefined, times: number[], sec: number): { lines: ChartLine[]; markers: SeriesMarker<Time>[] } {
+  const last = times[times.length - 1];
+  if (!b || last === undefined) return { lines: [], markers: [] };
+  const from = snapToBar(times, b.found_at) ?? times[0], buy = b.side === "BUY";
+  const line = (id: string, label: string, value: number, tone: ChartLine["tone"]): ChartLine => ({
+    id: `bt-${id}`, tone, dotted: true, label: `${label} · ${b.timeframe}`, data: [{ time: from, value }, { time: last + 12 * sec, value }] });
+  return {
+    lines: [line("entry", `${b.side} entry`, b.entry, "accent"), line("stop", "Stop", b.stop, "down"), line("target", "Target", b.target, "up")],
+    markers: [{ time: from as Time, position: buy ? "belowBar" : "aboveBar", color: buy ? "#22c58b" : "#f2555a",
+      shape: buy ? "arrowUp" : "arrowDown", text: `${b.side} found · ${b.timeframe}` }],
+  };
+}
+
+/** The engine's check names in plain words; any other check shows its own name. */
+const CHECK: Record<string, string> = {
+  "Positive Expected Value": "expected profit too low", "Calibrated Win Prob >= 50%": "win chance too low", "Honest Base Rate + 5%": "win chance too low",
+  "SCALP Spread/Stop Cost": "spread too high for this stop", "Risk/Reward >= 1.5": "target too close", "Macro MTF Alignment": "timeframes disagree",
+  "BTC/ETH Direction Agreement": "BTC and ETH point opposite ways",
+};
+export const plainCheck = (c?: string) => (c ? CHECK[c] || `failed check: ${c.split(":")[0].toLowerCase()}` : "not all checks passed");
+/** The chart each trade style reads its setups on ("primary" in jarvis/market/data_feed.py STYLE_TIMEFRAMES). */
+export const STYLE_TF: Record<string, string> = { SCALP: "M5", DAY_TRADING: "M15", SWING: "H1", H4_SWING: "H4", D1_SWING: "D1" };
+
+export interface SetupRow { symbol: string; timeframe: string; side: string; state: "Trading" | "Waiting" | "Needs"; note: string; best: boolean }
+/** The three rows of "Best setups now": the engine's best trades first, then the nearest setups that failed a check, with the reason. */
+export function setupRows(best: BestTrade[] = [], radar: Opportunity[] = []): SetupRow[] {
+  const rows: SetupRow[] = [...best].sort((a, b) => Number(b.status === "opened") - Number(a.status === "opened")).map((b) => ({
+    symbol: b.symbol, timeframe: b.timeframe, side: b.side, best: true, note: b.note,
+    state: b.status === "opened" ? "Trading" : b.status === "too_small" ? "Needs" : "Waiting" }));
+  for (const o of radar) {
+    if (rows.length >= 3) break;
+    if ((o.bias !== "BUY" && o.bias !== "SELL") || rows.some((r) => r.symbol === o.symbol)) continue;
+    rows.push({ symbol: o.symbol, timeframe: STYLE_TF[o.trade_style] ?? o.timeframe, side: o.bias, best: false, state: "Waiting", note: plainCheck(o.failing_reasons?.[0]) });
+  }
+  return rows.slice(0, 3);
 }
 
 const PENDING: Record<string, string> = { "2": "Buy limit", "3": "Sell limit", "4": "Buy stop", "5": "Sell stop" };

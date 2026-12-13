@@ -147,6 +147,23 @@ def fired(since: float = 0.0, limit: int = 200) -> List[Dict[str, Any]]:
              "acked": bool(a)} for i, r, ts, t, m, v, p, a in rows]
 
 
+def _store_fired(con, rule_id: str, kind: str, message: str, value: Any, prov: Any) -> Dict[str, Any]:
+    ts = time.time()
+    cur = con.execute("INSERT INTO alert_fired (rule_id, ts, type, message, value, prov) VALUES (?,?,?,?,?,?)",
+                      (rule_id, ts, kind, message, json.dumps(value, default=str), json.dumps(prov, default=str)))
+    a = {"id": cur.lastrowid, "rule_id": rule_id, "ts": ts, "type": kind, "message": message,
+         "value": value, "prov": prov, "acked": False}
+    _RECENT.append(a)
+    return a
+
+
+def fire(kind: str, message: str, value: Any) -> Dict[str, Any]:
+    """An alert the engine raises itself (no user rule): same list, badge and live stream as the rule alerts."""
+    with _lock, _db() as con:
+        _init(con)
+        return _store_fired(con, "engine", kind, message, value, {"source": "engine", "kind": "live", "as_of": time.time()})
+
+
 def recent_since(last_id: int) -> List[Dict[str, Any]]:
     """Alerts fired in this process after `last_id`, oldest first (for the SSE stream)."""
     return [a for a in list(_RECENT) if a["id"] > last_id]
@@ -469,11 +486,5 @@ def evaluate_all(inputs: Any = None) -> List[Dict[str, Any]]:
                 con.execute("UPDATE alert_rules SET state=? WHERE id=?", (json.dumps(new_st, default=str), rule["id"]))
                 if hit:
                     msg, value, prov = hit
-                    ts = time.time()
-                    cur = con.execute("INSERT INTO alert_fired (rule_id, ts, type, message, value, prov) VALUES (?,?,?,?,?,?)",
-                                      (rule["id"], ts, rule["type"], msg, json.dumps(value, default=str), json.dumps(prov, default=str)))
-                    a = {"id": cur.lastrowid, "rule_id": rule["id"], "ts": ts, "type": rule["type"], "message": msg,
-                         "value": value, "prov": prov, "acked": False}
-                    _RECENT.append(a)
-                    out.append(a)
+                    out.append(_store_fired(con, rule["id"], rule["type"], msg, value, prov))
     return out

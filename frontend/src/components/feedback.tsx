@@ -4,11 +4,13 @@ import { Modal } from "./ui";
 import { UnconfirmedError } from "../lib/api";
 
 type Tone = "up" | "down" | "info";
-interface Toast { id: number; tone: Tone; title: string; body?: string }
+interface ToastAction { label: string; run: () => void }
+interface Toast { id: number; tone: Tone; title: string; body?: string; action?: ToastAction }
 interface ConfirmOpts { title: string; body: ReactNode; confirmLabel?: string; danger?: boolean }
 
 interface Feedback {
-  toast: (tone: Tone, title: string, body?: string) => void;
+  /** With an action the toast shows a button and stays longer. */
+  toast: (tone: Tone, title: string, body?: string, action?: ToastAction) => void;
   confirm: (o: ConfirmOpts) => Promise<boolean>;
   /** Run an API action with a confirmation (optional) and success/error toasts. */
   run: <T>(fn: () => Promise<T>, o: { success: string; confirm?: ConfirmOpts }) => Promise<T | undefined>;
@@ -22,10 +24,10 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<(ConfirmOpts & { resolve: (v: boolean) => void }) | null>(null);
   const seq = useRef(0);
 
-  const toast = useCallback((tone: Tone, title: string, body?: string) => {
+  const toast = useCallback((tone: Tone, title: string, body?: string, action?: ToastAction) => {
     const id = ++seq.current;
-    setToasts((t) => [...t.slice(-3), { id, tone, title, body }]);
-    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === "down" ? 8000 : 4500);
+    setToasts((t) => [...t.slice(-3), { id, tone, title, body, action }]);
+    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 20000 : tone === "down" ? 8000 : 4500);
   }, []);
 
   const confirm = useCallback((o: ConfirmOpts) => new Promise<boolean>((resolve) => setPending({ ...o, resolve })), []);
@@ -63,6 +65,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
             <div className="grow">
               <b>{t.title}</b>
               {t.body && <div className="muted" style={{ fontSize: 12.5 }}>{t.body}</div>}
+              {t.action && <button className="btn sm" style={{ marginTop: 6 }}
+                onClick={() => { t.action!.run(); setToasts((all) => all.filter((x) => x.id !== t.id)); }}>{t.action.label}</button>}
             </div>
           </div>
         ))}
