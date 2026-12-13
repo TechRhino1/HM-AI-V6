@@ -1,0 +1,12 @@
+2022-12.. SELL     n=   639 gross=-0.012 cost=0.020 net=-0.032 t=-0.70 win=0.43 gold 1796->2007
+2022-12.. BUY      n=   659 gross=+0.041 cost=0.020 net=+0.021 t=+0.50 win=0.44 gold 1796->2007
+2022-12.. CONTROL  n=   715 gross=-0.006 cost=0.020 net=-0.026 t=-0.61 win=0.42 gold 1796->2007
+2023-12.. SELL     n=   870 gross=-0.074 cost=0.024 net=-0.099 t=-2.30 win=0.38 gold 2007->2696
+2023-12.. BUY      n=   911 gross=+0.107 cost=0.025 net=+0.082 t=+1.92 win=0.46 gold 2007->2696
+2023-12.. CONTROL  n=  1043 gross=-0.091 cost=0.025 net=-0.115 t=-3.16 win=0.38 gold 2007->2696
+2024-12.. SELL     n=  1245 gross=-0.071 cost=0.018 net=-0.089 t=-2.50 win=0.36 gold 2695->4232
+2024-12.. BUY      n=  1327 gross=+0.081 cost=0.018 net=+0.063 t=+1.71 win=0.43 gold 2695->4232
+2024-12.. CONTROL  n=  1434 gross=-0.070 cost=0.018 net=-0.088 t=-2.61 win=0.37 gold 2695->4232
+3 years   SELL     n=  2754 gross=-0.059 cost=0.020 net=-0.079 t=-3.35 win=0.38
+3 years   BUY      n=  2897 gross=+0.080 cost=0.021 net=+0.059 t=+2.52 win=0.44
+3 years   CONTROL  n=  3192 gross=-0.063 cost=0.020 net=-0.083 t=-3.85 win=0.39
