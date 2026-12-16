@@ -1022,8 +1022,18 @@ class DecisionEngine:
                 0.02 * float(getattr(context.volatility, "atr", 0.0) or 0.0), _lots,
                 _margin, mt5=_mt5)
             if bool(getattr(_S.gates, "consistent_probability_gates", False)):
+                _demo_ov = False
+                if not consistent.get("passes"):
+                    try:
+                        from jarvis.backtesting.exit_geometry import demo_override_allows
+                        _demo_ov = demo_override_allows(context.symbol, trade_style, mt5=_mt5)
+                    except Exception:  # noqa: BLE001 - fail closed on override error
+                        _demo_ov = False
+                if _demo_ov:
+                    consistent["demo_override"] = True
+                _prob_ok = bool(consistent.get("passes")) or _demo_ov
                 for _name in ("Calibrated Win Prob >= 50%", "Positive Expected Value", "Honest Base Rate + 5%"):
-                    gate_checks[_name] = bool(consistent.get("passes"))
+                    gate_checks[_name] = _prob_ok
 
         failing_reasons = [name for name, passed in gate_checks.items() if not passed]
         gate_passed = len(failing_reasons) == 0

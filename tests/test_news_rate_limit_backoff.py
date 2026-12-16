@@ -157,3 +157,36 @@ def test_a_blocked_myfxbook_costs_the_fetch_nothing(monkeypatch):
     # Biquote and FairEconomy are asked (2 requests), MyFxBook is not.
     assert counter.calls - before == 2, (
         f"a blocked source was retried: {counter.calls - before} requests")
+
+
+# --------------------------------------------------------------------------
+# The calendar must not lose FairEconomy's events while it is not being asked
+# --------------------------------------------------------------------------
+
+def _feed(monkeypatch, eng, calls):
+    import io
+    import json
+
+    def ok(*a, **k):
+        calls.append(1)
+        return io.BytesIO(json.dumps([{"title": "Official Bank Rate", "country": "GBP", "impact": "High",
+                                       "date": "2030-12-17T07:00:00-05:00"}]).encode())
+    monkeypatch.setattr(news_mod.urllib.request, "urlopen", ok)
+
+
+def test_rows_survive_a_429_and_the_feed_is_not_polled_every_90s(monkeypatch):
+    eng, calls = LiveNewsEngine(), []
+    _feed(monkeypatch, eng, calls)
+    rows = eng._fetch_faireconomy_feed()
+    assert [r["impact"] for r in rows] == ["HIGH"]
+    assert eng._fetch_faireconomy_feed() == rows and len(calls) == 1   # 90s later: same rows, no request
+    eng._fe_refresh_at = 0.0
+    monkeypatch.setattr(news_mod.urllib.request, "urlopen", _Counter(_RateLimited()))
+    assert eng._fetch_faireconomy_feed() == rows                        # the request that meets the 429
+    assert eng._fetch_faireconomy_feed() == rows                        # and the backoff after it
+
+
+def test_a_duplicate_event_keeps_the_highest_impact():
+    row = {"title": "Retail Sales m/m", "currency": "USD", "time_quality": "exact"}
+    for a, b in (("MEDIUM", "HIGH"), ("HIGH", "MEDIUM")):
+        assert LiveNewsEngine._merge_event({**row, "impact": a}, {**row, "impact": b})["impact"] == "HIGH"

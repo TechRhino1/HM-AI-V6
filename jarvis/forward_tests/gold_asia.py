@@ -13,6 +13,10 @@ overlay on the same entry/exit. Independent 2011-2026 real-M5 replication: +4.68
 -7.7% to -2.1%. Wider stops retain more edge; the account size is what binds. See
 reports/GOLD_ASIA_DEPLOYMENT_2026-12-01.md.
 
+The module never moves the real stop. The position monitor does: from +1R it locks 0.3R and trails 0.7R behind the
+peak (operator choice 2026-12-15; 2012-2026 replay +76.9% vs +76.5% for holding to 10:00). The tighter lock of
+2026-12-14 and the added 2.5R target are off (reports/GOLD_LOCK_SOL_PREREG_2026-12-15.md).
+
 1. SHADOW: entry at the live ask on the first fresh tick in [01:00, 01:30) broker, exit at the live bid at 10:00
    broker (or the stop, or the first fresh tick after a missed exit). Rows go to
    data/forward_tests/gold_asia_shadow.jsonl. No orders. This is the main result.
@@ -49,7 +53,7 @@ P1_MIN_TRADES = 120
 STOP_CAP_PCT = 0.010      # never wider than 1% of price
 STOP_FLOOR_PCT = 0.003    # below this the minimum lot risks more than the cap: shadow only
 STOP_CAP_USE = 0.98       # leave headroom under the minimum-lot risk cap (float comparisons)
-CHECK_SEC = 30.0
+CHECK_SEC = 10.0
 FRESH_TICK_S = 120.0
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STATE_DIR = os.path.join(_REPO, "data", "forward_tests")
@@ -217,7 +221,10 @@ class GoldAsiaForwardTest:
             return None
 
     def _real_position(self):
-        for pos in self.orch.mt5_client.get_open_positions() or []:
+        fn = getattr(getattr(self.orch, "mt5_client", None), "get_open_positions", None)
+        if fn is None:
+            return None
+        for pos in fn() or []:
             if str(getattr(pos, "comment", "") or "").startswith(TAG):
                 return pos
         return None
@@ -260,7 +267,8 @@ class GoldAsiaForwardTest:
             logger.info("%s real entry skipped: minimum lot exceeds the risk policy (shadow continues)", TAG)
             return
         from jarvis.forward_tests.research_leads import gated_forward_entry
-        res = gated_forward_entry(self.orch, SYMBOL, "BUY", lots, stop, 0.0, ask, comment=TAG, style=STYLE, strategy=STRATEGY)
+        res = gated_forward_entry(self.orch, SYMBOL, "BUY", lots, stop, 0.0, ask, comment=TAG, style=STYLE, strategy=STRATEGY,
+                                  engine_target=False)  # exit is 10:00 or the stop; a 2.5R target did not help
         logger.info("%s BUY %.2f lots @~%.2f stop %.2f (%.2f%%): %s", TAG, lots, ask, stop, stop_pct * 100, res)
         if res and res.get("status") in ("FILLED", "PARTIAL", "POSITION_CONFIRMED"):
             # tag the fill so performance-by-strategy and the cost calibration see it (it was never logged)

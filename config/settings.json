@@ -56,7 +56,7 @@
     "min_lot_override_symbols": [
       "XAUUSD"
     ],
-    "min_lot_override_max_risk_pct": 5.0,
+    "min_lot_override_max_risk_pct": 3.5,
     "max_portfolio_risk_pct": 7.5,
     "max_daily_loss_pct": 5.0,
     "max_weekly_loss_pct": 10.0,
@@ -315,6 +315,7 @@
     "index_ibs": true,
     "index_ibs_real": true,
     "usdjpy_carry": true,
+    "sol_h4_trend": true,
     "legacy_leads": false,
     "max_real_positions": 2,
     "modes": {

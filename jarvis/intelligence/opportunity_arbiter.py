@@ -727,9 +727,12 @@ class UniversalOpportunityArbiter:
             min_actionable_utility = 0.50
 
         # The utility tiers were sized for the boosted probabilities (EV ~1-2R); a setup that cleared the
-        # consistent gate (measured p >= cost-adjusted break-even + margin, EV > 0) is at least GRADE B.
+        # consistent gate (or an unstopped demo practice override) with positive EV is at least GRADE B.
         from jarvis.config.settings import consistent_passed
-        if setup_grade == "GRADE C" and expected_value > 0 and consistent_passed(decision_obj):
+        _cg_dict = (getattr(getattr(decision_obj, "quality_gate", None), "consistent", None) or {}) if decision_obj else {}
+        if setup_grade == "GRADE C" and expected_value > 0 and (
+            consistent_passed(decision_obj) or bool(_cg_dict.get("demo_override"))
+        ):
             setup_grade, min_actionable_utility = "GRADE B", 0.0
 
         # Actionability Determination: Require Grade A/A+ or solid Grade B with positive EV and passed/acceptable quality gate

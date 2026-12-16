@@ -53,16 +53,21 @@ def setup_row(c: Any, equity: float, spec: Dict[str, Any], trace: Any, execution
            "timeframe": STYLE_TIMEFRAMES[normalise_style(c.trade_style)]["primary"],  # the chart the setup is read on
            "entry": c.entry_price, "stop": c.stop_loss, "target": c.take_profit, "rr": round(float(c.risk_reward_ratio), 2),
            "lots": lots, "risk_usd": round(lots * stop * per_price, 2), "needs_usd": None}
+    gate = getattr(getattr(getattr(c, "decision_obj", None), "quality_gate", None), "consistent", None) or {}
+    practice = " (demo practice: it did not pass the profit check)" if gate.get("demo_override") else ""
     if (execution or {}).get("status") in ("FILLED", "PARTIAL", "PLACED"):
-        return {**row, "status": "opened", "note": "order placed" if execution["status"] == "PLACED" else "trade opened"}
+        for key, got in (("entry", "price"), ("stop", "sl"), ("target", "tp")):  # the broker's levels, not the plan's
+            row[key] = execution.get(got) or row[key]
+        return {**row, "status": "opened",
+                "note": ("order placed" if execution["status"] == "PLACED" else "trade opened") + practice}
     if (execution or {}).get("status") == "UNKNOWN":
         return {**row, "status": "waiting", "note": "order sent, broker has not confirmed it; check Portfolio"}
     if not fit["fits"]:
         need = f"about ${fit['needs_usd']:.0f}" if fit["needs_usd"] else "a larger balance"
         return {**row, "status": "too_small", "needs_usd": fit["needs_usd"], "note": f"needs {need} for the smallest lot"}
-    gate = trace.blocked_by() if trace is not None else None
-    return {**row, "status": "waiting", "note": PLAIN.get(gate, f"held by {gate.replace('_', ' ').lower()}" if gate
-                                                        else "not picked in this scan")}
+    held = trace.blocked_by() if trace is not None else None
+    return {**row, "status": "waiting", "note": PLAIN.get(held, f"held by {held.replace('_', ' ').lower()}" if held
+                                                        else "not picked in this scan") + practice}
 
 
 def message(r: Dict[str, Any]) -> str:

@@ -358,6 +358,9 @@ class JarvisOrchestrator:
         # forward_tests.modes mode (off/shadow/real/auto) with a kill switch: jarvis/forward_tests/modes.py.
         from jarvis.forward_tests.modes import build_all as _build_modules
         self.research_leads += _build_modules(self)
+        if getattr(SETTINGS.forward_tests, "sol_h4_trend", False):
+            from jarvis.forward_tests.solusd_h4_trend import build as _build_sol_h4
+            self.research_leads += _build_sol_h4(self)
         self.context_engine = MarketContextEngine()
         self.regime_classifier = MarketRegimeClassifier()
         self.analyst_cluster = ParallelAnalystCluster()
@@ -1843,6 +1846,8 @@ class JarvisOrchestrator:
             vetoes.append("STYLE_FILTER")
         if is_session_blackout and not premium_offwindow_elite:
             vetoes.append("SESSION_BLACKOUT")
+        if _rollover_cutoff_active(datetime.now(timezone.utc)):
+            vetoes.append("ROLLOVER_FLAT: no new engine entry this close to the 17:00 New York rollover")
         window = getattr(prof, "allowed_utc_hours", None) if prof is not None else None
         if (window and getattr(prof, "session_restriction", False)
                 and not getattr(prof, "premium_window_exception", False)

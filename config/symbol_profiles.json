@@ -203,8 +203,8 @@
     "typical_spread_pips": 0.5,
     "max_allowed_spread_pips": 5.0,
     "atr_period": 14,
-    "sl_atr_multiplier": 2.4,
-    "tp_atr_multiplier": 3.2,
+    "sl_atr_multiplier": 2.0,
+    "tp_atr_multiplier": 4.5,
     "session_restriction": false,
     "allowed_sessions": ["Asian", "London", "New York"]
   },
@@ -214,8 +214,8 @@
     "typical_spread_pips": 0.5,
     "max_allowed_spread_pips": 5.0,
     "atr_period": 14,
-    "sl_atr_multiplier": 2.4,
-    "tp_atr_multiplier": 3.2,
+    "sl_atr_multiplier": 2.0,
+    "tp_atr_multiplier": 4.5,
     "session_restriction": false,
     "allowed_sessions": ["Asian", "London", "New York"]
   },

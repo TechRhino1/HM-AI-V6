@@ -58,7 +58,8 @@ def fill_quality(sym: str, order: str, ref: float, res: Dict[str, Any], tick0: A
 
 
 def gated_forward_entry(orch, sym: str, order: str, lots: float, stop: float, tp: float,
-                        ref: float, comment: str, style: str = "SWING", strategy: str = "") -> Optional[Dict[str, Any]]:
+                        ref: float, comment: str, style: str = "SWING", strategy: str = "",
+                        engine_target: bool = True) -> Optional[Dict[str, Any]]:
     """Send a forward-test entry through the SAME hard risk gates and execution path as the
     main engine (forward_tests.gated). Returns the broker/engine result; a refusal returns
     {"status": "BLOCKED", "reason": ...}. Journaled with origin=forward_test:<comment>.
@@ -69,7 +70,7 @@ def gated_forward_entry(orch, sym: str, order: str, lots: float, stop: float, tp
 
     client = orch.mt5_client
     stop, tp, ref, stale = _reprice(client, sym, order, stop, tp, ref)
-    if not tp and ref and stop:
+    if engine_target and not tp and ref and stop:
         # No target from the module: use the engine's per-symbol target (execution_engine does the
         # same), so a forward-test order is not left without a take-profit where one is measured.
         from jarvis.backtesting.exit_geometry import live_target_r

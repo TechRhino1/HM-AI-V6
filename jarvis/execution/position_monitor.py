@@ -19,6 +19,7 @@ import time
 import logging
 import threading
 from typing import Dict, List, Optional, Any, Set, Tuple
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from jarvis.data.schemas import PositionSnapshot, MarketContext, AccountSnapshot, MarketRegime
@@ -1665,6 +1666,13 @@ class PositionMonitorEngine:
                 # The hold list and gold's fixed target (be/fast-cash/trail at 1e9) are research on the
                 # engine's own entries; a desk trade put on auto-pilot or trail asked for the trail.
                 _pol = institutional_lock(_pol)
+            elif (_pol.be_at_r == float("inf") and not getattr(pos, "is_manual", False)
+                  and not str(getattr(pos, "comment", "") or "").startswith("FT_")):
+                # Engine crypto closes before every rollover since 2026-12-10, so holding for the far target no
+                # longer wins; this wider trail beat it in both halves of 178 live trades
+                # (reports/GOLD_LOCK_SOL_PREREG_2026-12-15.md).
+                # Overnight FT_ crypto keeps holding: there the hold still wins.
+                _pol = replace(_pol, be_at_r=1.5, trail_r=1.0)
             self._exit_policy[pos.ticket] = _pol
         policy = self._exit_policy[pos.ticket]
         _sp = getattr(getattr(ctx, "volatility", None), "current_spread_pips", 0.0)

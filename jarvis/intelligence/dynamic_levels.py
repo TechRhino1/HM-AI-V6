@@ -600,6 +600,10 @@ class DynamicRiskAndLevelsEngine:
                     base_risk_floor = float(base_result.get("risk_dist", 0.0))
 
                     clamped_risk = max(inst_risk, base_risk_floor) if base_risk_floor > 0 else inst_risk
+                    from jarvis.intelligence.institutional_entry_engine import cap_sl_distance
+                    clamped_risk = cap_sl_distance(context.symbol, style, clamped_risk, spread_dist, inst_entry, spec)
+                    if is_silver:
+                        clamped_risk = min(clamped_risk, 0.85 + spread_dist)
 
                     if tentative_bias == "BUY":
 
@@ -648,7 +652,8 @@ class DynamicRiskAndLevelsEngine:
 
 
                     # Bound clamped target distances to realistic asset move ceilings
-                    max_inst_pct = 0.20 if is_crypto else (0.05 if is_gold else (0.06 if is_index else 0.035))
+                    is_sol = "SOL" in str(getattr(context, "symbol", "") or "").upper()
+                    max_inst_pct = 0.28 if is_sol else (0.20 if is_crypto else (0.05 if is_gold else (0.08 if is_silver else (0.06 if is_index else 0.035))))
                     clamped_tp_dist = min(clamped_tp_dist, inst_entry * max_inst_pct)
                     tp1_dist = max(pip_size * 5, min(clamped_tp_dist * 0.5, clamped_risk * 1.0))
                     if tp1_dist >= clamped_tp_dist:

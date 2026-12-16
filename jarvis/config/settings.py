@@ -327,6 +327,8 @@ class ForwardTestSettings:
     index_ibs_real: bool = True
     # USDJPY H1 carry-aligned SuperTrend(10, 3.0) forward test (forward_tests/usdjpy_carry.py). Off by default.
     usdjpy_carry: bool = False
+    # SOLUSD H4 EMA(20/50) + ADX>=20 multi-day trend forward test (forward_tests/solusd_h4_trend.py). Off by default.
+    sol_h4_trend: bool = False
     # Unproven research-book forward tests (SMC/ESW/trend router/session leads/KN/Donchian). Off by default:
     # they have no accepted edge and their min-lot orders compete for the same slots as the accepted gold rule.
     legacy_leads: bool = False
@@ -635,12 +637,16 @@ def consistent_passed(obj: Any) -> bool:
 
 
 def consistent_floor(decision: Any, default: float) -> float:
-    """Confidence floor for one decision: `default`, or for a setup that passed the consistent gate its
-    own requirement (break-even + margin, never above `default`). The fixed 0.45-0.60 floors were sized
-    for the retired boosted probabilities (boosts off 2026-11-29) and no honest p reaches them at RR 2.5."""
-    if not consistent_passed(decision):
+    """Confidence floor for one decision: `default`, or for a setup that passed the consistent gate
+    (or an active verified demo practice override with a measured requirement) its own requirement,
+    never above `default`."""
+    if not SETTINGS.gates.consistent_probability_gates:
         return default
-    req = (decision.quality_gate.consistent or {}).get("required")
+    qg = getattr(decision, "quality_gate", decision)
+    cg = getattr(qg, "consistent", None) or {}
+    if not (consistent_passed(decision) or bool(cg.get("demo_override"))):
+        return default
+    req = cg.get("required")
     return min(default, float(req)) if req else default
 
 

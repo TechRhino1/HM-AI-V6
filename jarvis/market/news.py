@@ -284,6 +284,10 @@ class LiveNewsEngine:
 
     RATE_LIMIT_BACKOFF_SEC: float = 600.0
 
+    #: How long one good FairEconomy answer is reused. It is a weekly file (the actuals come from the other
+    #: feeds); asking on the 90s cache TTL earned a 429 every ~15 minutes.
+    FE_REFRESH_SEC: float = 1800.0
+
     #: How long to stop asking a source that answered 403/401/404. That is a
 
     #: block, not a blip, and MyFxBook's is a JS challenge urllib cannot pass.
@@ -354,6 +358,11 @@ class LiveNewsEngine:
         #: set after an HTTP 429 so the cooldown can actually elapse.
 
         self._fe_backoff_until: float = 0.0
+
+        #: Its last good rows, served between requests: only this feed rates many events HIGH (BoE, ECB, CPI),
+        #: so dropping them during a backoff switched the entry news blackout off.
+        self._fe_rows: List[Dict[str, Any]] = []
+        self._fe_refresh_at: float = 0.0
 
         #: Same, for MyFxBook, which answers 403 behind a Cloudflare challenge
 
@@ -983,6 +992,10 @@ class LiveNewsEngine:
                 incoming = str(candidate.get(field, "")).strip()
                 if incoming not in ("", "—", "None"):
                     out[field] = candidate.get(field)
+        rank = {"HIGH": 2, "MEDIUM": 1}  # feeds disagree; the entry blackout needs the most cautious rating
+        if rank.get(candidate.get("impact"), 0) > rank.get(out.get("impact"), 0):
+            out["impact"] = candidate.get("impact")
+
         existing_quality = str(out.get("time_quality") or "").lower()
         candidate_quality = str(candidate.get("time_quality") or "").lower()
         if candidate_quality == "exact" and existing_quality != "exact":
@@ -1083,11 +1096,11 @@ class LiveNewsEngine:
 
         with self._lock:
 
-            if time.monotonic() < self._fe_backoff_until:
+            if time.monotonic() < max(self._fe_backoff_until, self._fe_refresh_at):
 
                 NEWS_FETCHES.inc(source="faireconomy", outcome="skipped")
 
-                return []
+                return [dict(r) for r in self._fe_rows]
 
         _fe_timer = NEWS_FETCH_LATENCY.time(source="faireconomy")
 
@@ -1225,7 +1238,11 @@ class LiveNewsEngine:
 
                       duration_ms=_fe_timer.elapsed_ms)
 
-            return parsed
+            if parsed:
+                with self._lock:
+                    self._fe_rows = parsed
+                    self._fe_refresh_at = time.monotonic() + self.FE_REFRESH_SEC
+            return [dict(r) for r in parsed]
 
         except Exception as e:
 
@@ -1247,9 +1264,9 @@ class LiveNewsEngine:
 
                     "FairEconomy rate-limited (HTTP 429). Backing off for %.0fs; "
 
-                    "the news calendar will be synthetic until then.",
+                    "keeping the %d events of its last good answer.",
 
-                    self.RATE_LIMIT_BACKOFF_SEC)
+                    self.RATE_LIMIT_BACKOFF_SEC, len(self._fe_rows))
 
             else:
 
@@ -1257,7 +1274,7 @@ class LiveNewsEngine:
 
                 logger.debug(f"FairEconomy news fetch error: {e}")
 
-            return []
+            return [dict(r) for r in self._fe_rows]
 
 
 

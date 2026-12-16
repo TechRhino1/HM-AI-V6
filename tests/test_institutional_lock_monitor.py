@@ -65,3 +65,44 @@ def test_legacy_partial_skips_an_unsplittable_min_lot():
                                                 profit_locks=True, fast_cash_r=1.0, fast_cash_volume_pct=0.5)
     mon._manage_single_position(_buy(0.01, 2411.0))
     assert not [c for c in client.close_position.call_args_list if c.kwargs.get("volume")]
+
+
+def _policy_for(symbol, comment, live_px, peak_px):
+    """The stop the live monitor asks for on a min-lot SELL (entry 46398.05, 1R = 930.26) after a peak."""
+    from types import SimpleNamespace
+    mon, client = _monitor({"sl": 47328.31, "volume_initial": 0.01})
+    ctx, ts = mon._ctx_cache["XAUUSD"]
+    ctx.current_price, ctx.bid, ctx.ask = live_px, live_px - 1.0, live_px
+    mon._get_context = lambda *a, **k: ctx
+    mon._fold_bar_extremes = lambda *a, **k: None
+    mon._highest_favorable_price[401] = peak_px
+    mon._peak_mfe[401] = 46398.05 - peak_px
+    pos = PositionSnapshot(ticket=401, symbol=symbol, type="SELL", volume=0.01, open_price=46398.05,
+                           current_price=live_px, sl=47328.31, tp=41761.75, profit=0.0, swap=0.0, commission=0.0,
+                           open_time="2020-01-01T00:00:00+00:00", magic=JARVIS_MAGIC_NUMBER, comment=comment)
+    mon._manage_single_position(pos)
+    sls = [c.kwargs.get("sl", c.args[1] if len(c.args) > 1 else None) for c in client.modify_position.call_args_list]
+    return mon._exit_policy[401], sls
+
+
+def test_engine_crypto_trails_one_r_behind_the_peak(monkeypatch):
+    """BTCUSD #2028120313 (2026-12-15) peaked at +2.9R and its stop never moved."""
+    from jarvis.config.settings import SETTINGS
+    monkeypatch.setattr(SETTINGS.trading, "exit_mode", "institutional_lock")
+    monkeypatch.setattr(SETTINGS.trading, "exit_hold_symbols", ["BTCUSD", "ETHUSD", "SOLUSD"])
+    pol, sls = _policy_for("BTCUSD#", "HMA2_SWNG_TREN_DEMO", 43700.0, 43677.35)
+    assert (pol.be_at_r, pol.trail_r) == (1.5, 1.0)
+    assert sls and sls[-1] == pytest.approx(43677.35 + 930.26, abs=1.0)
+    _, early = _policy_for("BTCUSD#", "HMA2_SWNG_TREN_DEMO", 45200.0, 45150.0)   # peak +1.34R: not yet
+    assert not early
+
+
+def test_forward_test_exits_by_symbol(monkeypatch):
+    """Overnight SOL forward test holds; the gold Asia trade locks at +1R and trails 0.7R behind the peak."""
+    from jarvis.config.settings import SETTINGS
+    monkeypatch.setattr(SETTINGS.trading, "exit_mode", "institutional_lock")
+    monkeypatch.setattr(SETTINGS.trading, "exit_hold_symbols", ["BTCUSD", "ETHUSD", "SOLUSD"])
+    pol, sls = _policy_for("SOLUSD#", "FT_SOL_H4", 43700.0, 43677.35)
+    assert pol.be_at_r == float("inf") and not sls
+    pol, sls = _policy_for("GOLD.i#", "FT_GAS", 43700.0, 43677.35)
+    assert (pol.be_at_r, pol.trail_r) == (1.0, 0.7) and sls

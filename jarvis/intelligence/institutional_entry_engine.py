@@ -17,6 +17,47 @@ from jarvis.data.symbol_registry import resolve as resolve_symbol
 logger = logging.getLogger("JARVIS_InstitutionalEntryEngine")
 
 
+def cap_sl_distance(symbol: str, style: str, sl_dist: float, spread_dist: float,
+                    c_price: float, spec: Any = None) -> float:
+    """Enforce Silver & Crypto stop-distance ceilings so MTF levels never bypass local/percentage caps."""
+    sym_name = str(symbol or "").upper()
+    st = str(style or "SWING").upper()
+    spec = spec or resolve_symbol(symbol)
+    is_silver = ("XAG" in sym_name) or ("SILVER" in sym_name)
+    is_crypto = (
+        getattr(spec, "is_crypto", False)
+        or (getattr(spec, "asset_class", "").upper() == "CRYPTO")
+        or any(k in sym_name for k in ("BTC", "ETH", "SOL"))
+    )
+    if is_silver:
+        return min(sl_dist, 0.85 + spread_dist)
+    is_scalp = "SCALP" in st
+    is_day = any(x in st for x in ("DAY", "INTRADAY"))
+    if "XAU" in sym_name or "GOLD" in sym_name:
+        if is_scalp:
+            return min(sl_dist, 10.0 + spread_dist)
+        if is_day:
+            return min(sl_dist, 12.5 + spread_dist)
+        return sl_dist
+    if not is_crypto:
+        return sl_dist
+    is_htf = st in ("H4_SWING", "D1_SWING")
+    if "ETH" in sym_name and "ETHBTC" not in sym_name:
+        cap = 18.0 if is_scalp else (28.0 if is_day else (min(c_price * 0.08, 120.0) if (is_htf and c_price > 0) else 38.0))
+        return min(sl_dist, cap + spread_dist)
+    if "BTC" in sym_name:
+        cap = 550.0 if is_scalp else (850.0 if is_day else (min(c_price * 0.08, 3600.0) if (is_htf and c_price > 0) else 1200.0))
+        return min(sl_dist, cap + spread_dist)
+    if c_price > 0 and "ETHBTC" not in sym_name:
+        if "SOL" in sym_name:
+            # Empirically optimal 5-year SOLUSD# risk/reward stop ceiling (PF 1.56 vs 1.42 at 8%).
+            pct = 0.04 if is_scalp else (0.05 if is_day else 0.06)
+        else:
+            pct = 0.05 if is_scalp else (0.06 if is_day else 0.08)
+        return min(sl_dist, c_price * pct + spread_dist)
+    return sl_dist
+
+
 class InstitutionalEntryEngine:
     """
     Precision institutional execution and structural boundary engine.
@@ -54,8 +95,8 @@ class InstitutionalEntryEngine:
             res = self._execute_scalp_protocol(context, regime, norm_bias, mtf_data)
         elif style in ("DAY_TRADING", "DAY", "INTRADAY"):
             res = self._execute_day_trading_protocol(context, regime, norm_bias, mtf_data)
-        else:  # SWING
-            res = self._execute_swing_protocol(context, regime, norm_bias, mtf_data)
+        else:  # SWING / H4_SWING / D1_SWING
+            res = self._execute_swing_protocol(context, regime, norm_bias, mtf_data, trade_style=style)
 
         # Attach Avellaneda-Stoikov limit order pricing
         try:
@@ -184,23 +225,13 @@ class InstitutionalEntryEngine:
         min_sl_floor = self._calculate_structural_sl_floor(context, m5_atr, spread_dist, trade_style="SCALP")
         if bias == "BUY":
             struct_sl = round(sweep_extreme - sl_buffer, digits)
-            if struct_sl >= entry_price:
-                # Re-enforce SL below entry
-                sl_dist = (0.45 * m5_atr) + spread_dist
-            else:
-                sl_dist = entry_price - struct_sl
-            sl_dist = max(sl_dist, pip_size * 5, min_sl_floor)
-            sl_price = round(entry_price - sl_dist, digits)
-            risk_dist = abs(entry_price - sl_price)
+            sl_dist = (0.45 * m5_atr) + spread_dist if struct_sl >= entry_price else (entry_price - struct_sl)
         else:
             struct_sl = round(sweep_extreme + sl_buffer, digits)
-            if struct_sl <= entry_price:
-                sl_dist = (0.45 * m5_atr) + spread_dist
-            else:
-                sl_dist = struct_sl - entry_price
-            sl_dist = max(sl_dist, pip_size * 5, min_sl_floor)
-            sl_price = round(entry_price + sl_dist, digits)
-            risk_dist = abs(sl_price - entry_price)
+            sl_dist = (0.45 * m5_atr) + spread_dist if struct_sl <= entry_price else (struct_sl - entry_price)
+        sl_dist = cap_sl_distance(context.symbol, "SCALP", max(sl_dist, pip_size * 5, min_sl_floor), spread_dist, c_price, spec)
+        sl_price = round(entry_price - sl_dist if bias == "BUY" else entry_price + sl_dist, digits)
+        risk_dist = abs(sl_price - entry_price)
 
         # 6. Targets (Phase 2): TP1 at 1.5R (50% scale-out), TP2 at 2.5R, TP3 at 4.0R runner
         tp1_r = 1.50
@@ -320,22 +351,13 @@ class InstitutionalEntryEngine:
 
         if bias == "BUY":
             struct_sl = round(origin_swing - sl_buffer, digits)
-            if struct_sl >= entry_price:
-                sl_dist = (0.80 * h1_atr) + spread_dist
-            else:
-                sl_dist = entry_price - struct_sl
-            sl_dist = max(sl_dist, pip_size * 5, min_sl_floor)
-            sl_price = round(entry_price - sl_dist, digits)
-            risk_dist = abs(entry_price - sl_price)
+            sl_dist = (0.80 * h1_atr) + spread_dist if struct_sl >= entry_price else (entry_price - struct_sl)
         else:
             struct_sl = round(origin_swing + sl_buffer, digits)
-            if struct_sl <= entry_price:
-                sl_dist = (0.80 * h1_atr) + spread_dist
-            else:
-                sl_dist = struct_sl - entry_price
-            sl_dist = max(sl_dist, pip_size * 5, min_sl_floor)
-            sl_price = round(entry_price + sl_dist, digits)
-            risk_dist = abs(sl_price - entry_price)
+            sl_dist = (0.80 * h1_atr) + spread_dist if struct_sl <= entry_price else (struct_sl - entry_price)
+        sl_dist = cap_sl_distance(context.symbol, "DAY_TRADING", max(sl_dist, pip_size * 5, min_sl_floor), spread_dist, c_price, spec)
+        sl_price = round(entry_price - sl_dist if bias == "BUY" else entry_price + sl_dist, digits)
+        risk_dist = abs(sl_price - entry_price)
 
         # 6. Targets: TP1 at 1.5R - 1.8R (50% scale-out), TP2 at 2.5R - 3.2R, TP3 at 4.0R runner
         tp1_r = 1.65
@@ -393,7 +415,8 @@ class InstitutionalEntryEngine:
         context: MarketContext,
         regime: RegimeOutput,
         bias: str,
-        mtf_data: Optional[Dict[str, Any]]
+        mtf_data: Optional[Dict[str, Any]],
+        trade_style: str = "SWING",
     ) -> Dict[str, Any]:
         spec = resolve_symbol(context.symbol)
         digits = spec.digits
@@ -486,7 +509,8 @@ class InstitutionalEntryEngine:
         elif is_forex:
             max_risk_cap = 1.25 * d1_atr
         elif is_crypto:
-            max_risk_cap = 2.40 * d1_atr
+            atr_ref = h1_atr if str(trade_style or "SWING").upper() == "SWING" else d1_atr
+            max_risk_cap = cap_sl_distance(context.symbol, trade_style, 2.40 * atr_ref, spread_dist, c_price, spec)
         else:
             max_risk_cap = 2.80 * d1_atr
         max_risk_cap = max(max_risk_cap, pip_size * 5)

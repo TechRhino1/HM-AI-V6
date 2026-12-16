@@ -122,7 +122,7 @@ def test_real_entry_sends_the_min_lot_with_the_account_sized_stop(monkeypatch, t
     # the fill is journaled with its strategy and the measured execution quality
     assert logged["strategy"] == ga.STRATEGY and logged["ticket"] == 7 and logged["spread_at_fill"] == 2.1
     assert logged["fill_price"] == 3600.35 and logged["fill_latency_ms"] == 41.0
-    assert sent["lots"] == 0.01 and sent["tp"] == 0.0
+    assert sent["lots"] == 0.01 and sent["tp"] == 0.0 and sent["engine_target"] is False
     assert sent["stop"] == ask * (1 - stop_pct)
     risk_usd = (ask - sent["stop"]) * sent["lots"] * spec["trade_contract_size"]
     assert 0.0 < risk_usd <= 0.035 * 449.0                       # inside the gold min-lot cap

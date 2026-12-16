@@ -142,3 +142,15 @@ def test_a_setup_only_the_balance_rules_out_is_announced_with_the_balance_it_nee
     assert small == [cand] and not cand.is_actionable  # announced, never sent
     row = BT.setup_row(cand, 90.0, gold, None, None, None)
     assert row["status"] == "too_small" and min_lot_fit(row["needs_usd"], "XAUUSD", "SWING", 10.0, 0.01, 100.0)["fits"]
+
+
+def test_an_opened_trade_shows_the_broker_fill_not_the_planned_price():
+    fill = {"status": "FILLED", "price": 1476.5, "sl": 1446.5, "tp": 1536.5}
+    row = _row(execution=fill, lots=0.02)
+    assert (row["entry"], row["stop"], row["target"]) == (1476.5, 1446.5, 1536.5)
+
+
+def test_a_practice_setup_is_labelled():
+    gate = NS(consistent={"passes": False, "demo_override": True})
+    assert "practice" in _row(decision_obj=NS(quality_gate=gate))["note"]
+    assert "practice" not in _row()["note"]

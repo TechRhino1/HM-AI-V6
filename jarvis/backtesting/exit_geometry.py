@@ -753,6 +753,26 @@ def _gate_refusal(symbol: str, style: Optional[str] = None) -> Optional[str]:
     return stopped if (want is not None and stopped) else evidence
 
 
+def demo_override_allows(symbol: str, style: Optional[str], mt5: Any = None) -> bool:
+    """True when a verified demo account has an active, unstopped deployment override for symbol x style."""
+    if not style:
+        return False
+    from jarvis.config.settings import practice_margin_for
+    if practice_margin_for(mt5) is None:
+        return False
+    want = _norm_style(style)
+    try:
+        overrides = _overrides_for(symbol)
+    except Exception:  # noqa: BLE001 - unreadable override fails closed
+        return False
+    for o in overrides:
+        if _norm_style(o.get("style")) != want:
+            continue
+        if _override_verdict(symbol, want, o, "consistent_gate") is None:
+            return True
+    return False
+
+
 def live_target_r(symbol: str) -> Optional[float]:
     """Take-profit distance in R for a live order: the calibrated geometry's target
     (a trail-only runner gets a 10R safety cap), else the profile's fixed_target_r, else None."""

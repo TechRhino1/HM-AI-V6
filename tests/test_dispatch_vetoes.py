@@ -12,6 +12,7 @@ from jarvis.config.settings import SETTINGS
 def _engine_dispatch_on(monkeypatch):
     """These tests pin the dispatch path; the live deployment switch is off by design."""
     monkeypatch.setattr(SETTINGS.trading, "engine_dispatch", True)
+    monkeypatch.setattr("jarvis.application.orchestrator._rollover_cutoff_active", lambda now: False)  # not by wall clock
 
 
 def _orch():
@@ -169,3 +170,10 @@ def test_scalps_are_sent_on_a_demo_account_only(monkeypatch):
         return rec.call_args[0][0]["blocked_by"]
     assert blocked_by(False) == "SCALP_DEMO_ONLY"
     assert blocked_by(True) == "STRATEGY_PAPER_ONLY"  # past the scalp guard; the next check stops this fixture
+
+
+@patch.object(JarvisOrchestrator, "_count_entries_today", return_value=0)
+def test_no_dispatch_inside_the_rollover_cutoff(_, monkeypatch):
+    """ETHUSD #2026866701: sent 15 min before the rollover, flattened one second later."""
+    monkeypatch.setattr("jarvis.application.orchestrator._rollover_cutoff_active", lambda now: True)
+    assert _vetoes(_orch())[0].startswith("ROLLOVER_FLAT")
