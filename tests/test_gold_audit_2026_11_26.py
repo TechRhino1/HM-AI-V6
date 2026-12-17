@@ -64,11 +64,12 @@ def test_calibrated_route_refuses_what_the_risk_engine_refuses():
     orch = JarvisOrchestrator.__new__(JarvisOrchestrator)
     profile = SimpleNamespace(score_col="score", oos_expectancy_r=0.04, oos_trades=959, expectancy_r=0.04,
                               geometry=SimpleNamespace(min_score=0.0), regime_geometry={}, regime_edge={})
-    orch._calibrated_profile = lambda symbol: profile
+    orch._calibrated_profile = lambda symbol, route=False: profile
     decision = SimpleNamespace(model_confidence=0.9, quality_gate=SimpleNamespace(passed=True, checks={}))
     regime = SimpleNamespace(primary_regime="TREND_BEAR")
     with patch("jarvis.backtesting.exit_geometry.deployment_refusal",
                return_value="HOLDOUT_GATE: XAUUSD walk-forward holdout -0.106R over 347 trades"):
+        assert orch._calibrated_entry_decision("XAUUSD", decision, regime, route=True).allowed is False
         dec = orch._calibrated_entry_decision("XAUUSD", decision, regime)
     assert dec.allowed is False and dec.reason.startswith("HOLDOUT_GATE")
     with patch("jarvis.backtesting.exit_geometry.deployment_refusal", return_value=None):

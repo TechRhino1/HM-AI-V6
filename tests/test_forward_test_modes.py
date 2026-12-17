@@ -39,6 +39,17 @@ def test_only_real_mode_sends_orders(ft, monkeypatch, tmp_path):
         assert M.real_allowed("gold_asia", str(tmp_path))[0] is False
 
 
+def test_equity_gate_blocks_a_sleeve_that_cannot_carry_its_minimum_lot(ft, tmp_path, monkeypatch):
+    """NEEDS_EQUITY was display-only; a compressed stop is a documented loss driver for gold."""
+    monkeypatch.setattr(M, "account_equity", lambda engine=None: 419.0)
+    ok, why = M.real_allowed("gold_asia", str(tmp_path))
+    assert ok is False and "equity" in why and "419" in why
+    monkeypatch.setattr(M, "account_equity", lambda engine=None: 500.0)
+    assert M.real_allowed("gold_asia", str(tmp_path)) == (True, "")
+    monkeypatch.setattr(M, "account_equity", lambda engine=None: None)
+    assert M.real_allowed("gold_asia", str(tmp_path))[0] is True   # unknown equity: fail-safe
+
+
 def test_kill_switch_trips_on_a_streak_and_stays_latched(ft, tmp_path):
     limit = -(-M.REPLAY["gold_asia"]["streak"] * 3 // 2)   # ceil(10 * 1.5) = 15
     _journal(tmp_path, "gold_asia", [0.1] + [-0.01] * (limit - 1))

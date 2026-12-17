@@ -1013,10 +1013,11 @@ class MT5Client:
         if not self.is_paper_or_offline and MT5_AVAILABLE and self.is_connected and mt5 is not None:
             try:
                 with self._lock:
-                    for cand in ("EURUSD#", "EURUSD", "GBPUSD#", "GBPUSD"):
-                        tick = mt5.symbol_info_tick(cand)
-                        if tick and getattr(tick, "time", 0) > 0:
-                            return float(tick.time)
+                    # The newest tick: at the weekend only crypto still moves the server clock.
+                    ticks = [mt5.symbol_info_tick(c) for c in ("EURUSD#", "EURUSD", "GBPUSD#", "GBPUSD", "BTCUSD#", "BTCUSD")]
+                newest = max((float(getattr(t, "time", 0) or 0) for t in ticks if t), default=0.0)
+                if newest > 0:
+                    return newest
             except Exception:
                 pass
         return time.time()
@@ -1647,3 +1648,39 @@ class MT5Client:
             except Exception:
                 pass
         self.is_connected = False
+
+
+def close_all_checked(client) -> tuple:
+    """(results, number closed, problem or None): a failed close, or a failed read that looks flat, is a problem."""
+    try:
+        results = list(client.close_all_positions() or [])
+    except Exception as exc:  # noqa: BLE001 - the caller must still report what was not closed
+        return [], 0, f"closing positions failed ({exc})"
+    failed = [r for r in results if (r or {}).get("status") != "CLOSED"]
+    if failed:
+        return results, len(results) - len(failed), (
+            f"{len(failed)} of {len(results)} positions were not closed ({(failed[0] or {}).get('reason') or 'no reason given'})")
+    if not results and getattr(client, "last_positions_ok", True) is False:
+        return results, 0, "open positions could not be read from the broker, so none were closed"
+    return results, len(results), None
+
+
+def cancel_all_checked(client) -> tuple:
+    """(number cancelled, problem or None) for every pending order; never raises, so a stop can go on to close."""
+    try:
+        results = list(client.cancel_all_pending_orders() or [])
+    except Exception as exc:  # noqa: BLE001
+        return 0, f"pending orders could not be cancelled ({exc})"
+    failed = [r for r in results if (r or {}).get("status") != "CANCELLED"]
+    return len(results) - len(failed), (
+        f"{len(failed)} of {len(results)} pending orders were not cancelled" if failed else None)
+
+
+def stop_result(reason: str, cancelled: int, closed: int, problems: list) -> Dict[str, Any]:
+    """The emergency-stop answer: trading is halted either way, FAILED when an order or position was left."""
+    left = [p for p in problems if p]
+    res = {"status": "FAILED" if left else "SUCCESS", "circuit_breaker": "TRIPPED", "reason": reason,
+           "orders_cancelled": cancelled, "positions_closed": closed}
+    if left:
+        res["error"] = "New trades are halted, but " + "; ".join(left) + ". Check MT5."
+    return res

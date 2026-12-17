@@ -26,7 +26,8 @@ def _cand(style="SWING", conf=0.8, bias="BUY"):
 def orch(monkeypatch):
     o = orch_mod.JarvisOrchestrator.__new__(orch_mod.JarvisOrchestrator)
     o._wr_profiles = None
-    monkeypatch.setattr(SETTINGS.trading, "use_calibrated_entry_policy", True)
+    # The route has its own switch: it was dead from 26 Nov because it also needed the policy-for-all one.
+    monkeypatch.setattr(SETTINGS.trading, "use_calibrated_entry_policy", False)
     monkeypatch.setattr(SETTINGS.trading, "calibrated_policy_trader", True)
     return o
 
@@ -48,6 +49,13 @@ def test_route_is_refused_when_off_off_style_or_below_threshold(orch, monkeypatc
 def test_route_is_refused_for_a_symbol_with_no_edge(orch):
     with mock.patch.object(orch_mod, "load_profiles", return_value={"XAUUSD": _profile(oos_exp=-0.3)}):
         assert orch._calibrated_route_allows(_cand()) is False
+
+
+def test_the_route_switch_does_not_make_the_policy_judge_other_entries(orch):
+    c = _cand()
+    with mock.patch.object(orch_mod, "load_profiles", return_value={"XAUUSD": _profile()}):
+        assert orch._calibrated_entry_decision("XAUUSD", c.decision_obj, c.decision_obj.regime) is None
+        assert orch._calibrated_entry_decision("XAUUSD", c.decision_obj, c.decision_obj.regime, route=True).allowed
 
 
 def test_fresh_install_defaults_stay_conservative():

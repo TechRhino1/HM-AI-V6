@@ -36,7 +36,7 @@ export default function Overview({ go }: { sub: string; go: (r: string) => void 
   const { telemetry, risk, setSymbol, askAI } = useStore();
   const acc = telemetry?.account;
   const ccy = acc?.currency || "USD";
-  // The API's day window keys on the OPEN time: fetch two days and keep what CLOSED in the last 24 h.
+  // The API's day window matches the open or the close: fetch two days and keep what CLOSED in the last 24 h.
   const todayRaw = usePoll<ClosedTrade[]>("/api/history?days=2&limit=1000&origin=broker", 60000);
   const today = useMemo(() => {
     const since = Date.now() - 86_400_000;

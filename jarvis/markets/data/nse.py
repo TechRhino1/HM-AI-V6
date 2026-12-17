@@ -136,7 +136,8 @@ def market_status() -> Dict[str, Any]:
     data, host = CLIENT.get_json("/api/marketStatus", ttl=30, referer="/")
     cm = next((m for m in data.get("marketState", []) if m.get("market") == "Capital Market"), {})
     return {
-        "open": str(cm.get("marketStatus", "")).lower() == "open",
+        # NSE still answers "Open" around 05:30 IST, before the pre-open session has begun.
+        "open": str(cm.get("marketStatus", "")).lower() == "open" and datetime.now(IST).hour >= 9,
         "status": cm.get("marketStatus"),
         "trade_date": cm.get("tradeDate"),
         "message": cm.get("marketStatusMessage"),

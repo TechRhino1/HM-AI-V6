@@ -128,6 +128,13 @@ def load_live_expectancy(
     return _load_full(db_path, execution_mode)[0]
 
 
+def _canon(symbol) -> str:
+    """One key per instrument: the journal holds XAUUSD and the broker's GOLD.i# for the same gold."""
+    from jarvis.data.symbol_registry import resolve
+    sym = str(symbol or "").upper().strip()
+    return resolve(sym).canonical.upper() if sym else ""
+
+
 def _load_full(
     db_path: Optional[str] = None,
     execution_mode: str = "demo",
@@ -207,7 +214,7 @@ def _load_full(
                     r_i = (float(exit_price) - float(entry)) / risk
                 else:
                     r_i = (float(entry) - float(exit_price)) / risk
-            sym = str(symbol or "").upper().strip()
+            sym = _canon(symbol)
             if not sym:
                 continue
             try:
@@ -278,7 +285,7 @@ def is_quarantined(
     if min_expectancy_r is None:
         min_expectancy_r = _cfg_threshold()
     stats = load_live_expectancy(db_path=db_path, execution_mode=execution_mode)
-    rec = stats.get((str(symbol or "").upper().strip(), str(strategy)))
+    rec = stats.get((_canon(symbol), str(strategy)))
     if rec is None:
         return False
     n, exp_r = rec
@@ -290,7 +297,7 @@ def is_quarantined(
     # edge? If so it re-enters Play — allowed to trade again, subject to a
     # neutral size multiplier until the aggregate turns around as well.
     details = _load_full(db_path, execution_mode)[1]
-    rs = details.get((str(symbol or "").upper().strip(), str(strategy))) or ()
+    rs = details.get((_canon(symbol), str(strategy))) or ()
     if len(rs) >= GRADUATION_RECENT_N:
         recent = list(rs)[-GRADUATION_RECENT_N:]
         recent_exp = sum(recent) / len(recent)
@@ -327,7 +334,7 @@ def expectancy_state(
         "graduated": False,
         "size_multiplier": 1.0,
     }
-    sym = str(symbol or "").upper().strip()
+    sym = _canon(symbol)
     strat = strat_name(strategy) if strategy else ""
     if not sym or not strat or strat == "?":
         return empty
@@ -388,7 +395,7 @@ def expectancy_risk_multiplier(
     learns from what it actually traded, never from absence of evidence.
     """
     base = 1.0
-    sym = str(symbol or "").upper().strip()
+    sym = _canon(symbol)
     strat = strat_name(strategy) if strategy else ""
     if not sym or not strat or strat == "?":
         return base
@@ -433,7 +440,7 @@ def quarantine_report(
     stats = load_live_expectancy(db_path=db_path, execution_mode=execution_mode)
     out: Dict[str, Dict[str, float]] = {}
     for (sym, strat), (n, exp_r) in stats.items():
-        if symbol and sym != str(symbol).upper().strip():
+        if symbol and sym != _canon(symbol):
             continue
         q = is_quarantined(
             sym, strat, min_trades=min_trades, min_expectancy_r=min_expectancy_r,

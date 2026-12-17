@@ -735,7 +735,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._get_intelligence_prefix(path, query)
             elif path in ("/api/telemetry_state", "/api/telemetry"):
                 self._get_telemetry_state(query)
-            elif path in ("/api/monitor", "/api/gates/stats", "/api/decisions", "/api/verifier/recent", "/api/strategies"):
+            elif path in ("/api/monitor", "/api/gates/stats", "/api/decisions", "/api/verifier/recent", "/api/strategies", "/api/features"):
                 self._get_monitor(path, query)
             elif path == "/api/alerts":
                 self._get_alerts(query)
@@ -1129,6 +1129,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 "oos_expectancy_r": getattr(prof, "oos_expectancy_r", None),
                 "oos_profit_factor": getattr(prof, "oos_profit_factor", None),
                 "refusal": _eg.deployment_refusal(sym),
+                # What the evidence says; text here with no refusal = trading only by operator override.
+                "override": None if _eg.deployment_refusal(sym) else _eg._evidence_refusal(sym),
                 # The per-style engine holdout the gate actually decides on (the oos_* above are
                 # the calibrator's stamps, used only when no engine evidence exists).
                 "styles": {st: {"holdout_trades": ev.get("trades"),
@@ -1168,6 +1170,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 days = 60
             days = max(1, min(days, 3650))
+            symbol_filter = str((query.get("symbol") or [""])[0]).strip().upper()
 
             # `days` has to reach the journal query as well as the MT5
             # fetch below. It used to reach only MT5, so the Window
@@ -1183,7 +1186,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             origin_filter = [p.strip() for p in raw_origin.split(",") if p.strip()] or None
 
             trades = TRADE_DB.fetch_recent_trades(
-                limit=limit, days=days, origin=origin_filter) or []
+                # one symbol's rows are picked below: the limit must not cut them first
+                limit=2000 if symbol_filter else limit, days=days, origin=origin_filter) or []
 
             # Also fetch live closed deals from MT5 broker account
             # Deals merged in from MT5 are broker rows, so they only
@@ -1227,6 +1231,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                         "SELECT position_id FROM executed_trades WHERE position_id IS NOT NULL "
                         "UNION SELECT ticket FROM executed_trades WHERE ticket IS NOT NULL")}
                     _costs: Dict[int, float] = {}
+                    _entries = {int(getattr(d, "position_id", 0) or 0): float(d.price)
+                                for d in mt5_deals if getattr(d, "entry", None) == 0}
                     for d in mt5_deals:  # commission and swap booked on BOTH legs: net like the journal
                         _pid = int(getattr(d, "position_id", 0) or 0)
                         _costs[_pid] = _costs.get(_pid, 0.0) + float(getattr(d, "commission", 0.0) or 0.0) \
@@ -1256,7 +1262,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                                     "symbol": sym_clean,
                                     "action": orig_action,
                                     "type": orig_action,
-                                    "entry_price": float(d.price),
+                                    # None when the opening deal is older than the window
+                                    "entry_price": _entries.get(_pid),
                                     "volume": float(d.volume),
                                     # The merge only keeps out-deals
                                     # (entry == 1), so this moment
@@ -1292,7 +1299,6 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             # Sort newest first
             trades.sort(key=lambda x: str(x.get("timestamp", "")), reverse=True)
 
-            symbol_filter = str((query.get("symbol") or [""])[0]).strip().upper()
             if symbol_filter:
                 trades = [t for t in trades if str(t.get("symbol", "")).upper() == symbol_filter]
 
@@ -1461,6 +1467,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
             from jarvis.forward_tests.modes import order_status
             _orders = order_status()
+            _session = SessionEngine.get_current_session().current_session
             symbols_data = []
             for sym_name, spec in _REGISTRY.items():
                 is_enabled = sym_name in active_symbols
@@ -1469,7 +1476,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 # Session status
                 mkt_status = SessionEngine.get_market_trading_status(sym_name)
                 is_open = mkt_status.get("is_open", True)
-                session_name = mkt_status.get("current_session", "GLOBAL")
+                session_name = _session
 
                 # Live quote / spread
                 sym_spec = self.mt5_client.get_symbol_trading_spec(sym_name) if (hasattr(self, "mt5_client") and self.mt5_client and hasattr(self.mt5_client, "get_symbol_trading_spec")) else {}
@@ -1743,6 +1750,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 "/api/action/set_mode",
                 "/api/action/emergency_stop",
                 "/api/action/set_strategy_mode",
+                "/api/action/set_feature",
                 "/api/action/reset_kill_switch",
                 "/api/action/rollback_settings",
                 "/api/action/set_governor_throttle",
@@ -1782,6 +1790,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._post_action_auto_select_prefix(path, data)
             elif path == "/api/action/toggle_safe_mode":
                 self._post_action_toggle_safe_mode()
+            elif path in ("/api/action/engine_keepalive", "/api/action/set_governor_throttle") and not isinstance(
+                    data.get("enabled" if path.endswith("keepalive") else "on"), bool):
+                self._send_json({"status": "ERROR", "error": "the body must say true or false"}, 400)
             elif path == "/api/action/engine_keepalive":
                 if data.get("enabled") is True:
                     if os.path.exists(ENGINE_KEEPALIVE_OFF):
@@ -1791,6 +1802,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"enabled": not os.path.exists(ENGINE_KEEPALIVE_OFF)})
             elif path == "/api/action/set_strategy_mode":
                 self._set_strategy_mode(data)
+            elif path == "/api/action/set_feature":
+                self._set_feature(data)
             elif path == "/api/action/set_governor_throttle":
                 from jarvis.config.settings import persist_governor_throttle
                 on = data.get("on") is True
@@ -2135,9 +2148,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
     def _post_action_close_all_positions(self):
         """POST /api/action/close_all_positions"""
-        results = self.mt5_client.close_all_positions()
+        from jarvis.execution.mt5_client import close_all_checked
+        results, closed, problem = close_all_checked(self.mt5_client)
         self._resync_broker_state()
-        self._send_json({"status": "SUCCESS", "closed_count": len(results), "details": results})
+        self._send_json({"status": "FAILED" if problem else "SUCCESS", "closed_count": closed, "details": results,
+                         **({"error": f"Closed {closed}; {problem}. Check MT5."} if problem else {})})
 
     def _account_mode(self) -> str:
         mode = str(getattr(getattr(self, "mt5_client", None), "mode", "") or "").lower()
@@ -2159,9 +2174,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         else:
             cb = self._account_circuit_breaker()
             cb.trip(reason)
-            cancelled = self.mt5_client.cancel_all_pending_orders() if (hasattr(self, "mt5_client") and self.mt5_client) else []
-            closed = self.mt5_client.close_all_positions() if (close_pos and hasattr(self, "mt5_client") and self.mt5_client) else []
-            res = {"status": "SUCCESS", "circuit_breaker": "TRIPPED", "reason": reason, "orders_cancelled": len(cancelled), "positions_closed": len(closed)}
+            from jarvis.execution.mt5_client import cancel_all_checked, close_all_checked, stop_result
+            client = getattr(self, "mt5_client", None)
+            cancelled, p1 = cancel_all_checked(client) if client else (0, None)
+            _, closed, p2 = close_all_checked(client) if (close_pos and client) else ([], 0, None)
+            res = stop_result(reason, cancelled, closed, [p1, p2])
         if close_pos and hasattr(self, "mt5_client") and self.mt5_client:
             self._resync_broker_state()
         self._send_json(res)
@@ -2482,7 +2499,13 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"status": "FAILED", "reason": f"Invalid mode '{mode}'. Choose AUTO_PILOT, TRAIL, PROTECT_ONLY, or OFF", "success": False}, status_code=200)
             return
 
-        if hasattr(self, "orchestrator") and self.orchestrator and hasattr(self.orchestrator, "position_monitor") and self.orchestrator.position_monitor:
+        monitor = getattr(getattr(self, "orchestrator", None), "position_monitor", None)
+        if monitor:
+            pos = next((p for p in getattr(self.state_manager, "positions", None) or [] if p.ticket == ticket), None)
+            if pos is not None and not monitor._is_manual_trade(pos):
+                why = "The engine opened this trade and manages it by its own exit rules; a management mode applies only to manual trades."
+                self._send_json({"status": "FAILED", "reason": why, "error": why, "success": False})
+                return
             applied_mode = self.orchestrator.position_monitor.set_manual_mode(ticket=ticket, mode=mode)
         else:
             applied_mode = mode
@@ -2562,6 +2585,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 "maintenance": getattr(orch, "last_maintenance", None),
                 "history": list(getattr(orch, "monitor_history", None) or []),
             })
+        elif path == "/api/features":
+            from jarvis.config.features import status as _features
+            self._send_json({"features": _features()})
         elif path == "/api/strategies":
             from jarvis.forward_tests import modes as _modes
             from jarvis.intelligence import allocator as _alloc
@@ -2584,8 +2610,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             hours = _num("hours", 24.0, 0.25, 168.0)
             since = _t.time() - hours * 3600.0
             from jarvis.config.paths import DATA_DIR
-            rows = _sm.read_decisions(os.path.join(DATA_DIR, "decisions"), since=since, limit=1000,
-                                      origin=_q("origin"))
+            rows = _sm.read_decisions(os.path.join(DATA_DIR, "decisions"), since=since, limit=100_000,
+                                      max_lines=1_000_000, origin=_q("origin"))
             if not rows:  # no journal file in the window (e.g. offline): fall back to memory
                 rows = list(_dj.RECENT)
             stats = _sm.gate_stats(rows, hours, _t.time(), origin=_q("origin") or None)
@@ -2865,6 +2891,27 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             _alloc.start(name, was_real=(old == "real"), state_dir=_modes.STATE_DIR)  # starts where it was
         audit("strategy_mode_changed", user=actor, name=name, old=old, new=mode, confirm_unproven=confirm)
         self._send_json({"status": "SUCCESS", "name": name, "old": old, "mode": mode, "applied": True})
+
+    def _set_feature(self, data: Dict[str, Any]) -> None:
+        """{key, on, confirm}: flip one dashboard feature (jarvis/config/features.py). Turning on one that adds
+        orders, loosens a gate or failed its test, or turning off a safety check, needs confirm: true (else 409)."""
+        from jarvis.config import features as _f
+        from jarvis.learning.model_registry import audit
+        key, on = data.get("key"), data.get("on")
+        if not isinstance(key, str) or key not in _f.FEATURES or not isinstance(on, bool):
+            self._send_json({"status": "ERROR", "error": f"unknown feature {key!r} or value {on!r}"}, 400)
+            return
+        f = _f.FEATURES[key]
+        if (f.confirm if on else f.group == "safety") and data.get("confirm") is not True:
+            self._send_json({"status": "CONFIRM_REQUIRED", "error": f"{key}: {f.note} "
+                             "Resend with confirm: true."}, 409)
+            return
+        actor, old = self._actor(), _f.is_on(key)
+        if not _f.set_feature(key, on, author=actor):
+            self._send_json({"status": "ERROR", "error": "could not persist config/settings.json"}, 500)
+            return
+        audit("feature_changed", user=actor, name=key, old=old, new=on)
+        self._send_json({"status": "SUCCESS", "key": key, "on": on})
 
     def _reset_kill_switch(self, data: Dict[str, Any]) -> None:
         from jarvis.forward_tests import modes as _modes

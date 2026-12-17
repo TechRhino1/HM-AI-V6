@@ -15,7 +15,7 @@ Rule types (``type`` field):
   ledger_event           (no params; optional symbol)  target/stop/expiry close of a recommendation
   new_recommendation     symbol ("ANY" for every symbol)
   expiry_pin             symbol, pct            expiry day and spot within pct % of max pain
-  event_upcoming         symbol, days
+  event_upcoming         symbol, days, market (IN|US)   NSE events, or a US company's next earnings date
 """
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ import uuid
 from collections import deque
 from datetime import datetime
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from .data.nse import IST
 from .data.store import _db, _lock
@@ -51,7 +52,8 @@ RULE_TYPES: Dict[str, Dict[str, Any]] = {
     "ledger_event": {"required": [], "props": {"symbol": {"type": "string"}}},
     "new_recommendation": {"required": [], "props": {"symbol": {"type": "string"}}},
     "expiry_pin": {"required": ["symbol", "pct"], "props": {"symbol": {"type": "string"}, "pct": {"type": "number"}}},
-    "event_upcoming": {"required": ["symbol", "days"], "props": {"symbol": {"type": "string"}, "days": {"type": "integer"}}},
+    "event_upcoming": {"required": ["symbol", "days"], "props": {
+        "symbol": {"type": "string"}, "market": {"type": "string", "enum": ["IN", "US"]}, "days": {"type": "integer"}}},
 }
 
 # Fired alerts waiting for the telemetry SSE stream (bounded; each stream remembers the last id it sent).
@@ -99,7 +101,7 @@ def validate_rule(rule: Dict[str, Any]) -> Dict[str, Any]:
     missing = [k for k in spec["required"] if k not in out]
     if missing:
         raise ValueError(f"{t} needs {missing}")
-    if t == "level_cross":
+    if t in ("level_cross", "event_upcoming"):
         out.setdefault("market", "IN")
     if t == "oi_wall_cross":
         out["nth"] = max(1, min(3, out.get("nth", 1)))
@@ -226,6 +228,10 @@ class LiveInputs:
             return None
         q = {k: [v] for k, v in (query or {}).items()}
         return self._once(("inst", slug, tuple(sorted((query or {}).items()))), lambda: fn(q))
+
+    def earnings(self, symbol: str) -> Optional[Dict[str, Any]]:
+        from .equities import service
+        return self._once(("earnings", symbol), lambda: service.earnings_date(symbol, "US"))
 
     def oi_spurts(self) -> Optional[Dict[str, Any]]:
         from .data import feeds
@@ -447,9 +453,15 @@ def _parse_date(s: Any) -> Optional[datetime]:
 
 
 def _event_upcoming(r, st, inp) -> Check:
-    d = inp.inst("events", {"symbol": r["symbol"]})
-    rows = (d or {}).get("upcoming") or (d or {}).get("rows") or []
-    today = datetime.now(IST).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+    if r.get("market") == "US":
+        d = inp.earnings(r["symbol"])
+        if not d or not d["date"]:
+            return st, None
+        rows, tz = [{"date": d["date"], "purpose": f"Earnings on {d['date']}"}], ZoneInfo("America/New_York")
+    else:
+        d, tz = inp.inst("events", {"symbol": r["symbol"]}), IST
+        rows = (d or {}).get("upcoming") or (d or {}).get("rows") or []
+    today = datetime.now(tz).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
     hits = []
     for x in rows:
         if str(x.get("symbol", r["symbol"])).upper() != r["symbol"]:

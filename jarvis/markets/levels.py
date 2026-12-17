@@ -931,13 +931,14 @@ def chart_read(symbol: str, market: str, interval: str, provider: Any = "auto") 
             p, note = None, f"provider unavailable: {exc}"
     if p is not None:
         import json
+        from jarvis.ai.client import quick_chat
         from jarvis.ai.providers.base import ProviderError
         prompt = ("Facts (JSON):\n" + json.dumps(facts, default=str) + "\n\nWrite exactly 5 bullets, one line each, starting with '- ': "
                   "1) trend/regime, 2) key levels above/below with their measured hold rates (or say 'context · not validated' / "
                   "'insufficient history'), 3) what the engine is doing and why, 4) risks (adverse flags, gates, devil threats), "
                   "5) what would change the view. Use only numbers present in the facts.")
         try:
-            res = p.chat([p.user(prompt)], [], SYSTEM, effort="low")
+            res = quick_chat(p, prompt, SYSTEM)
             lines = [re.sub(r"^\s*(?:[-*•]|\d[.)])\s*", "", ln).strip() for ln in (res.text or "").splitlines() if ln.strip()]
             lines = [ln for ln in lines if ln][:5]
             if res.stop_reason != "refusal" and len(lines) >= 3 and grounded(" ".join(lines), facts):

@@ -1,6 +1,24 @@
-# HM-AI-V6 (HM Algo 6.0) — Institutional Quantitative MT5 Trading System
+# HM Algo — Institutional Quantitative MT5 Trading System
 
-An institutional-grade, multi-factor adaptive algorithmic trading architecture built for MetaTrader 5 (MT5). The system integrates Smart Money Concepts (ICT/SMC), Wyckoff accumulation/distribution frameworks, Minervini Trend Templates, Volatility Contraction Patterns (VCP), dynamic Fractional Kelly risk management, and a **calibrated win-rate pipeline** to achieve high-expectancy trade execution.
+> ## ⚠️ STATUS (honest, current as of 2026-12-16)
+>
+> **This is a stable, well-tested trading *platform* — not a proven profitable strategy.**
+> The main SMC/confluence engine has **no validated positive edge**: 0 of 384 symbol × style ×
+> target cells pass a cost-honest out-of-sample test; the "top edge" strategies previously
+> claimed in this README (`LIQUIDITY_SWEEP_REVERSAL`, `RANGE`) were measured negative and
+> disabled. The live demo record is ~31–34% win rate, profit factor 0.47–0.74 and net negative.
+> The honest gate therefore refuses essentially every setup; `default_mode` is `demo` and
+> `gates.practice_mode` admits some demo fills **to exercise the order path, not as evidence of profit**.
+>
+> **Do not enable live trading.** Live requires positive out-of-sample expectancy, PF ≥ 1.2,
+> DD ≤ 5%, ≥8 symbols with edge, DSR ≥ 0.95, and an explicit `JARVIS_CONFIRM_LIVE=1`.
+> See `reports/NO_TRADES_AND_SMALL_ACCOUNT_2026-12-12.md` and `reports/LOSS_ROOT_CAUSE_AUDIT_2026-11-27.md`.
+>
+> The feature descriptions below document the **architecture**, not measured performance.
+> Where a description conflicts with executable code, the code wins — the known differences
+> are called out inline.
+
+An institutional-grade, multi-factor adaptive algorithmic trading architecture built for MetaTrader 5 (MT5). The system integrates Smart Money Concepts (ICT/SMC), Wyckoff accumulation/distribution frameworks, Minervini Trend Templates, Volatility Contraction Patterns (VCP), dynamic Fractional Kelly risk management, and a **calibrated win-rate pipeline**. The calibration pipeline is a *refusal mechanism* (it estimates win probability and rejects setups without edge) — it does not create edge.
 
 ---
 
@@ -26,21 +44,25 @@ An institutional-grade, multi-factor adaptive algorithmic trading architecture b
 ### 4. Advanced Regime & Confluence Stack
 - **Wyckoff / ICT Fusion:** Recognizes Wyckoff Springs, Upthrusts, Accumulation/Distribution phases, and Change of Character (CHoCH).
 - **Minervini Trend Template & VCP:** Measures multi-stage volatility contractions and multi-timeframe moving average slope alignment.
-- **Hard Confluence Gate:** Enforces institutional quality hurdles (Score >= 65/100 for Forex, >= 55/100 for Commodities & Crypto).
+- **Hard Confluence Gate:** Enforces quality hurdles on the AI score *and* master confluence. Executable floors are per style/asset (56–70+ in `decision_engine.py:_gate_thresholds`, higher for indices/BTC), plus a master-confluence veto (18–24). The old "65 Forex / 55 commodities" summary is stale — the code is authoritative.
 
 ### 5. Professional Trade Management & Execution Protocol
-- **Asset-Adaptive Partial Exits:**
-  - Takes 33% profit at 1.5R (Forex) or 1.8R (Gold/Crypto).
-  - Automatically moves Stop Loss to true Breakeven (0.0R) to eliminate downside risk on remaining position.
-- **Dynamic ATR Chandelier Trailing Stop:** Trails remaining runner positions with a 1.5x ATR buffer from recent swing extremes, allowing macro trends to run without premature suffocation.
-- **24-Bar Time Stop:** Force-closes stale, non-moving trades after 24 hours on H1 if 0.5R favorable excursion is not achieved, preventing capital lock-up.
+> **Note:** the shipped defaults in `jarvis/execution/exit_policy.py` are the authority.
+> The "legacy" defaults are partial cash-out at **0.75R / 50%**, breakeven at **+2.0R**,
+> trail activation at **1.0R** with a **1.0× ATR** trail; several milestone/progress locks
+> ratchet the stop (some to −0.35R after a +1R peak). The live configured mode is
+> `exit_mode = institutional_lock` (lock at +1R, 0.7R trail) with crypto on the hold list.
+> Exit studies found **no rule beats the live lock in both halves of the data** — exits are
+> not the source of the losses.
+- **Asset-Adaptive Partial Exits:** legacy fast-cash partial at 0.75R/50%; `institutional_lock` instead moves the stop at +1R.
+- **Breakeven:** the shipped trigger is **+2.0R**, not 0.0R. A premature BE was a documented cause of past losses and was deliberately removed.
+- **ATR Trailing Stop:** default runner trail is **1.0× ATR** (not 1.5×), activated at 1.0R; the chandelier variant was tested and rejected.
+- **Time Stop:** live `evaluate_exit` closes a trade below +0.10R after **120 minutes**; the backtest's bar-count variant differs (a known parity gap being addressed).
 
 ### 6. Consecutive Loss Circuit Breakers & Fractional Kelly Position Sizing
-- **Streak Protection:**
-  - 2 consecutive losses -> automatically cuts position risk by 50%.
-  - 3 consecutive losses -> activates a 4-bar mandatory cooling-off period.
-  - Daily Drawdown >= 3.0% -> halts all new executions for the remainder of the trading day.
-- **Dynamic Kelly Allocation:** Dynamically scales trade size using Quarter-Kelly optimal sizing adjusted for high-water mark drawdown.
+- **Streak Protection:** `jarvis/risk/circuit_breaker.py` uses a 5-loss limit with a 3-loss velocity window; risk multipliers are 0.65× at 2 losses and 0.45× at 3 (`loss_cooldown.py` adds 15–30 min cooloffs). The "50% cut / 4-bar cooldown" summary is stale.
+- **Drawdown Halts:** the effective config uses `max_daily_loss_pct = 5.0` and `max_drawdown_pct = 20.0` (3% is stale). These count *booked* losses; open + incoming risk is a known gap (`FULL_AUDIT_2_2026-12-04.md` B2).
+- **Dynamic Kelly Allocation:** Quarter-Kelly is **computed and journalled but not applied** by the sizer; sizing uses configured risk % with reduce-only multipliers (drawdown, streak, heat, correlation, volatility).
 
 ### 7. Execution Mode Safety Gate (`JARVIS_CONFIRM_LIVE=1`)
 - **Default Safety Guard:** If execution mode is configured to `"live"` without `JARVIS_CONFIRM_LIVE=1` explicitly set in environment variables, the system logs a prominent warning banner and safely forces execution mode to `"paper"`.
@@ -192,6 +214,15 @@ python tools/gate_attribution.py --out <dir>
 ---
 
 ## 📊 Backtest Benchmarks (Real MT5 Data)
+
+> **These figures are historical and superseded.** They predate the 2026-11/12 audits and are
+> **not** evidence of a tradeable edge. Later cost-honest, pre-registered studies found
+> 0/384 cells with edge, DSR < 0.95 everywhere, and negative live expectancy. The headline
+> "71.78% win rate" below sits next to **expectancy −0.036R** (a losing system); the
+> "top edge strategy/regime" claims were disabled as losers. Read `reports/INDEX.md`, then
+> `reports/NO_TRADES_AND_SMALL_ACCOUNT_2026-12-12.md` and `reports/FULL_AUDIT_2_2026-12-04.md`
+> for the current verdict. `reports/INDEX.md` itself stops at 2026-11-29 — the December
+> reports are newer and more negative.
 
 ### 3-Month Calibrated Profile (16 Symbols, 698 Trades)
 

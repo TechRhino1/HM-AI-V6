@@ -121,7 +121,7 @@ class AutoSelectionService:
 
     def __init__(self, orchestrator_getter: Callable[[], Any], *, auto_prewarm: bool = False):
         self._get_orchestrator = orchestrator_getter
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # get() starts the background refresh while holding it
         self._compute_lock = threading.Lock()
         self._cached: Optional[Dict[str, Any]] = None
         self._cached_at: float = 0.0
@@ -797,54 +797,22 @@ class IntelligenceService:
 
         missed = []
         for item in radar_items:
-            decision = str(item.get("decision", "")).upper()
-            is_tradeable = item.get("is_tradeable", False)
-            auth_res = item.get("auth_res") or {}
-            authorized = auth_res.get("authorized", False)
-            failing = item.get("failing_reasons") or []
-
-            if not is_tradeable or decision != "EXECUTE" or not authorized or failing:
-                reason = auth_res.get("reason") or (failing[0] if failing else "Failed minimum quality threshold")
-                gate = "QUALITY_GATE"
-                if "STYLE_FILTER" in reason:
-                    gate = "STYLE_FILTER"
-                elif "CONFIDENCE_GATE" in reason:
-                    gate = "CONFIDENCE_GATE"
-                elif "CALIBRATED_ENTRY" in reason:
-                    gate = "CALIBRATED_ENTRY"
-                elif "ASIAN_SESSION" in reason:
-                    gate = "ASIAN_SESSION_BLACKOUT"
-                elif "COOLDOWN" in reason:
-                    gate = "COOLDOWN_GUARD"
-                elif "CIRCUIT_BREAKER" in reason:
-                    gate = "CIRCUIT_BREAKER"
-                elif "SPREAD" in reason:
-                    gate = "SPREAD_FILTER"
-                elif "REGIME" in reason:
-                    gate = "REGIME_FILTER"
-
-                direction = str(item.get("direction") or item.get("bias") or "FLAT").upper()
-                entry = float(item.get("entry_price") or item.get("current_price") or 0.0)
-                now = float(item.get("current_price") or 0.0)
-                # Did refusing it help? Price moving against the side means the gate saved money.
-                if entry > 0 and now > 0 and direction in ("BUY", "SELL"):
-                    protected = now < entry if direction == "BUY" else now > entry
-                else:
-                    protected = None
-                missed.append({
-                    "symbol": item.get("symbol", "UNKNOWN"),
-                    "direction": direction,
-                    "style": item.get("trade_style") or item.get("style") or "UNKNOWN",
-                    "confidence": item.get("confidence") or item.get("model_confidence", 0.0),
-                    "entry_price": entry,
-                    "current_price": now,
-                    "sl": item.get("stop_loss", 0.0),
-                    "tp": item.get("take_profit", 0.0),
-                    "gate": gate,
-                    "reason": reason,
-                    "protected_capital": protected,
-                    "timestamp": snap.get("timestamp", "")
-                })
+            side = str(item.get("bias") or "").upper()
+            if side not in ("BUY", "SELL") or (str(item.get("decision", "")).upper() == "EXECUTE" and item.get("gate_passed")):
+                continue  # no setup, or not refused
+            reasons = [r for k in ("failing_reasons", "waiting_reasons", "rejection_reasons") for r in (item.get(k) or [])]
+            missed.append({
+                "symbol": item.get("symbol", "UNKNOWN"),
+                "direction": side,
+                "style": item.get("trade_style") or "UNKNOWN",
+                "win_prob": item.get("win_prob"),
+                "entry_price": item.get("entry_price"),
+                "current_price": item.get("current_price"),
+                "sl": item.get("stop_loss"),
+                "tp": item.get("take_profit"),
+                "reason": reasons[0] if reasons else (
+                    "Passed the quality gate; the engine is waiting" if item.get("gate_passed") else "No reason recorded"),
+            })
 
         _json(handler, {
             "status": "OK",

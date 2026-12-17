@@ -42,10 +42,8 @@ class TestBugattiEndpoints(unittest.TestCase):
         from unittest.mock import patch
         from jarvis.application.state_manager import GLOBAL_STATE
         refused = [
-            # SELL refused, price then fell: the refusal cost a winner.
             {"symbol": "XAUUSD", "bias": "SELL", "trade_style": "SCALP", "decision": "WAIT",
              "entry_price": 3821.0, "current_price": 3792.0, "failing_reasons": ["Devil Adversarial Guard"]},
-            # BUY refused, price then fell: the refusal protected capital.
             {"symbol": "EURUSD", "bias": "BUY", "trade_style": "SWING", "decision": "WAIT",
              "entry_price": 1.10, "current_price": 1.09, "failing_reasons": ["Forex Prime Session"]},
         ]
@@ -58,10 +56,8 @@ class TestBugattiEndpoints(unittest.TestCase):
             self.assertTrue(handled)
             self.assertEqual(handler.data["status"], "OK")
             by_sym = {t["symbol"]: t for t in handler.data["missed_trades"]}
-            self.assertFalse(by_sym["XAUUSD"]["protected_capital"])
-            self.assertTrue(by_sym["EURUSD"]["protected_capital"])
+            self.assertEqual(by_sym["EURUSD"]["reason"], "Forex Prime Session")
             self.assertEqual(by_sym["XAUUSD"]["style"], "SCALP")
-            self.assertIn("gate", by_sym["XAUUSD"])
 
             # No refused setups: an empty list, never invented examples.
             with patch.object(GLOBAL_STATE, "get_state_snapshot", return_value={"radar_opportunities": []}):

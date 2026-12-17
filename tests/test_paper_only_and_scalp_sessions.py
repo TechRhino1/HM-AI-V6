@@ -40,6 +40,11 @@ def _pass_with(strategy):
 
 
 def test_a_paper_only_strategy_is_recorded_on_paper_and_sends_nothing(monkeypatch):
+    # This test is about the paper-only gate, not about whether the engine is enabled.
+    # Set the dispatch switch explicitly so the result does not depend on the
+    # operator's config/settings.json (engine_dispatch is false by default after
+    # the 2026-12-16 profit restoration).
+    monkeypatch.setattr(SETTINGS.trading, "engine_dispatch", True)
     monkeypatch.setattr(SETTINGS.trading, "engine_dispatch_styles", [])
     monkeypatch.setattr(SETTINGS.trading, "paper_only_strategies", ["CHOCH_STRUCTURAL_REVERSAL"])
     o, paper, rec = _pass_with(SimpleNamespace(value="CHOCH_STRUCTURAL_REVERSAL"))

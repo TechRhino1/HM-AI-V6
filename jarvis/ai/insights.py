@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import client
@@ -52,16 +53,20 @@ def rules(account: Optional[Dict[str, Any]], positions: Optional[List[Dict[str, 
     if streak >= 3:
         out.append({"id": "loss_streak", "level": "warn", "route": "portfolio/history", "title": f"{streak} losses in a row",
                     "detail": "Review the recent closed trades before adding risk."})
-    lots: Dict[str, float] = {}
+    # Dollars lost at the stop: lots of different markets cannot be added up.
+    from jarvis.observability.system_monitor import position_risk_usd
+    at_risk: Dict[str, float] = {}
     for p in positions or []:
         sym = str(p.get("symbol") or "").split("#")[0].split(".")[0]
-        lots[sym] = lots.get(sym, 0.0) + abs(_f(p.get("volume")))
-    total = sum(lots.values())
-    if len(lots) >= 2 and total > 0:
-        sym, top = max(lots.items(), key=lambda kv: kv[1])
+        row = SimpleNamespace(symbol=p.get("symbol"), type=p.get("type"), volume=abs(_f(p.get("volume"))),
+                              open_price=_f(p.get("open_price")), sl=_f(p.get("sl")))
+        at_risk[sym] = at_risk.get(sym, 0.0) + position_risk_usd(row)
+    total = sum(at_risk.values())
+    if len(at_risk) >= 2 and total > 0:
+        sym, top = max(at_risk.items(), key=lambda kv: kv[1])
         if top / total > 0.5:
             out.append({"id": "concentration", "level": "warn", "route": "portfolio/open", "symbol": sym,
-                        "title": f"{sym} is {top / total * 100:.0f}% of open lots", "detail": "Exposure is concentrated in one symbol."})
+                        "title": f"{sym} is {top / total * 100:.0f}% of open risk", "detail": f"${top:.2f} of the ${total:.2f} lost if every stop is hit."})
     eq, margin = _f((account or {}).get("equity")), _f((account or {}).get("margin"))
     if eq > 0 and margin / eq >= 0.5:
         out.append({"id": "margin", "level": "danger" if margin / eq >= 0.8 else "warn", "route": "portfolio/open",

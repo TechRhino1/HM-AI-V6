@@ -74,13 +74,13 @@ export function Performance() {
   return (
     <>
       <div className="grid cols-4">
-        <Stat label="Closed trades" value={String(totals.n)} hint={`all time · ${mode ? `${mode} account only` : "all accounts"}`} />
-        <Stat label="Net profit" value={signedMoney(totals.net, ccy)} tone={tone(totals.net)} hint="all time" />
+        <Stat label="Closed trades" value={String(totals.n)} hint={`all time · ${mode ? `${mode} account only` : "all accounts"} · trades in the journal`} />
+        <Stat label="Net profit" value={signedMoney(totals.net, ccy)} tone={tone(totals.net)} hint="all time · trades in the journal" />
         <Stat label="Win rate" value={pct(totals.wr, 1)} hint="all time" />
         <Stat label={`Max drawdown (${days}d)`} value={money(Math.abs(curve.maxDd), ccy)} tone={curve.maxDd < 0 ? "down" : ""} hint="realised, peak to trough" />
       </div>
 
-      <Card title="Equity curve" sub={`Cumulative realised P&L over ${curve.n} trades · drawdown below`}
+      <Card title="Equity curve" sub={`Cumulative realised P&L over ${curve.n} trades, including broker trades the journal does not hold · drawdown below`}
         actions={
           <select className="select" style={{ height: 30, width: 120 }} value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Window">
             {[30, 90, 180, 365].map((d) => <option key={d} value={d}>{d} days</option>)}

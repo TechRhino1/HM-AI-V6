@@ -503,8 +503,9 @@ class DataFeedEngine:
                 with DataFeedEngine.get_mt5_fetch_lock():
                     r = mt5.copy_rates_from_pos(_broker_sym, mt5_tf, start_pos, fetch_bars)
                     if r is None or len(r) == 0:
-                        # Fallback to pos 0 if start_pos returns empty
-                        r = mt5.copy_rates_from_pos(_broker_sym, mt5_tf, 0, fetch_bars)
+                        # A read can come back empty once. Same position: 0 is the bar still forming,
+                        # which a caller that asked for closed bars must not get.
+                        r = mt5.copy_rates_from_pos(_broker_sym, mt5_tf, start_pos, fetch_bars)
                 return r
 
             def _build(rates):

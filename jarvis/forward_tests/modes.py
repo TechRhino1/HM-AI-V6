@@ -135,13 +135,14 @@ def _kill_state(state_dir: str) -> Dict[str, Any]:
         return {}
 
 
-def tripped(module: str, state_dir: str = STATE_DIR) -> Optional[str]:
-    """Latched kill switch: once tripped it stays until the entry is removed from kill_switch.json."""
+def tripped(module: str, state_dir: str = STATE_DIR, latch: bool = True) -> Optional[str]:
+    """Latched kill switch: once tripped it stays until the entry is removed from kill_switch.json.
+    latch=False only reads it (a dashboard poll must not write state)."""
     st = _kill_state(state_dir)
     if module in st:
         return st[module].get("reason", "tripped")
     reason = kill_check(module, journal(module, state_dir))
-    if reason:
+    if reason and latch:
         st[module] = {"reason": reason, "tripped_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         os.makedirs(state_dir, exist_ok=True)
         tmp = os.path.join(state_dir, KILL_FILE + ".tmp")
@@ -166,6 +167,20 @@ def allocator_view(module: str, state_dir: str = STATE_DIR) -> Dict[str, Any]:
             "validated": allocator.VALIDATED}
 
 
+def account_equity(engine=None) -> Optional[float]:
+    """Current broker equity, or None when it cannot be read. The equity gate is fail-safe:
+    when equity is unknown the existing per-order sizing cap remains the final guard."""
+    eng = engine if engine is not None else _ENGINE
+    if eng is None:
+        return None
+    try:
+        acct = eng.mt5_client.get_account_snapshot()
+        eq = float(getattr(acct, "equity", 0.0) or 0.0)
+        return eq if eq > 0 else None
+    except Exception:  # noqa: BLE001 - a dashboard poll must not break on a broker hiccup
+        return None
+
+
 def real_allowed(module: str, state_dir: str = STATE_DIR, latch: bool = True) -> Tuple[bool, str]:
     """latch=False reads the kill switch without tripping it (a dashboard poll must not write state)."""
     mode = module_mode(module)
@@ -177,10 +192,13 @@ def real_allowed(module: str, state_dir: str = STATE_DIR, latch: bool = True) ->
             return False, "Auto mode: the allocator is holding it in shadow"
     elif mode != "real":
         return False, {"shadow": "set to Shadow (paper journal only)", "off": "switched off"}.get(mode, f"mode {mode}")
-    if latch:
-        reason = tripped(module, state_dir)
-    else:
-        reason = (_kill_state(state_dir).get(module) or {}).get("reason") or kill_check(module, journal(module, state_dir))
+    need = NEEDS_EQUITY.get(module)
+    if need:
+        eq = account_equity()
+        if eq is not None and eq < need:
+            return False, (f"equity ${eq:.0f} < ${need} needed for {module}'s minimum lot to fit "
+                           "the risk cap; its stop would be compressed inside market noise")
+    reason = tripped(module, state_dir, latch)
     return (False, f"kill switch: {reason}") if reason else (True, "")
 
 
@@ -272,6 +290,18 @@ def _real_stats(strategy: str) -> Dict[str, Any]:
         return {"error": str(e)[:120]}
 
 
+def allocator_v2_view(module: str, state_dir: str = STATE_DIR) -> Dict[str, Any]:
+    """Read-only allocator-v2 research view (pre-registered 2026-12-16). It never writes
+    state, never sends orders, and stays shadow until its gates pass. One module's failure
+    must not hide the dashboard, so any error is reported inline."""
+    try:
+        from jarvis.intelligence import allocator_v2 as V2
+        out = V2.decide(module, state_dir)
+        return {**out, "explanation": V2.explain(module, out)}
+    except Exception as e:  # noqa: BLE001 - a research view must never break the dashboard
+        return {"module": module, "state": "shadow", "error": str(e)[:120], "validated": False}
+
+
 def status(state_dir: str = STATE_DIR) -> List[Dict[str, Any]]:
     """One row per module for the dashboard (Phase C)."""
     kill = _kill_state(state_dir)
@@ -284,7 +314,8 @@ def status(state_dir: str = STATE_DIR) -> List[Dict[str, Any]]:
                      "evidence": sprt(m, nets), "shadow": {"trades": len(nets),
                                                            "sum_pct": round(sum(nets), 3) if nets else 0.0,
                                                            "curve": [round(c, 3) for c in accumulate(nets)][-200:]},
-                     "real": _real_stats(STRATEGY[m]), "replay": REPLAY[m], "allocator": allocator_view(m, state_dir)})
+                     "real": _real_stats(STRATEGY[m]), "replay": REPLAY[m], "allocator": allocator_view(m, state_dir),
+                      "allocator_v2": allocator_v2_view(m, state_dir)})
     return rows
 
 

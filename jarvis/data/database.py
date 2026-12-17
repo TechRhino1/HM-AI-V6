@@ -1218,8 +1218,9 @@ class SQLiteTradeDB:
             clauses = []
             params = []
             if days is not None:
-                clauses.append("datetime(timestamp) >= datetime('now', ?)")
-                params.append(f"-{max(1, int(days))} days")
+                # opened OR closed inside the window: a trade held for days still closed today
+                clauses.append("(datetime(timestamp) >= datetime('now', ?) OR datetime(closed_at) >= datetime('now', ?))")
+                params += [f"-{max(1, int(days))} days"] * 2
             if origin is not None:
                 wanted = _origin_filter(origin)
                 if not wanted:

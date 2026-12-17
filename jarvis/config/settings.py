@@ -807,8 +807,8 @@ def persist_legacy_dispatch(style: str, on: bool, author: str = "dashboard") -> 
 
 
 def restore_settings_version(version: str, author: str = "dashboard") -> bool:
-    """Roll config/settings.json back to a registered version. The strategy modes and the legacy dispatch
-    switches apply at once; every other setting in the file applies at the next engine restart."""
+    """Roll config/settings.json back to a registered version. The strategy modes, the legacy dispatch
+    switches and the dashboard features (config/features.py) apply at once; every other setting in the file applies at the next engine restart."""
     from jarvis.learning.model_registry import deploy_version
     deploy_version("settings", version, _LIVE_SETTINGS_PATH, reason="dashboard rollback", author=author)
     with open(_LIVE_SETTINGS_PATH, "r", encoding="utf-8") as f:
@@ -817,5 +817,7 @@ def restore_settings_version(version: str, author: str = "dashboard") -> bool:
     SETTINGS.forward_tests.modes = {str(k): str(v).lower() for k, v in (ft.get("modes") or {}).items()}
     SETTINGS.trading.engine_dispatch_styles = [str(s).upper() for s in (tr.get("engine_dispatch_styles") or [])]
     SETTINGS.trading.engine_dispatch = bool(tr.get("engine_dispatch", SETTINGS.trading.engine_dispatch))
+    from jarvis.config.features import apply_from
+    apply_from(doc)
     return True
 

@@ -230,8 +230,11 @@ class TestAdaptiveSameSymbolRisk(unittest.TestCase):
         self.assertTrue(reserved)
         self.assertEqual(self.risk_engine.get_total_reserved_risk_usd(), 100.0)
 
-        # Commit/release
+        # Commit: held two seconds, until the broker sync lists the new position
+        now = self.risk_engine._now()
         self.risk_engine.commit_risk("XAUUSD")
+        self.assertEqual(self.risk_engine.get_total_reserved_risk_usd(), 100.0)
+        self.risk_engine._now = lambda: now + 5.0
         self.assertEqual(self.risk_engine.get_total_reserved_risk_usd(), 0.0)
 
     def test_08_low_probability_rejection(self):

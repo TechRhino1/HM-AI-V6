@@ -542,6 +542,11 @@ def week52() -> Dict[str, Any]:
     return out
 
 
+def _lakh(rupees: Any) -> Optional[float]:
+    """This NSE feed sends turnover in rupees (contracts x lot x price), not lakh."""
+    return rupees / 1e5 if isinstance(rupees, (int, float)) else None
+
+
 def most_active(limit: int = 20) -> Dict[str, Any]:
     try:
         data, host = CLIENT.get_json(f"/api/snapshot-derivatives-equity?index=contracts&limit={limit}", ttl=60,
@@ -555,7 +560,7 @@ def most_active(limit: int = 20) -> Dict[str, Any]:
         out[f"by_{key}"] = [{"contract": r.get("identifier"), "instrument": r.get("instrument"), "underlying": r.get("underlying"),
                              "expiry": r.get("expiryDate"), "option_type": r.get("optionType"), "strike": r.get("strikePrice"),
                              "ltp": r.get("lastPrice"), "change_pct": r.get("pChange"), "contracts": r.get("numberOfContractsTraded"),
-                             "turnover_lakh": r.get("totalTurnover"), "oi": r.get("openInterest"), "spot": r.get("underlyingValue")}
+                             "turnover_lakh": _lakh(r.get("totalTurnover")), "oi": r.get("openInterest"), "spot": r.get("underlyingValue")}
                             for r in blk.get("data") or []]
         out[f"{key}_timestamp"] = blk.get("timestamp")
     as_of = _ist_epoch(str(out.get("volume_timestamp") or ""), "%d-%b-%Y %H:%M:%S")

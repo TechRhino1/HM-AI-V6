@@ -1,11 +1,11 @@
 import { usePoll } from "../../lib/hooks";
-import { dateTime, fixed, num, price } from "../../lib/format";
+import { fixed, num, pct, price } from "../../lib/format";
 import { Badge, Card, Empty, ErrorNote, Loading, sideTone } from "../../components/ui";
 
-interface Missed { symbol: string; direction: string; style: string; entry_price: number; current_price: number; sl: number; tp: number; gate: string; reason: string; protected_capital: boolean | null; timestamp: string }
+interface Missed { symbol: string; direction: string; style: string; entry_price: number; current_price: number; sl: number; tp: number; win_prob?: number; reason: string }
 type Profile = Record<string, any> & { symbol: string; asset_class: string };
 
-/** Research: setups the gates refused (and whether that protected capital), and each symbol's tuned profile. */
+/** Research: setups the gates refuse now, and each symbol's tuned profile. */
 export function Research() {
   const missed = usePoll<{ missed_trades: Missed[] }>("/api/intelligence/missed-trades", 120000);
   const profiles = usePoll<{ profiles: Record<string, Profile> }>("/api/intelligence/symbol-profiles", 0);
@@ -13,24 +13,22 @@ export function Research() {
 
   return (
     <>
-      <Card title="Refused setups" sub="Signals a gate blocked, and whether price then moved against them" flush>
+      <Card title="Refused setups" sub="Setups on the scanner now that a gate refuses, with its reason" flush>
         <ErrorNote error={missed.error} onRetry={missed.reload} />
         {missed.loading && !missed.data ? <Loading /> : missed.error && !missed.data ? null : !missed.data?.missed_trades?.length ? <Empty title="No refused setups recorded" /> : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>When</th><th>Symbol</th><th>Side</th><th>Style</th><th className="r">Entry</th><th className="r">Now</th><th>Blocked by</th><th>Outcome so far</th></tr></thead>
+              <thead><tr><th>Symbol</th><th>Side</th><th>Style</th><th className="r">Entry</th><th className="r">Now</th><th className="r">Win prob</th><th>Blocked by</th></tr></thead>
               <tbody>
                 {missed.data.missed_trades.map((m, i) => (
                   <tr key={i}>
-                    <td className="muted">{dateTime(m.timestamp)}</td>
                     <td><b>{m.symbol}</b></td>
                     <td><Badge tone={sideTone(m.direction)}>{m.direction}</Badge></td>
                     <td className="muted">{m.style.replace("_", " ").toLowerCase()}</td>
                     <td className="num">{price(m.entry_price)}</td>
                     <td className="num">{price(m.current_price)}</td>
+                    <td className="num">{pct(m.win_prob, 0)}</td>
                     <td className="muted" style={{ whiteSpace: "normal" }}>{m.reason}</td>
-                    <td>{m.protected_capital === true ? <Badge tone="up">Refusal saved money</Badge>
-                      : m.protected_capital === false ? <Badge tone="warn">Would be in profit</Badge> : <Badge>Unknown</Badge>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -66,8 +64,10 @@ export function Research() {
       </Card>
 
       <Card title="Regime policy" sub="Which regimes each style is allowed to trade (from the optimiser)">
-        <ErrorNote error={regime.error} onRetry={regime.reload} />
-        {!regime.data ? (regime.error ? null : <Loading />) : regime.data.status !== "OK"
+        {/* 503 = the optimiser has never been run: a state, not a fault to retry */}
+        {!regime.data ? (!regime.error ? <Loading /> : /no regime policy report/.test(regime.error)
+            ? <Empty title="No regime policy report">{regime.error}</Empty>
+            : <ErrorNote error={regime.error} onRetry={regime.reload} />) : regime.data.status !== "OK"
           ? <Empty title="No regime policy report">{regime.data.error}</Empty>
           : <pre className="mono" style={{ margin: 0, fontSize: 12, whiteSpace: "pre-wrap" }}>{JSON.stringify(regime.data, null, 2)}</pre>}
       </Card>

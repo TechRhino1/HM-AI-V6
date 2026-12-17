@@ -33,7 +33,8 @@ def _sweep():
         # Exclude git, cache, tests, scratch, and .gemini directories
         dirs[:] = [
             d for d in dirs
-            if d not in [".git", "__pycache__", ".pytest_cache", ".gemini", ".scratch", "scratch", "venv", ".venv", "Python315Libsite-packages", "legacy_audits"]
+            if d not in [".git", "__pycache__", ".pytest_cache", ".gemini", ".scratch", "scratch", "venv", ".venv", "Python315Libsite-packages", "legacy_audits",
+                         "research_out"]  # archived one-off scripts: importing one runs its whole replay
             and "site-packages" not in d.lower()
         ]
         

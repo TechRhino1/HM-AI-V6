@@ -1,0 +1,220 @@
+{
+ "gates": {
+  "min_trades": 30,
+  "min_pf": 1.2,
+  "min_r": 0.0,
+  "min_t": 2.0
+ },
+ "symbols": [
+  {
+   "symbol": "USDJPY#",
+   "n": 3,
+   "win_pct": 66.7,
+   "profit_factor": 2.334,
+   "net_pnl": 4.19,
+   "mean_r": 0.3153,
+   "t_r": 0.514,
+   "eligible": false
+  },
+  {
+   "symbol": "NAS100",
+   "n": 6,
+   "win_pct": 50.0,
+   "profit_factor": 1.023,
+   "net_pnl": 0.39,
+   "mean_r": 0.2635,
+   "t_r": 0.4,
+   "eligible": false
+  },
+  {
+   "symbol": "OILCASH#",
+   "n": 23,
+   "win_pct": 17.4,
+   "profit_factor": 0.918,
+   "net_pnl": -0.47,
+   "mean_r": -0.18,
+   "t_r": -1.14,
+   "eligible": false
+  },
+  {
+   "symbol": "US500",
+   "n": 3,
+   "win_pct": 33.3,
+   "profit_factor": 0.249,
+   "net_pnl": -1.96,
+   "mean_r": -0.3511,
+   "t_r": -0.69,
+   "eligible": false
+  },
+  {
+   "symbol": "GER40",
+   "n": 4,
+   "win_pct": 25.0,
+   "profit_factor": 0.771,
+   "net_pnl": -2.33,
+   "mean_r": -0.0314,
+   "t_r": -0.044,
+   "eligible": false
+  },
+  {
+   "symbol": "ETHUSD",
+   "n": 140,
+   "win_pct": 37.9,
+   "profit_factor": 0.938,
+   "net_pnl": -3.04,
+   "mean_r": -0.0123,
+   "t_r": -0.213,
+   "eligible": false
+  },
+  {
+   "symbol": "ETHBTC",
+   "n": 17,
+   "win_pct": 11.8,
+   "profit_factor": 0.099,
+   "net_pnl": -4.93,
+   "mean_r": -0.2296,
+   "t_r": -4.835,
+   "eligible": false
+  },
+  {
+   "symbol": "WTI",
+   "n": 4,
+   "win_pct": 50.0,
+   "profit_factor": 0.075,
+   "net_pnl": -5.92,
+   "mean_r": -0.4227,
+   "t_r": -1.434,
+   "eligible": false
+  },
+  {
+   "symbol": "USDJPY",
+   "n": 27,
+   "win_pct": 44.4,
+   "profit_factor": 0.698,
+   "net_pnl": -7.07,
+   "mean_r": -5.1203,
+   "t_r": -0.992,
+   "eligible": false
+  },
+  {
+   "symbol": "AUDUSD",
+   "n": 13,
+   "win_pct": 23.1,
+   "profit_factor": 0.382,
+   "net_pnl": -7.39,
+   "mean_r": -0.143,
+   "t_r": -1.005,
+   "eligible": false
+  },
+  {
+   "symbol": "NZDUSD",
+   "n": 20,
+   "win_pct": 40.0,
+   "profit_factor": 0.407,
+   "net_pnl": -8.61,
+   "mean_r": -0.0808,
+   "t_r": -0.504,
+   "eligible": false
+  },
+  {
+   "symbol": "UK100",
+   "n": 10,
+   "win_pct": 30.0,
+   "profit_factor": 0.379,
+   "net_pnl": -10.13,
+   "mean_r": -0.2098,
+   "t_r": -0.953,
+   "eligible": false
+  },
+  {
+   "symbol": "USDCAD",
+   "n": 24,
+   "win_pct": 37.5,
+   "profit_factor": 0.474,
+   "net_pnl": -10.35,
+   "mean_r": -0.1484,
+   "t_r": -1.148,
+   "eligible": false
+  },
+  {
+   "symbol": "USDCHF",
+   "n": 5,
+   "win_pct": 0.0,
+   "profit_factor": 0.0,
+   "net_pnl": -12.55,
+   "mean_r": -0.8649,
+   "t_r": -6.037,
+   "eligible": false
+  },
+  {
+   "symbol": "US30",
+   "n": 6,
+   "win_pct": 16.7,
+   "profit_factor": 0.195,
+   "net_pnl": -25.92,
+   "mean_r": -0.6636,
+   "t_r": -2.374,
+   "eligible": false
+  },
+  {
+   "symbol": "GOLD.i#",
+   "n": 5,
+   "win_pct": 40.0,
+   "profit_factor": 0.394,
+   "net_pnl": -36.5,
+   "mean_r": -0.3673,
+   "t_r": -0.928,
+   "eligible": false
+  },
+  {
+   "symbol": "EURUSD",
+   "n": 140,
+   "win_pct": 35.0,
+   "profit_factor": 0.589,
+   "net_pnl": -51.4,
+   "mean_r": -0.1186,
+   "t_r": -2.244,
+   "eligible": false
+  },
+  {
+   "symbol": "BTCUSD",
+   "n": 147,
+   "win_pct": 36.1,
+   "profit_factor": 0.697,
+   "net_pnl": -81.99,
+   "mean_r": -0.0948,
+   "t_r": -1.011,
+   "eligible": false
+  },
+  {
+   "symbol": "GBPUSD",
+   "n": 71,
+   "win_pct": 29.6,
+   "profit_factor": 0.174,
+   "net_pnl": -102.86,
+   "mean_r": -0.4052,
+   "t_r": -5.198,
+   "eligible": false
+  },
+  {
+   "symbol": "SOLUSD",
+   "n": 67,
+   "win_pct": 19.4,
+   "profit_factor": 0.064,
+   "net_pnl": -122.45,
+   "mean_r": -0.1711,
+   "t_r": -3.545,
+   "eligible": false
+  },
+  {
+   "symbol": "XAUUSD",
+   "n": 242,
+   "win_pct": 21.5,
+   "profit_factor": 0.21,
+   "net_pnl": -1507.63,
+   "mean_r": -0.5088,
+   "t_r": -5.99,
+   "eligible": false
+  }
+ ]
+}

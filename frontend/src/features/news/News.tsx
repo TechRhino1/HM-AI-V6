@@ -125,6 +125,7 @@ function Headlines({ items }: { items: Headline[] }) {
                 {h.summary && <div className="muted" style={{ fontSize: 13 }}>{h.summary}</div>}
                 <div className="row wrap" style={{ gap: 6, fontSize: 12 }}>
                   <span className="faint">{h.source} · {h.age_str}</span>
+                  {h.urgency === "BREAKING" && <Badge tone="down">breaking</Badge>}
                   {h.urgency === "HIGH_PRIORITY" && <Badge tone="warn">high priority</Badge>}
                   {(h.affected_assets || []).slice(0, 4).map((a) => <Badge key={a}>{a}</Badge>)}
                 </div>

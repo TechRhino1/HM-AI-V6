@@ -108,6 +108,7 @@ def excursion_stats(pairs) -> Dict[str, Any]:
 def performance_report(db, group_by: str = "symbol", execution_mode: Optional[str] = None,
                        account_login: Optional[int] = None) -> Dict[str, Any]:
     from jarvis.backtesting.metrics import PerformanceMetricsCalculator
+    from jarvis.data.symbol_registry import resolve
 
     if group_by not in GROUPS:
         raise ValueError(f"group_by must be one of {GROUPS}")
@@ -139,6 +140,8 @@ def performance_report(db, group_by: str = "symbol", execution_mode: Optional[st
         if r is not None:
             trade["r_multiple"] = r
         k = "UNKNOWN" if key is None else str(key)
+        if group_by == "symbol" and key is not None:  # USDJPY and USDJPY# are one market
+            k = resolve(k).canonical
         buckets[k].append(trade)
         req, fill = extra.get("requested_price"), extra.get("fill_price")
         if req and fill and sl and entry:

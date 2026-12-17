@@ -136,8 +136,10 @@ class IndexIBSForwardTest:
         if bid <= float(o["stop_px"]):
             now = datetime.now(timezone.utc)
             self._close_shadow(sym, o, min(float(o["stop_px"]), bid), now, exit_bar=o.get("entry_bar", ""), stopped=True)
-            self._real_exit(sym, reason=f"{TAG}_STOP_EXIT")
-            self.state["pending"].pop(sym, None)
+            if self._real_exit(sym, reason=f"{TAG}_STOP_EXIT"):
+                self.state["pending"].pop(sym, None)
+            else:                                        # _act tries again until the broker confirms
+                self.state["pending"][sym] = {"action": "EXIT", "bar": o.get("entry_bar", ""), "at": now.isoformat()}
 
     def _scan(self, sym: str) -> None:
         df = self.orch.data_feed.fetch_rates(sym, timeframe="D1", num_bars=15, include_current_bar=False)
@@ -181,7 +183,8 @@ class IndexIBSForwardTest:
             o = self.state["open"].get(sym)
             if o is not None:
                 self._close_shadow(sym, o, float(tick["bid"]), now, exit_bar=p["bar"], stopped=False)
-            self._real_exit(sym, reason=f"{TAG}_IBS_EXIT")
+            if not self._real_exit(sym, reason=f"{TAG}_IBS_EXIT"):
+                return                                   # stays pending: tried again until the broker confirms
         self.state["pending"].pop(sym, None)
 
     def _m5(self, sym: str, n: int) -> Optional[pd.DataFrame]:
@@ -252,15 +255,17 @@ class IndexIBSForwardTest:
                 return pos
         return None
 
-    def _real_exit(self, sym: str, reason: str) -> None:
+    def _real_exit(self, sym: str, reason: str) -> bool:
+        """True once no real position is left; False when the close failed or the broker could not be read."""
         pos = self._real_position(sym)
         if pos is None:
-            return
+            return getattr(self.orch.mt5_client, "last_positions_ok", True) is not False   # a failed read is not "flat"
         res = self.orch.mt5_client.close_position(pos.ticket)
         if res and res.get("status") in ("CLOSED", "PARTIALLY_CLOSED"):
             from jarvis.data import database
             database.TRADE_DB.set_exit_reason(pos.ticket, reason)
         logger.info("%s %s exit #%s (%s): %s", TAG, sym, pos.ticket, reason, res)
+        return bool(res and res.get("status") == "CLOSED")
 
     def _halted(self) -> bool:
         acct = self.orch.mt5_client.get_account_snapshot()

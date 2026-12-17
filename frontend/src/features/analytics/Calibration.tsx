@@ -1,5 +1,5 @@
 import { usePoll } from "../../lib/hooks";
-import { ago, fixed, num, pct, rMult, tone } from "../../lib/format";
+import { ago, fixed, isNum, num, pct, rMult, tone } from "../../lib/format";
 import { Badge, Card, Empty, ErrorNote, Loading, Stat } from "../../components/ui";
 import { useDeployment } from "./useDeployment";
 import { ParityNote, ScalpConditions, StrategyRecord, type CondRow, type StrategyRow } from "./CalibrationTables";
@@ -33,13 +33,14 @@ export function Calibration() {
   const cal = usePoll<ModelCal>("/api/intelligence/calibration", 300000);
   const rel = usePoll<Reliability>("/api/intelligence/reliability", 300000);
   const rows = dep.data?.symbols || [];
-  const passing = rows.filter((r) => !r.refusal).length;
+  const passing = rows.filter((r) => !r.refusal && !r.override).length;
+  const overridden = rows.filter((r) => !r.refusal && r.override).length;
 
   return (
     <>
       <Card title="Live deployment gate"
         sub={dep.data ? `A symbol may trade only with out-of-sample expectancy ≥ ${rMult(dep.data.min_oos_expectancy_r)} over ≥ ${dep.data.min_oos_trades} trades` : undefined}
-        actions={dep.data && <Badge tone={passing ? "up" : "down"} dot>{passing} of {rows.length} cleared</Badge>} flush>
+        actions={dep.data && <Badge tone={passing ? "up" : "down"} dot>{passing} of {rows.length} cleared{overridden ? `, ${overridden} on demo override` : ""}</Badge>} flush>
         <ErrorNote error={dep.error} onRetry={dep.reload} />
         {dep.data && <ParityNote parity={dep.data.parity} />}
         {dep.loading && !dep.data ? <Loading /> : !rows.length ? <Empty title="No calibrated profiles" /> : (
@@ -51,12 +52,14 @@ export function Calibration() {
                   <tr key={r.symbol}>
                     <td><b>{r.symbol}</b></td>
                     <td style={{ whiteSpace: "normal", maxWidth: 320 }}>
-                      {r.refusal ? <span title={r.refusal}><Badge tone="down">Blocked</Badge> <span className="faint" style={{ fontSize: 12 }}>{r.refusal.replace(/^[A-Z_]+:\s*/, "")}</span></span> : <Badge tone="up">Cleared</Badge>}
+                      {r.refusal ? <span title={r.refusal}><Badge tone="down">Blocked</Badge> <span className="faint" style={{ fontSize: 12 }}>{r.refusal.replace(/^[A-Z_]+:\s*/, "")}</span></span>
+                        : r.override ? <span title={r.override}><Badge tone="warn">Demo override</Badge> <span className="faint" style={{ fontSize: 12 }}>{r.override.replace(/^[A-Z_]+:\s*/, "")}</span></span>
+                        : <Badge tone="up">Cleared</Badge>}
                     </td>
                     <td className="muted">{r.geometry_mode || "—"}</td>
                     <td className="num">{r.tp_r ? `${fixed(r.tp_r, 1)}R` : "—"}</td>
                     <td className="num">{num(r.oos_trades, 0)}</td>
-                    <td className="num">{r.oos_win_rate !== undefined ? pct(r.oos_win_rate * 100, 1) : "—"}</td>
+                    <td className="num">{isNum(r.oos_win_rate) ? pct(r.oos_win_rate * 100, 1) : "—"}</td>
                     <td className={`num ${tone(r.oos_expectancy_r)}`}>{rMult(r.oos_expectancy_r)}</td>
                     <td className="num">{fixed(r.oos_profit_factor, 2)}</td>
                   </tr>
@@ -168,9 +171,11 @@ export function Calibration() {
                   <tr key={s.style}>
                     <td><b>{s.style.replace("_", " ").toLowerCase()}</b></td>
                     <td className="num">{num(s.trades, 0)}</td>
-                    <td className="num">{pct(s.win_rate_pct, 1)}</td>
-                    <td className="num">{fixed(s.profit_factor, 2)}</td>
-                    <td className={`num ${tone(s.expectancy_r)}`}>{rMult(s.expectancy_r)}</td>
+                    {s.trades ? <>
+                      <td className="num">{pct(s.win_rate_pct, 1)}</td>
+                      <td className="num">{fixed(s.profit_factor, 2)}</td>
+                      <td className={`num ${tone(s.expectancy_r)}`}>{rMult(s.expectancy_r)}</td>
+                    </> : <td className="r faint" colSpan={3}>not measured</td>}
                     <td className="num">{pct(s.weight * 100, 0)}</td>
                     <td className="faint">{s.source}</td>
                   </tr>

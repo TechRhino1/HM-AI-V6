@@ -1,8 +1,10 @@
 import { usePoll } from "../../lib/hooks";
 
 export interface DeploymentRow {
-  symbol: string; refusal: string | null; geometry_mode?: string; tp_r?: number;
-  oos_trades?: number; oos_win_rate?: number; oos_expectancy_r?: number; oos_profit_factor?: number;
+  symbol: string; refusal: string | null;
+  /** What the evidence says when the symbol trades only because the operator overrode it. */
+  override?: string | null; geometry_mode?: string; tp_r?: number;
+  oos_trades?: number | null; oos_win_rate?: number | null; oos_expectancy_r?: number | null; oos_profit_factor?: number | null;
 }
 export interface ParityStyle { live: number; replay: number; matched: number; match_pct: number | null;
   live_mix: { strategies: Record<string, number>; buy_pct: number | null }; replay_mix: { strategies: Record<string, number>; buy_pct: number | null } }

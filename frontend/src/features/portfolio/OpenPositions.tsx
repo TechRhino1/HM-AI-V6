@@ -18,12 +18,15 @@ export const rOf = (p: Position) => {
   return ((p.current_price - p.open_price) * dir) / risk;
 };
 
+/** P&L with swap and commission, the same sum as the card's total. */
+const netOf = (p: Position) => (p.profit || 0) + (p.swap || 0) + (p.commission || 0);
+
 export function OpenPositions() {
   const { telemetry, symbols, refresh } = useStore();
   const { run } = useFeedback();
   const positions = telemetry?.positions;
   const ccy = telemetry?.account?.currency || "USD";
-  const total = useMemo(() => (positions || []).reduce((a, p) => a + (p.profit || 0) + (p.swap || 0) + (p.commission || 0), 0), [positions]);
+  const total = useMemo(() => (positions || []).reduce((a, p) => a + netOf(p), 0), [positions]);
 
   if (!telemetry) return <Card title="Open positions"><Loading /></Card>;
   const digitsOf = (s: string) => symbols.find((x) => x.symbol === cleanSymbol(s))?.digits;
@@ -31,7 +34,7 @@ export function OpenPositions() {
   const close = (p: Position) => run(() => api.post("/api/action/close_position", { ticket: p.ticket }), {
     success: `Closed ${cleanSymbol(p.symbol)} #${p.ticket}`,
     confirm: { title: `Close ${cleanSymbol(p.symbol)}?`, danger: true, confirmLabel: "Close position",
-      body: <>Close {p.type} {p.volume} {cleanSymbol(p.symbol)} (ticket {p.ticket}) at market. Current P&L {signedMoney(p.profit, ccy)}.</> },
+      body: <>Close {p.type} {p.volume} {cleanSymbol(p.symbol)} (ticket {p.ticket}) at market. Current P&L {signedMoney(netOf(p), ccy)}.</> },
   }).then(refresh);
 
   const closeAll = () => run(() => api.post<{ closed_count: number }>("/api/action/close_all_positions"), {
@@ -70,12 +73,12 @@ export function OpenPositions() {
                     <td className="num">{p.sl ? price(p.sl, d) : "—"}{p.is_be_locked && <div className="faint" style={{ fontSize: 11 }}>break-even</div>}</td>
                     <td className="num">{p.tp ? price(p.tp, d) : "—"}</td>
                     <td className={`num ${tone(r)}`}>{rMult(r)}</td>
-                    <td className={`num ${tone(p.profit)}`}><b>{signedMoney(p.profit, ccy)}</b></td>
+                    <td className={`num ${tone(netOf(p))}`}><b>{signedMoney(netOf(p), ccy)}</b></td>
                     <td>
-                      <select className="select" style={{ height: 30, width: 130 }} value={mode} aria-label="Position management mode"
+                      {!p.is_manual ? <span className="faint" title="The engine opened this trade and manages it by its own exit rules">Engine rules</span> : <select className="select" style={{ height: 30, width: 130 }} value={mode} aria-label="Position management mode"
                         onChange={(e) => setMode(p, e.target.value)}>
                         {MODES.map((m) => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
-                      </select>
+                      </select>}
                     </td>
                     <td className="muted">{ago(p.open_time)}</td>
                     <td><button className="btn sm danger" onClick={() => close(p)}>Close</button></td>

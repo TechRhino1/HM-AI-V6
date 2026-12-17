@@ -9,11 +9,13 @@ import { AiGovernor } from "./AiGovernor";
 import { Health } from "./Health";
 import { Risk } from "./Risk";
 import { AutopilotStrip } from "./AutopilotStrip";
-import type { AiStatus, StrategiesPayload } from "./types";
+import { Features } from "./Features";
+import type { AiStatus, FeaturesPayload, StrategiesPayload } from "./types";
 
 const TABS = [
   { value: "controls", label: "Engine controls" },
   { value: "risk", label: "Risk" },
+  { value: "features", label: "Features" },
   { value: "strategies", label: "Strategies" },
   { value: "health", label: "Health" },
   { value: "ai", label: "AI governor" },
@@ -30,12 +32,16 @@ export default function System({ sub, go }: { sub: string; go: (r: string) => vo
   // Polled here once: the strip and the tab below read the same answer.
   const strat = usePoll<StrategiesPayload>(auto ? "/api/strategies" : null, 15000);
   const ai = usePoll<AiStatus>(auto ? "/api/ai/status" : null, 30000);
+  const features = usePoll<FeaturesPayload>("/api/features", 30000);
+  const off = features.data?.features.filter((f) => !f.on).length;
+  const tabs = TABS.map((t) => (t.value === "features" && off ? { ...t, label: `Features · ${off} off` } : t));
   return (
     <>
-      <Seg value={tab} onChange={(v) => go(`system/${v}`)} options={TABS} />
+      <Seg value={tab} onChange={(v) => go(`system/${v}`)} options={tabs} />
       {auto && <AutopilotStrip strat={strat.data} ai={ai.data} tab={tab} go={go} />}
       {tab === "controls" && <Controls />}
       {tab === "risk" && <Risk />}
+      {tab === "features" && <Features res={features} />}
       {tab === "strategies" && <Strategies res={strat} />}
       {tab === "health" && <Health />}
       {tab === "ai" && <AiGovernor st={ai} />}

@@ -131,6 +131,8 @@ class GoldAsiaForwardTest:
             if not forward_test_enabled(self.orch) or time.time() - self._last_check < CHECK_SEC:
                 return
             self._last_check = time.time()
+            if self.state.get("exit_due") and not self._retry_exit():
+                return                                                   # no new trade until the old one is closed
             now = datetime.now(timezone.utc)
             o = self.state.get("open")
             bt = broker_time(now)
@@ -146,7 +148,7 @@ class GoldAsiaForwardTest:
                 # Protective stop: the broker stop should have closed the real order; close the
                 # shadow at the stop (or the gapped bid) so both layers stay comparable.
                 self._close_shadow(o, min(float(o["stop_px"]), float(tick["bid"])), now, stopped=True)
-                self._real_exit(stopped=True)
+                self.state["exit_due"] = None if self._real_exit(stopped=True) else "stop"
                 self._save()
                 return
             if variant_due and act != "EXIT":                            # an EXIT books both rows below
@@ -164,7 +166,7 @@ class GoldAsiaForwardTest:
                 self.state["open"]["real_retry"] = _market_closed(self._real_entry(ask, stop_pct))
             elif act == "EXIT":  # only an explicit exit closes (a stopped trade with no action used to close here)
                 self._close_shadow(o, float(tick["bid"]), now)
-                self._real_exit()
+                self.state["exit_due"] = None if self._real_exit() else "session"
             elif o and o.get("real_retry") and broker_time(now).strftime("%H:%M") < ENTRY_LATEST:
                 # XM quotes gold from 01:00 but rejected the 01:00:21 order as "Market closed" (2026-12-01):
                 # retry the real leg inside the entry window instead of losing the day
@@ -229,16 +231,29 @@ class GoldAsiaForwardTest:
                 return pos
         return None
 
-    def _real_exit(self, stopped: bool = False) -> None:
+    def _retry_exit(self) -> bool:
+        """The shadow has booked its exit but the broker has not confirmed the real one: try again on a live quote."""
+        tick = self.orch.mt5_client.get_tick(SYMBOL)
+        if not isinstance(tick, dict) or float(tick.get("age_s", 1e9)) > FRESH_TICK_S:
+            return False
+        if not self._real_exit(stopped=self.state["exit_due"] == "stop"):
+            return False
+        self.state["exit_due"] = None
+        self._save()
+        return True
+
+    def _real_exit(self, stopped: bool = False) -> bool:
+        """True once no real position is left; False when the close failed or the broker could not be read."""
         pos = self._real_position()
         if pos is None:  # already closed by the broker stop, the target or the monitor's lock
-            return
+            return getattr(self.orch.mt5_client, "last_positions_ok", True) is not False   # a failed read is not "flat"
         reason = f"{TAG}_STOP" if stopped else f"{TAG}_SESSION_EXIT"
         res = self.orch.mt5_client.close_position(pos.ticket)
         if res and res.get("status") in ("CLOSED", "PARTIALLY_CLOSED"):
             from jarvis.data import database
             database.TRADE_DB.set_exit_reason(pos.ticket, reason)
         logger.info("%s #%s: %s", reason, pos.ticket, res)
+        return bool(res and res.get("status") == "CLOSED")
 
     def _real_entry(self, ask: float, stop_pct: float) -> Optional[Dict[str, Any]]:
         """Send the real min-lot order; returns the broker result (None when skipped before sending)."""

@@ -138,3 +138,4 @@ data/jarvis_loss_cooldown_*.json
 
 # Weekly revalidation working files (tools/revalidate.py)
 reports/staging/
+data/symbol_conduction/

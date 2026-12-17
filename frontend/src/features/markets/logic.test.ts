@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addLeg, aroundAtm, isMissingEndpoint, legsParam, provLabel, sortRows } from "./logic";
+import { addLeg, aroundAtm, flatFacts, isMissingEndpoint, legsParam, provLabel, sortRows } from "./logic";
 
 describe("provLabel", () => {
   it("labels live data with its age", () => {
@@ -45,6 +45,10 @@ describe("sortRows / aroundAtm / isMissingEndpoint", () => {
     const w = aroundAtm(rows, 352, 2);
     expect(w.map((r) => r.strike)).toEqual([330, 340, 350, 360, 370]);
     expect(aroundAtm(rows, 100, 2)).toHaveLength(3);
+  });
+  it("flattens nested facts for the side-by-side table", () => {
+    expect(flatFacts({ symbol: "TCS", quote: { price: 10, prov: { grade: "A" } }, technicals: { rsi: null }, earnings: null }))
+      .toEqual({ symbol: "TCS", "quote price": 10, "technicals rsi": null, earnings: null });
   });
   it("recognises a not-yet-deployed endpoint", () => {
     expect(isMissingEndpoint("404 Not Found")).toBe(true);

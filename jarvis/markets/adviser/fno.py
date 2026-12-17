@@ -14,6 +14,7 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from ..data import feeds
@@ -70,6 +71,28 @@ def _family_allowed(view: str, lean: str, vol: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _results_risk(sym: str, expiry_date: str) -> Optional[str]:
+    """Why a stock trade must not be opened: results on or before expiry, or no source that can rule them out."""
+    from .. import inst
+    from ..data.nse import IST
+    from ..equities import service
+    today, last = datetime.now(IST).date().isoformat(), datetime.strptime(expiry_date, "%d-%b-%Y").date().isoformat()
+    cal = inst.events(sym)
+    due = [e["date"] for e in cal["upcoming"] if e["is_results"]]
+    known = cal["prov"]["kind"] != "unavailable"
+    try:  # NSE lists a date only once the board meeting is announced; TradingView carries an estimate before that
+        est = service.earnings_date(sym, "IN")["date"]
+        known = known or est is not None
+        if est and not due:
+            due.append(est)
+    except SourceError as exc:
+        logger.info("results date %s: %s", sym, exc)
+    hit = min((d for d in due if today <= d <= last), default=None)
+    if hit:
+        return f"results due {hit}, before expiry: a stop cannot protect against the gap"
+    return None if known else "results date could not be checked (NSE and TradingView unavailable)"
+
+
 def advise(symbol: str, expiry_date: Optional[str] = None) -> Dict[str, Any]:
     sym = symbol.upper()
     try:
@@ -88,6 +111,9 @@ def advise(symbol: str, expiry_date: Optional[str] = None) -> Dict[str, Any]:
 
     if base["institutional"].get("in_ban"):
         return {**base, "status": "NO_TRADE", "reason": f"in F&O ban (NSE ban list for {base['institutional']['ban_trade_date']}): no new positions allowed"}
+    risk = _results_risk(sym, an["expiry"]) if kind == "stock" else None
+    if risk:
+        return {**base, "status": "NO_TRADE", "reason": risk}
     if prov["kind"] not in TRUSTED_KINDS:
         return {**base, "status": "NO_TRADE", "reason": f"chain data is {prov['kind']}: recommendations need live or closing data"}
     if not an["atm_iv"] or not vol.get("available") or not vol.get("forecast_vol"):
@@ -96,6 +122,7 @@ def advise(symbol: str, expiry_date: Optional[str] = None) -> Dict[str, Any]:
     market_vol = an["atm_iv"] / 100
     view_vol = vol["forecast_vol"]
     lot = an["lot_size"] or 1
+    from .. import ledger
     from ..signals import direction
     dv = direction.validated_view(sym, "IN", view_vol)
     base["direction_model"] = {k: v for k, v in dv.items() if k != "record"}
@@ -117,6 +144,9 @@ def advise(symbol: str, expiry_date: Optional[str] = None) -> Dict[str, Any]:
             reasons.append(f"no edge after costs: expected ₹{r['edge_per_lot']}/lot under the realised-vol view")
         elif r["edge_per_lot"] < 2 * r["cost_per_lot"] or (r["max_loss_per_lot"] and r["edge_per_lot"] < 0.01 * abs(r["max_loss_per_lot"])):
             reasons.append(f"edge too thin: ₹{r['edge_per_lot']}/lot vs cost ₹{r['cost_per_lot']} and max loss ₹{abs(r['max_loss_per_lot'] or 0)}")
+        hold = ledger.held(c["name"], c["legs"])
+        if hold:
+            reasons.append(hold)
         row = {"name": c["name"], "view": c["view"], **r, "rejected": reasons}
         evaluated.append(row)
         if not reasons:

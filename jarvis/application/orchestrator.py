@@ -868,7 +868,8 @@ class JarvisOrchestrator:
         _safe("quarantine", _quarantine)
 
         _safe("auto_style", lambda: _sm.check_auto_style(getattr(self, "_auto_unaffordable_streak", {}),
-                                                          int(getattr(cfg, "auto_unaffordable_sweeps", 120))))
+                                                          int(getattr(cfg, "auto_unaffordable_sweeps", 120)),
+                                                          bool(getattr(SETTINGS.trading, "engine_dispatch", True))))
 
         def _gates():
             from jarvis.observability import decision_journal as _dj
@@ -878,7 +879,7 @@ class JarvisOrchestrator:
         def _latency():
             from jarvis.observability.instruments import (DECISION_LATENCY, HTTP_LATENCY, MT5_RATES_LATENCY,
                                                           ORDER_LATENCY)
-            p95 = {name: _sm.hist_p95(f"lat_{name}", now, h, span)
+            p95 = {name: _sm.hist_p95(f"lat_{name}", now, h, span, skip=_sm.AI_ROUTES)
                    for name, h in (("decision", DECISION_LATENCY), ("order", ORDER_LATENCY),
                                    ("rates_fetch", MT5_RATES_LATENCY), ("http", HTTP_LATENCY))}
             return _sm.check_latency(p95, {"decision": cfg.decision_p95_s, "order": cfg.order_p95_s,
@@ -1967,7 +1968,7 @@ class JarvisOrchestrator:
             regime = getattr(dobj, "regime", None)
             if regime is None:
                 return False
-            entry = self._calibrated_entry_decision(_resolve_sym(candidate.symbol).canonical, dobj, regime)
+            entry = self._calibrated_entry_decision(_resolve_sym(candidate.symbol).canonical, dobj, regime, route=True)
             return bool(entry is not None and entry.allowed)
         except Exception as exc:
             logger.debug(f"calibrated route check failed for {getattr(candidate, 'symbol', '?')}: {exc}")
@@ -1979,9 +1980,10 @@ class JarvisOrchestrator:
             lock = self.__dict__.setdefault("_style_bias_lock", threading.Lock())
         return lock
 
-    def _calibrated_profile(self, symbol: str):
-        """This symbol's calibrated profile, or None when none applies."""
-        if not bool(getattr(SETTINGS.trading, "use_calibrated_entry_policy", False)):
+    def _calibrated_profile(self, symbol: str, route: bool = False):
+        """This symbol's calibrated profile, or None when none applies. `route`: the calibrated route has its
+        own switch (calibrated_policy_trader), so it works with the policy off for the other entries."""
+        if not route and not bool(getattr(SETTINGS.trading, "use_calibrated_entry_policy", False)):
             return None
         with self._sb_lock():
             first = self._wr_profiles is None
@@ -1997,14 +1999,14 @@ class JarvisOrchestrator:
         canonical = str(_resolve_sym(symbol).canonical).upper()
         return profiles.get(canonical) or profiles.get(str(symbol).upper())
 
-    def _calibrated_entry_decision(self, symbol: str, decision: Any, regime: Any):
+    def _calibrated_entry_decision(self, symbol: str, decision: Any, regime: Any, route: bool = False):
         """The calibrated policy's verdict, or None when it is not the authority.
 
         None is not "allowed" -- it is "this policy did not decide", which leaves
         the legacy gate verdict in force. Conflating the two is how a missing
         calibration would silently become a permission to trade.
         """
-        profile = self._calibrated_profile(symbol)
+        profile = self._calibrated_profile(symbol, route)
         if profile is None:
             return None
 
@@ -2020,7 +2022,7 @@ class JarvisOrchestrator:
         # Same verdict as the risk engine (holdout included), so the route never says PASS
         # for a symbol authorize_execution will refuse.
         from jarvis.backtesting.exit_geometry import deployment_refusal
-        refusal = deployment_refusal(symbol)
+        refusal = deployment_refusal(symbol, "SWING") if route else deployment_refusal(symbol)
         if refusal:
             return EntryDecision(allowed=False, reason=refusal, score=score_val, regime=regime_name)
         return evaluate_entry(
@@ -2207,6 +2209,8 @@ class JarvisOrchestrator:
             self._label_close({"ticket": opp_pos.ticket, **close_res}, "STOP_AND_REVERSE")
             active_sym_positions = [p for p in active_sym_positions if p.ticket != opp_pos.ticket]
             positions = [p for p in positions if p.ticket != opp_pos.ticket]
+            # The pre-send check reads this book; the next broker sync is up to a second away.
+            self.state_manager.update_positions([p for p in self.state_manager.positions if p.ticket != opp_pos.ticket])
             self._last_execution_time[canonical_sym] = 0.0
             return active_sym_positions, positions, True
 
@@ -3479,7 +3483,8 @@ class JarvisOrchestrator:
                     continue
 
                 is_exec_ready = _is_exec_ready(candidate, d_action, failing_cnt)
-                if not is_exec_ready and self._calibrated_route_allows(candidate):
+                _via_route = not is_exec_ready and self._calibrated_route_allows(candidate)
+                if _via_route:
                     # The calibrated policy is its own entry route: validated at a next-bar market
                     # fill with the legacy gates ignored, so it dispatches at MARKET. Everything
                     # below (vetoes, slots, cooldown, RiskEngine, news) still applies.
@@ -3634,7 +3639,7 @@ class JarvisOrchestrator:
                 if _arb_regime is not None:
                     try:
                         _arb_entry = self._calibrated_entry_decision(
-                            canonical_sym, decision, _arb_regime
+                            canonical_sym, decision, _arb_regime, route=_via_route
                         )
                     except Exception as _arb_exc:
                         logger.debug("Arbiter calibrated-entry check failed: %s", _arb_exc)
@@ -3885,24 +3890,21 @@ class JarvisOrchestrator:
         if hasattr(self, "risk_engine") and hasattr(self.risk_engine, "circuit_breaker"):
             self.risk_engine.circuit_breaker.trip(reason)
 
-        cancelled_orders = []
-        if hasattr(self, "mt5_client") and self.mt5_client:
-            cancelled_orders = self.mt5_client.cancel_all_pending_orders()
+        from jarvis.execution.mt5_client import cancel_all_checked, close_all_checked, stop_result
+        cancelled, closed, problems = 0, 0, []
+        if getattr(self, "mt5_client", None):
+            cancelled, problem = cancel_all_checked(self.mt5_client)
+            problems.append(problem)
+            if close_positions:
+                results, closed, problem = close_all_checked(self.mt5_client)
+                problems.append(problem)
+                for res in results:
+                    self._label_close(res, "EMERGENCY_STOP")
 
-        closed_positions = []
-        if close_positions and hasattr(self, "mt5_client") and self.mt5_client:
-            closed_positions = self.mt5_client.close_all_positions()
-            for res in closed_positions:
-                self._label_close(res, "EMERGENCY_STOP")
-
-        logger.warning(f"🚨 EMERGENCY STOP ACTIVATED: {reason} | Cancelled {len(cancelled_orders)} orders | Closed {len(closed_positions)} positions")
-        return {
-            "status": "SUCCESS",
-            "circuit_breaker": "TRIPPED",
-            "reason": reason,
-            "orders_cancelled": len(cancelled_orders),
-            "positions_closed": len(closed_positions)
-        }
+        out = stop_result(reason, cancelled, closed, problems)
+        logger.warning(f"🚨 EMERGENCY STOP ACTIVATED: {reason} | Cancelled {cancelled} orders | Closed {closed} positions"
+                       + (f" | {out['error']}" if out.get("error") else ""))
+        return out
 
     def resume_trading(self) -> Dict[str, Any]:
         """Resets circuit breaker and restores trading authorization."""

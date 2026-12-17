@@ -11,6 +11,7 @@ def _orch():
     o = object.__new__(JarvisOrchestrator)
     o.mode = "demo"
     o.mt5_client = MagicMock()
+    o.state_manager = MagicMock(positions=[])
     return o
 
 
@@ -61,5 +62,5 @@ def test_emergency_stop_labels_every_closed_position():
         {"status": "CLOSED", "ticket": 1}, {"status": "FAILED", "reason": "no tick"}, {"status": "CLOSED", "ticket": 2}]
     with patch("jarvis.data.database.TRADE_DB") as db:
         res = o.emergency_stop("TEST", close_positions=True)
-    assert res["positions_closed"] == 3
+    assert res["positions_closed"] == 2 and res["status"] == "FAILED"  # one close failed
     assert [c.args for c in db.set_exit_reason.call_args_list] == [(1, "EMERGENCY_STOP"), (2, "EMERGENCY_STOP")]

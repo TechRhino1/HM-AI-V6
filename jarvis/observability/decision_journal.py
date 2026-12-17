@@ -143,8 +143,21 @@ def record(result: Dict[str, Any]) -> None:
             "vetoes": list(getattr(d, "dispatch_vetoes", None) or []),
             # cost audit 2026-12-03: the consistent probability/EV/base-rate gate beside the live checks
             "consistent_gate": getattr(qg, "consistent", None),
+            # 2026-12-16: explicit separation of demo-practice fills from honest-gate
+            # candidates. A demo_override fills at break-even by operator choice
+            # (gates.practice_margin) and is NOT evidence of an edge. Any report that
+            # measures win rate / expectancy MUST filter evidence_class == "honest_gate",
+            # otherwise practice trades contaminate the edge measurement.
+            "evidence_class": (
+                "demo_practice"
+                if (getattr(qg, "consistent", None) or {}).get("demo_override")
+                else "honest_gate"
+            ),
             # 2026-12-04: the M1-to-D1 read for this side (score, tier, per-frame reads, mode)
             "mtf_ladder": getattr(d, "mtf_ladder", None),
+            # 2026-12-16: per-symbol market-condition reading. Descriptive only: the
+            # conduction gate stays OFF until a pre-registered condition study passes.
+            "market_conduction": None,
         }
         verdict = json.dumps({k: row[k] for k in ("decision", "bias", "strategy", "failing",
                                                     "waiting", "authorized", "auth_reason", "executed",
@@ -161,6 +174,12 @@ def record(result: Dict[str, Any]) -> None:
             except Exception as e:
                 row["ev_realistic"] = None
                 logger.debug("realistic EV unavailable: %s", e)
+            try:  # descriptive research field; never reaches the trading path
+                if getattr(d, "context", None) is not None:
+                    from jarvis.intelligence import symbol_market_conduction as _smc
+                    row["market_conduction"] = _smc.assess(d.context).as_dict()
+            except Exception as e:  # noqa: BLE001
+                logger.debug("market conduction unavailable: %s", e)
             os.makedirs(_dir(), exist_ok=True)
             row["ts"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             path = os.path.join(_dir(), time.strftime("decisions_%Y%m%d.jsonl", time.gmtime()))

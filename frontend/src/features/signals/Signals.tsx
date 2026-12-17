@@ -111,6 +111,7 @@ function Inspector({ o, onClose, go }: { o: Opportunity; onClose: () => void; go
         </>
       }>
       {gate?.refusal ? <div className="alert warn"><b>Deployment gate:</b>&nbsp;{gate.refusal}</div>
+        : gate?.override ? <div className="alert warn"><b>Demo override:</b>&nbsp;{o.symbol} did not pass the deployment gate. {gate.override}</div>
         : gate ? <div className="alert up">Deployment gate passed for {o.symbol}.</div> : null}
       <div className="grid cols-3" style={{ gap: 10 }}>
         <MiniStat label="Entry" value={price(o.entry_price, digits)} />

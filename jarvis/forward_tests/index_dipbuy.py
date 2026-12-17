@@ -190,7 +190,8 @@ class IndexDipBuyForwardTest:
                 self._journal({"symbol": sym, "entry_utc": o["entry_utc"], "exit_utc": now.isoformat(),
                                "entry_ask": o["entry_ask"], "exit_bid": float(tick["bid"]), "entry_bar": o["bar"],
                                "exit_bar": p["bar"], **shadow_result(o["entry_ask"], float(tick["bid"]), nights, sl)})
-            self._real_exit(sym)
+            if not self._real_exit(sym):
+                return                                                   # stays pending until the broker confirms
         self.state["pending"].pop(sym, None)
 
     # ── real layer ──────────────────────────────────────────────────────────────
@@ -209,15 +210,17 @@ class IndexDipBuyForwardTest:
                 return pos
         return None
 
-    def _real_exit(self, sym: str) -> None:
+    def _real_exit(self, sym: str) -> bool:
+        """True once no real position is left; False when the close failed or the broker could not be read."""
         pos = self._real_position(sym)
         if pos is None:
-            return
+            return getattr(self.orch.mt5_client, "last_positions_ok", True) is not False   # a failed read is not "flat"
         res = self.orch.mt5_client.close_position(pos.ticket)
         if res and res.get("status") in ("CLOSED", "PARTIALLY_CLOSED"):
             from jarvis.data import database
             database.TRADE_DB.set_exit_reason(pos.ticket, f"{TAG}_MEAN_EXIT")
         logger.info("%s %s mean exit #%s: %s", TAG, sym, pos.ticket, res)
+        return bool(res and res.get("status") == "CLOSED")
 
     _halted = _LeadBase._halted  # the same check, one copy (forward_tests.base)
 

@@ -5,6 +5,15 @@ Runtime inputs that must stay at their paths: `trade_quality_audit_365d.json` (h
 
 | Date | Report | Title | Status |
 |---|---|---|---|
+| 2026-12-17 | [SYSTEM_AUDIT_2026-12-17.md](SYSTEM_AUDIT_2026-12-17.md) | Second audit pass: options ledger scoring, stop-and-reverse, risk count after fills, metals break and dashboard numbers fixed; still no symbol with a proven edge | current |
+| 2026-12-16 | [SYSTEM_AUDIT_2026-12-16.md](SYSTEM_AUDIT_2026-12-16.md) | System audit: exits, emergency stop, consensus deadlock and dashboard numbers fixed; no symbol has a proven edge | current |
+| 2026-12-16 | [LONG_ONLY_BETA_RESULTS_2026-12-16.md](LONG_ONLY_BETA_RESULTS_2026-12-16.md) | First positive-looking result (buy-and-hold t 2.93, holdout +64.7%) but FAIL: DSR 0.9376 < 0.95 and 1/7 instruments affordable at $419 | current |
+| 2026-12-16 | [LONG_ONLY_BETA_PREREG_2026-12-16.md](LONG_ONLY_BETA_PREREG_2026-12-16.md) | Pre-registration: long-only beta book, two variants, costs, sizing and pass rule (frozen before run) | current |
+| 2026-12-16 | [SYMBOL_CONDUCTION_PREREG_2026-12-16.md](SYMBOL_CONDUCTION_PREREG_2026-12-16.md) | Pre-registration: per-symbol market-condition score, frozen weights, shadow-only gate and promotion test | current |
+| 2026-12-16 | [FRESH_EVIDENCE_AND_EQUITY_GATE_2026-12-16.md](FRESH_EVIDENCE_AND_EQUITY_GATE_2026-12-16.md) | Fresh shadow scan (no promotable rule), live sleeve P&L, and the enforced equity gate on minimum-lot affordability | current |
+| 2026-12-16 | [ALLOCATOR_V2_RESULTS_2026-12-16.md](ALLOCATOR_V2_RESULTS_2026-12-16.md) | Allocator v2 validation: FAIL at Gate 1 (gold demoted at replay trade 29), Gate 2 insufficient evidence; no tuning | current |
+| 2026-12-16 | [ALLOCATOR_V2_PREREG_2026-12-16.md](ALLOCATOR_V2_PREREG_2026-12-16.md) | Pre-registration: allocator v2 full-verdict prior with fixed fresh-data weight (frozen before code) | current |
+| 2026-12-16 | [PROFIT_RESTORE_2026-12-16.md](PROFIT_RESTORE_2026-12-16.md) | Profit audit and restoration: research verdict, engine-dispatch regression, evidence tagging, pre-registered allocator v2 | current |
 | 2026-11-29 | [PRODUCTION_READINESS_AUDIT_2026-11-29.md](PRODUCTION_READINESS_AUDIT_2026-11-29.md) | Production readiness audit: safety, measurement parity and per-cell edge (2026-11-29) |  |
 | 2026-11-28 | [EXIT_AUDIT_2026-11-27_selection.md](EXIT_AUDIT_2026-11-27_selection.md) | Exit audit selection (2026-11-28) |  |
 | 2026-11-27 | [EXIT_AUDIT_2026-11-27.md](EXIT_AUDIT_2026-11-27.md) | Exit audit: profit given back on reversals (2026-11-27, grid finished 2026-11-28) |  |

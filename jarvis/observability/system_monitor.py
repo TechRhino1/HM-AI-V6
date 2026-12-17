@@ -492,13 +492,17 @@ def check_events(name: str, now: float, total: float, span: float, warn_at: int 
             "detail": f"{int(n)} {what} in the last {span / 60:.0f} min"}
 
 
-def hist_p95(name: str, now: float, hist: Any, span: float) -> Optional[float]:
+#: Routes that wait for an AI model by design; their time says nothing about the engine.
+AI_ROUTES = ("/api/ai/", "/api/copilot", "/api/markets/chart/read", "/api/markets/overview/changes")
+
+
+def hist_p95(name: str, now: float, hist: Any, span: float, skip: tuple = ()) -> Optional[float]:
     """p95 (upper bucket edge, seconds) of a metrics Histogram over the trailing window; None
-    without observations. All label series are pooled."""
+    without observations. All label series are pooled, except routes starting with one of `skip`."""
     cum: Dict[str, float] = {}
     try:
         for smp in hist.samples():
-            if smp.get("suffix") == "_bucket":
+            if smp.get("suffix") == "_bucket" and not str(smp["labels"].get("route", "")).startswith(skip or ("\0",)):
                 le = str(smp["labels"].get("le"))
                 cum[le] = cum.get(le, 0.0) + float(smp["value"])
     except Exception:
@@ -550,8 +554,10 @@ def check_quarantine(current: Iterable[str], previous: Optional[Iterable[str]]) 
             "quarantined": sorted(cur)}
 
 
-def check_auto_style(streaks: Optional[Dict[str, int]], warn_after: int) -> Dict[str, Any]:
+def check_auto_style(streaks: Optional[Dict[str, int]], warn_after: int, dispatch: bool = True) -> Dict[str, Any]:
     """AUTO skipping a symbol sweep after sweep because every gate-allowed style is unaffordable."""
+    if not dispatch:  # the streak still counts, but nothing would be sent whatever the style costs
+        return {"status": OK, "value": 0, "threshold": warn_after, "detail": "engine orders are switched off"}
     bad = {s: n for s, n in (streaks or {}).items() if n >= warn_after}
     return {"status": WARN if bad else OK, "value": max(bad.values(), default=0), "threshold": warn_after,
             "detail": ("no affordable allowed style for " + ", ".join(f"{s} ({n} sweeps)" for s, n in sorted(bad.items())))
@@ -700,7 +706,7 @@ def read_decisions(directory: str, *, since: Optional[float] = None, symbol: str
     """Newest-first dispatch rows from the decision journal files (capped scan)."""
     import json
     import os
-    limit = max(1, min(int(limit), 1000))
+    limit = max(1, int(limit))
     try:
         files = sorted((f for f in os.listdir(directory) if f.startswith("decisions_") and f.endswith(".jsonl")),
                        reverse=True)

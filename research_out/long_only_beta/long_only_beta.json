@@ -1,0 +1,90 @@
+{
+ "prereg": "reports/LONG_ONLY_BETA_PREREG_2026-12-16.md",
+ "verdict": "FAIL",
+ "dsr": 0.9376,
+ "affordable_at_419": 1,
+ "affordable_at_5000": 7,
+ "variants": {
+  "hold": {
+   "oos_t": 2.927,
+   "oos_ann_pct": 11.014,
+   "holdout_pct": 64.701,
+   "holdout_days": 742,
+   "sharpe": 0.853,
+   "gross_ann_pct": 9.611,
+   "cost_ann_pct": 0.014,
+   "years": "2012-03-01..2023-12-14"
+  },
+  "trend": {
+   "oos_t": 2.696,
+   "oos_ann_pct": 6.171,
+   "holdout_pct": 52.43,
+   "holdout_days": 742,
+   "sharpe": 0.785,
+   "gross_ann_pct": 5.861,
+   "cost_ann_pct": 0.155,
+   "years": "2012-03-01..2023-12-14"
+  }
+ },
+ "affordability": {
+  "XAUUSD": {
+   "min_notional_usd": 3649.37,
+   "risk_at_stop_usd": 15.44,
+   "affordable_419": false,
+   "affordable_5000": true,
+   "equity_needed": 441.05
+  },
+  "XAGUSD": {
+   "min_notional_usd": 2192.5,
+   "risk_at_stop_usd": 21.93,
+   "affordable_419": false,
+   "affordable_5000": true,
+   "equity_needed": 626.43
+  },
+  "US500": {
+   "min_notional_usd": 736.61,
+   "risk_at_stop_usd": 11.05,
+   "affordable_419": true,
+   "affordable_5000": true,
+   "equity_needed": 315.69
+  },
+  "NAS100": {
+   "min_notional_usd": 2713.49,
+   "risk_at_stop_usd": 67.84,
+   "affordable_419": false,
+   "affordable_5000": true,
+   "equity_needed": 1938.21
+  },
+  "US30": {
+   "min_notional_usd": 5094.8,
+   "risk_at_stop_usd": 127.37,
+   "affordable_419": false,
+   "affordable_5000": true,
+   "equity_needed": 3639.14
+  },
+  "UK100": {
+   "min_notional_usd": 1075.18,
+   "risk_at_stop_usd": 21.5,
+   "affordable_419": false,
+   "affordable_5000": true,
+   "equity_needed": 614.39
+  },
+  "GER40": {
+   "min_notional_usd": 2553.6,
+   "risk_at_stop_usd": 63.84,
+   "affordable_419": false,
+   "affordable_5000": true,
+   "equity_needed": 1824.0
+  }
+ },
+ "swaps_bp_day": {
+  "XAUUSD": 0.0,
+  "XAGUSD": 0.0,
+  "US500": -1.9,
+  "NAS100": -1.9,
+  "US30": -1.9,
+  "UK100": -1.9,
+  "GER40": -1.9
+ },
+ "note": "No config, gate or order path changed. Beta is not an entry edge."
+}

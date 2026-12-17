@@ -11,6 +11,15 @@ import type { PendingOrder } from "../../lib/types";
 const TYPE_NAME: Record<string, string> = { "2": "BUY LIMIT", "3": "SELL LIMIT", "4": "BUY STOP", "5": "SELL STOP" };
 const typeName = (t: PendingOrder["type"]) => TYPE_NAME[String(t)] || String(t).replace("_", " ");
 
+/** The change to send, or why it cannot be sent. An empty target clears it (0); price and stop cannot be empty. */
+export function orderEdit(order: Pick<PendingOrder, "tp">, f: { price: string; sl: string; tp: string }): { body?: { price: number; sl: number; tp?: number }; error?: string } {
+  const [price, sl, tp] = [f.price, f.sl, f.tp].map((s) => (s.trim() === "" ? undefined : Number(s)));
+  if (!(price! > 0)) return { error: "Enter a price above 0." };
+  if (!(sl! > 0)) return { error: "A pending order needs a stop-loss above 0." };
+  if (tp !== undefined && !(tp >= 0)) return { error: "The take-profit is not a number." };
+  return { body: { price: price!, sl: sl!, tp: tp ?? (order.tp ? 0 : undefined) } };
+}
+
 export function PendingOrders() {
   const res = usePoll<PendingOrder[] | { orders: PendingOrder[] }>("/api/pending_orders", 10000);
   const { symbols } = useStore();
@@ -65,17 +74,18 @@ function ModifyOrder({ order, onClose, onDone }: { order: PendingOrder; onClose:
   const [p, setP] = useState(String(order.price || ""));
   const [sl, setSl] = useState(String(order.sl || ""));
   const [tp, setTp] = useState(String(order.tp || ""));
-  const num = (s: string) => (s.trim() === "" ? undefined : Number(s));
+  const edit = orderEdit(order, { price: p, sl, tp });
   const save = async () => {
-    const r = await run(() => api.post("/api/action/modify_pending_order", { ticket: order.ticket, price: num(p), sl: num(sl), tp: num(tp) }), { success: `Order #${order.ticket} updated` });
+    const r = await run(() => api.post("/api/action/modify_pending_order", { ticket: order.ticket, ...edit.body }), { success: `Order #${order.ticket} updated` });
     if (r) onDone();
   };
   return (
     <Modal title={`Modify ${typeName(order.type)} ${cleanSymbol(order.symbol)}`} onClose={onClose}
-      footer={<><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>Save changes</button></>}>
+      footer={<><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!edit.body} onClick={save}>Save changes</button></>}>
       <Field label="Price"><input className="input mono" inputMode="decimal" value={p} onChange={(e) => setP(e.target.value)} /></Field>
       <Field label="Stop-loss"><input className="input mono" inputMode="decimal" value={sl} onChange={(e) => setSl(e.target.value)} /></Field>
-      <Field label="Take-profit"><input className="input mono" inputMode="decimal" value={tp} onChange={(e) => setTp(e.target.value)} /></Field>
+      <Field label="Take-profit"><input className="input mono" inputMode="decimal" placeholder="none" value={tp} onChange={(e) => setTp(e.target.value)} /></Field>
+      {edit.error && <div className="alert warn" role="alert">{edit.error}</div>}
     </Modal>
   );
 }

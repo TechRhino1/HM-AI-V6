@@ -24,7 +24,9 @@ def test_limits_rank_danger_first():
 
 
 def test_circuit_breaker_and_concentration_and_margin():
-    pos = [{"symbol": "XAUUSD#", "volume": 1.0}, {"symbol": "XAUUSD.i", "volume": 0.5}, {"symbol": "EURUSD", "volume": 0.5}]
+    pos = [{"symbol": "XAUUSD#", "type": "BUY", "volume": 0.01, "open_price": 3700.0, "sl": 3690.0},  # $10
+           {"symbol": "XAUUSD.i", "type": "BUY", "volume": 0.01, "open_price": 3700.0, "sl": 3695.0},  # $5
+           {"symbol": "EURUSD", "type": "BUY", "volume": 0.01, "open_price": 1.1, "sl": 1.095}]  # $5
     items = insights.rules({"equity": 1000, "margin": 900}, pos, dict(RISK, circuit_breaker_active=True, allow_new_risk=False))
     assert ids(items) == ["circuit_breaker", "margin", "concentration"]
     assert items[2]["symbol"] == "XAUUSD" and "75%" in items[2]["title"]

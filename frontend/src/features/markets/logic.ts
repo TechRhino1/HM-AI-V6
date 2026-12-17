@@ -69,3 +69,15 @@ export function aroundAtm<T extends { strike: number }>(rows: T[], atm: unknown,
 
 /** API errors that mean "route not deployed yet" rather than a data failure. */
 export const isMissingEndpoint = (err: string | null) => !!err && /^(404|501)\b|not found/i.test(err);
+
+/** One flat row per fact, so nested blocks (quote, technicals, pivots…) can sit side by side. */
+export function flatFacts(o?: Record<string, any> | null, prefix = ""): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o || {})) {
+    if (k === "prov" || Array.isArray(v)) continue;
+    const name = prefix ? `${prefix} ${k}` : k;
+    if (v && typeof v === "object") Object.assign(out, flatFacts(v, name));
+    else out[name] = v;
+  }
+  return out;
+}

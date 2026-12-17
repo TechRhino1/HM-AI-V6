@@ -7,7 +7,7 @@ import { CandleChart, Candle, PriceLevel } from "../../components/Chart";
 import { ProvBadge } from "../../components/ProvBadge";
 import { MiniStat } from "../overview/Overview";
 import { QuickAlert } from "../alerts/Alerts";
-import { isMissingEndpoint, Prov, sortRows } from "./logic";
+import { flatFacts, isMissingEndpoint, Prov, sortRows } from "./logic";
 import { ChartRead, DEFAULT_LAYERS, LayerBar, Layers, LevelList, useChartIntel } from "../../components/ChartIntel";
 
 type Market = "IN" | "US";
@@ -301,8 +301,8 @@ function Detail({ symbol, market, others, onClose, onCompare }: {
 
 function Compare({ a, b, market, onClose }: { a: string; b: string; market: Market; onClose: () => void }) {
   const c = usePoll<Record<string, any>>(`/api/markets/equities/compare${qs({ a, b, market })}`);
-  const A = c.data?.a ?? c.data?.[a], B = c.data?.b ?? c.data?.[b];
-  const keys = A && B ? [...new Set([...Object.keys(A), ...Object.keys(B)])].filter((k) => typeof A[k] !== "object" && typeof B[k] !== "object") : [];
+  const A = flatFacts(c.data?.a), B = flatFacts(c.data?.b);
+  const keys = [...new Set([...Object.keys(A), ...Object.keys(B)])];
   const cell = (v: unknown) => (isNum(v) ? num(v, 2) : v === null || v === undefined ? "—" : String(v));
   return (
     <Modal wide title={`${a} vs ${b}`} onClose={onClose}>

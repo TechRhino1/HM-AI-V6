@@ -23,6 +23,14 @@ export interface StrategiesPayload {
   auto_live?: boolean;
 }
 
+// ── /api/features ───────────────────────────────────────────────────────────
+export interface FeatureRow { key: string; label: string; group: "entries" | "safety" | "exits"; on: boolean; note: string;
+  /** Turning it on needs a yes: it adds orders, loosens a gate or failed its test. */
+  confirm: boolean;
+  /** Saved, but the running engine still uses the old value. */
+  restart_needed: boolean }
+export interface FeaturesPayload { features: FeatureRow[] }
+
 // ── /api/ai/status ──────────────────────────────────────────────────────────
 export interface GovernorAi {
   provider?: string | null; model?: string | null; enabled?: boolean; refreshing?: boolean;

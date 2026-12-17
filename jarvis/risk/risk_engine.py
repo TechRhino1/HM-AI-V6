@@ -158,8 +158,12 @@ class RiskEngine:
             self._reserved_risk.pop(canon, None)
 
     def commit_risk(self, symbol: str):
-        """Clears reservation upon successful broker execution (now tracked via open positions)."""
-        self.release_risk(symbol)
+        """The order filled: keep its reservation until the broker sync (every second) lists the position,
+        so an order on another symbol in between still counts it. Two seconds, then it expires."""
+        canon = resolve_symbol(symbol).canonical
+        with self._reserved_lock:
+            if canon in self._reserved_risk:
+                self._reserved_risk[canon] = (self._reserved_risk[canon][0], self._now() + 2.0)
 
     def get_total_reserved_risk_usd(self) -> float:
         """Returns total unexpired reserved monetary risk across pending orders."""

@@ -29,6 +29,7 @@ class Inputs:
         self.spurts = kw.get("spurts")
         self.ledger = kw.get("ledger", [])
         self.inst_data = kw.get("inst", {})
+        self.earn = kw.get("earnings")
 
     def quote(self, s, m):
         return self.q
@@ -50,6 +51,9 @@ class Inputs:
 
     def inst(self, slug, query=None):
         return self.inst_data.get(slug)
+
+    def earnings(self, s):
+        return self.earn
 
 
 def an(spot, **kw):
@@ -166,6 +170,25 @@ def test_validation_and_crud():
     assert r["threshold"] == 1.3 and r["direction"] == "below"
     assert [x["id"] for x in alerts.list_rules()] == [r["id"]]
     assert alerts.delete(r["id"]) and alerts.list_rules() == []
+
+
+def test_us_earnings_alert_uses_the_us_date_and_fires_once():
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    alerts.create({"type": "event_upcoming", "symbol": "TSLA", "market": "US", "days": 3})
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    on = lambda n: {"date": (today + timedelta(days=n)).isoformat(), "prov": PROV}  # noqa: E731
+    assert run(Inputs(earnings=on(10))) == []
+    fired = run(Inputs(earnings=on(2)))
+    assert len(fired) == 1 and "TSLA" in fired[0]["message"] and "Earnings" in fired[0]["message"] and fired[0]["prov"] == PROV
+    assert run(Inputs(earnings=None)) == []           # source down: skipped, and it must not re-arm the rule
+    assert run(Inputs(earnings=on(1))) == []
+    assert run(Inputs(earnings=on(90))) == []         # the next quarter's date re-arms it
+    assert len(run(Inputs(earnings=on(3)))) == 1
+
+
+def test_event_alert_without_a_market_stays_indian():
+    assert alerts.validate_rule({"type": "event_upcoming", "symbol": "INFY", "days": 3})["market"] == "IN"
 
 
 def test_ack_and_sse_event_format():

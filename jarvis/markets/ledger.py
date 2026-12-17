@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import statistics
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -18,6 +19,7 @@ from .data.nse import IST
 from .data.store import _db, _lock
 
 logger = logging.getLogger(__name__)
+HOLD_WINDOW_DAYS, HOLD_MIN_IDEAS = 60, 20
 
 
 def _init(con: sqlite3.Connection) -> None:
@@ -46,6 +48,35 @@ def record(advice: Dict[str, Any]) -> Optional[str]:
     return rid
 
 
+def _bet(strategy: str, legs: List[Dict[str, Any]]) -> str:
+    """Structures that only buy options share one record, so a held strangle is not replaced by a straddle."""
+    return "Option buying" if all(l["side"] == "BUY" for l in legs) else strategy
+
+
+def held(strategy: str, legs: List[Dict[str, Any]]) -> Optional[str]:
+    """Why this bet is on hold, or None. Held when its recent closed ideas lost by more than chance explains.
+
+    Repeats of one idea (symbol, strategy, expiry) count once. A held bet records nothing new, so its losses
+    age out of the window and it gets a fresh trial.
+    """
+    bet = _bet(strategy, legs)
+    with _lock, _db() as con:
+        _init(con)
+        rows = con.execute("SELECT symbol, strategy, expiry, legs, pnl_per_lot FROM ledger WHERE status='CLOSED' AND pnl_per_lot IS NOT NULL "
+                           "AND legs IS NOT NULL AND closed_ts>=?", (time.time() - HOLD_WINDOW_DAYS * 86400,)).fetchall()
+    ideas: Dict[tuple, List[float]] = {}
+    for sym, name, exp, lj, pnl in rows:
+        if _bet(name, json.loads(lj)) == bet:
+            ideas.setdefault((sym, name, exp), []).append(pnl)
+    avg = [statistics.mean(v) for v in ideas.values()]
+    if len(avg) < HOLD_MIN_IDEAS:
+        return None
+    mean = statistics.mean(avg)
+    if mean >= 0 or mean * len(avg) ** 0.5 > -2 * statistics.stdev(avg):  # t-statistic above -2: could be chance
+        return None
+    return f"on hold: {bet.lower()} lost on average (₹{mean:,.0f}/lot over {len(avg)} ideas closed in the last {HOLD_WINDOW_DAYS} days)"
+
+
 def _mark(legs: List[Dict[str, Any]], an: Dict[str, Any]) -> Optional[float]:
     """Current net value to close (positive = you receive). None if any leg has no live mid."""
     rows = {r["strike"]: r for r in an["strikes"]}
@@ -68,15 +99,16 @@ def score_open() -> int:
     closed = 0
     for rid, sym, exp, lot, legs_json, entry, target, stop, is_credit in rows:
         legs = json.loads(legs_json)
+        if datetime.strptime(exp, "%d-%b-%Y").date() < datetime.now(IST).date():
+            closed += _settle(rid, sym, legs, entry, lot, is_credit, exp)
+            continue
         try:
             an = chain_analytics.analyse(feeds.chain(sym, exp))
         except Exception as exc:
-            # The chain is gone after expiry: settle on the underlying's real close.
-            if datetime.strptime(exp, "%d-%b-%Y").date() < datetime.now(IST).date():
-                closed += _settle(rid, sym, legs, entry, lot, is_credit)
-            else:
-                logger.info("ledger mark %s: %s", rid, exc)
+            logger.info("ledger mark %s: %s", rid, exc)
             continue
+        if an.get("expiry", exp) != exp:
+            continue  # NSE answers for the nearest expiry when this one is no longer listed
         value = _mark(legs, an)
         if value is None:
             continue
@@ -103,13 +135,19 @@ def score_open() -> int:
     return closed
 
 
-def _settle(rid, sym, legs, entry, lot, is_credit) -> int:
+def _settle(rid, sym, legs, entry, lot, is_credit, exp) -> int:
+    """Settle on the underlying's close on the expiry date (the session before it, if that was a holiday)."""
     from .data import yahoo
     try:
-        b = yahoo.bars(sym, "IN", "1d", "1mo")["bars"]
+        b = yahoo.bars(sym, "IN", "1d", "3mo")["bars"]
     except Exception:
         return 0
-    s = b[-1]["close"]
+    day = datetime.strptime(exp, "%d-%b-%Y").date()
+    dates = [datetime.fromtimestamp(x["time"], IST).date() for x in b]
+    upto = [i for i, d in enumerate(dates) if d <= day]
+    if not upto or (dates[upto[-1]] < day and upto[-1] == len(b) - 1):
+        return 0  # the expiry day's close is not published yet
+    s = b[upto[-1]]["close"]
     value = sum((1 if l["side"] == "BUY" else -1) * (max(0.0, s - l["strike"]) if l["type"] == "CE" else max(0.0, l["strike"] - s)) * l["lots"] for l in legs)
     pnl_unit = value + (entry if is_credit else -entry)
     with _lock, _db() as con:
@@ -122,7 +160,7 @@ def summary() -> Dict[str, Any]:
     with _lock, _db() as con:
         _init(con)
         rows = con.execute("SELECT ts, symbol, strategy, expiry, entry_net, is_credit, edge_per_lot, status, pnl_per_lot, exit_reason, last_pnl "
-                           "FROM ledger ORDER BY ts DESC LIMIT 200").fetchall()
+                           "FROM ledger ORDER BY ts DESC").fetchall()
     cols = ["ts", "symbol", "strategy", "expiry", "entry_net", "is_credit", "edge_per_lot", "status", "pnl_per_lot", "exit_reason", "open_pnl"]
     items = [dict(zip(cols, r)) for r in rows]
     closed = [i for i in items if i["status"] == "CLOSED" and i["pnl_per_lot"] is not None]

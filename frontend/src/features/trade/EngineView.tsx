@@ -32,6 +32,9 @@ export function EngineView({ go }: { go: (r: string) => void }) {
         </>
       }>
       <div className="stack" style={{ gap: 14 }}>
+        {gate?.override && !gate.refusal && (
+          <div className="alert warn"><b>Demo override:</b>&nbsp;{symbol} did not pass the deployment gate. {gate.override}</div>
+        )}
         {gate?.refusal && (
           <div className="alert warn"><b>Live deployment gate:</b>&nbsp;{gate.refusal}</div>
         )}

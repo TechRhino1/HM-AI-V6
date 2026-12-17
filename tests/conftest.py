@@ -330,6 +330,19 @@ def _code_default_probability_gates(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _code_default_dashboard_features(monkeypatch):
+    """The operator flips these on System > Features (config/settings.json); tests start from the code
+    defaults. Sends noted by one test must not be the next test's duplicate."""
+    from jarvis.config import features, settings
+    from jarvis.risk import trade_guard
+    defaults = settings.JarvisConfig()
+    for key in features.FEATURES:
+        section, attr = key.split(".")
+        monkeypatch.setattr(getattr(settings.SETTINGS, section), attr, getattr(getattr(defaults, section), attr))
+    trade_guard._RECENT_SENDS.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_leaked_broker_specs():
     """A spec one test read through a mocked MT5 must not price the next test's money maths."""
     from jarvis.data.symbol_registry import LIVE_SPECS

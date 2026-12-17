@@ -4,6 +4,7 @@ whenever every primary model is busy or out of free quota (see FallbackProvider)
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
 from .providers.base import LAST_CALL, ModelSwitch, Provider, ProviderBusy
@@ -107,6 +108,19 @@ def get_provider(purpose: str = "interactive") -> Optional[Provider]:
     if primary is None:
         return backup if want in ("", "openrouter") else None
     return FallbackProvider([primary, backup])
+
+
+CHAT_WAIT_S = 20.0  # a page with a rule-based text ready does not wait longer than this for the AI's
+
+
+def quick_chat(p: Provider, prompt: str, system: str) -> Any:
+    """One low-effort answer within CHAT_WAIT_S, else TimeoutError: a chain of busy models took 108 s and more.
+    Its own thread, not the TimeoutGuard pool: abandoned AI calls must not use up the workers that close trades."""
+    ex = ThreadPoolExecutor(1, thread_name_prefix="ai-quick")
+    try:
+        return ex.submit(p.chat, [p.user(prompt)], [], system, effort="low").result(timeout=CHAT_WAIT_S)
+    finally:
+        ex.shutdown(wait=False)
 
 
 def status() -> Dict[str, Any]:

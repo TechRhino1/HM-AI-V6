@@ -504,6 +504,15 @@ def _fmt(v: Any) -> str:
     return f"{v:,.2f}" if isinstance(v, float) else str(v)
 
 
+def _verdict_example(ch: List[Dict[str, Any]]) -> str:
+    """One changed verdict in words; a row may also be listed because only its failing gates changed."""
+    if not ch:
+        return ""
+    c = next((x for x in ch if x["from"] != x["to"]), ch[0])
+    move = f"still {c['to']}" if c["from"] == c["to"] else f"{c['from'] or 'new'} → {c['to']}"
+    return f", e.g. {c['symbol']} {c['style']} {move}" + (f" (now failing: {', '.join(c['now_failing'][:2])})" if c["now_failing"] else "")
+
+
 def template(f: Dict[str, Any]) -> List[str]:
     """Deterministic bullets; every number is copied from the fact sheet."""
     out = []
@@ -526,16 +535,12 @@ def template(f: Dict[str, Any]) -> List[str]:
             bits.append(f"{t['closed_count']} closed" + (f", realised {_fmt(t['realised_pnl'])}" if t.get("realised_pnl") is not None else ", P&L not recorded"))
         out.append("Trades: " + ("; ".join(bits) if bits else "none opened or closed") + ".")
     al = f.get("alerts") or {}
-    out.append("Alerts: " + ("unavailable" if "error" in al else f"{al['fired_count']} fired" + (f", latest: {al['latest'][0]}" if al.get("latest") else "")) + ".")
+    out.append("Alerts: " + ("unavailable" if "error" in al else f"{al['fired_count']} fired" + (f", latest: {al['latest'][0].rstrip('.')}" if al.get("latest") else "")) + ".")
     e = f.get("engine") or {}
     if "error" in e:
         out.append("Engine: decision journal unavailable.")
     else:
-        ch = e.get("verdict_changes") or []
-        txt = f"Engine: {e['verdict_changes_count']} symbol/style verdict(s) changed"
-        if ch:
-            c = ch[0]
-            txt += f", e.g. {c['symbol']} {c['style']} {c['from'] or 'new'} → {c['to']}" + (f" (now failing: {', '.join(c['now_failing'][:2])})" if c["now_failing"] else "")
+        txt = f"Engine: {e['verdict_changes_count']} symbol/style verdict(s) changed" + _verdict_example(e.get("verdict_changes") or [])
         txt += f"; {e['dispatches']} dispatch attempt(s), {e['dispatch_vetoed']} vetoed"
         out.append(txt + ".")
     mk = [m for m in f.get("markets") or [] if m.get("change_pct") is not None]
@@ -561,16 +566,17 @@ def summary(since: float, equity_then: Optional[float] = None, provider: Any = "
     if p == "auto":
         try:
             from jarvis.ai import client
-            p = client.get_provider()
+            p = client.get_provider("background")
         except Exception as exc:
             p, note = None, f"provider unavailable: {exc}"
     if p is not None:
+        from jarvis.ai.client import quick_chat
         from jarvis.ai.providers.base import ProviderError
         prompt = ("Facts (JSON):\n" + json.dumps(facts, default=str) + "\n\nWrite 3 to 5 bullets, one line each, starting with '- ', "
                   "on what changed since the trader last looked: account and P&L, positions opened/closed, alerts, engine verdict and "
                   "gate changes, market moves, new recommendations or briefs. Most important first. Use only numbers present in the facts.")
         try:
-            res = p.chat([p.user(prompt)], [], SYSTEM, effort="low")
+            res = quick_chat(p, prompt, SYSTEM)
             lines = [re.sub(r"^\s*(?:[-*•]|\d[.)])\s*", "", ln).strip() for ln in (res.text or "").splitlines() if ln.strip()]
             lines = [ln for ln in lines if ln][:5]
             if res.stop_reason != "refusal" and len(lines) >= 3 and grounded(" ".join(lines), facts):

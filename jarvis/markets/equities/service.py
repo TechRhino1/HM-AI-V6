@@ -79,6 +79,19 @@ def _iso_date(epoch: Any) -> Optional[str]:
     return datetime.fromtimestamp(epoch, timezone.utc).date().isoformat() if isinstance(epoch, (int, float)) and epoch > 0 else None
 
 
+def earnings_date(symbol: str, market: str) -> Dict[str, Any]:
+    """Next results date (TradingView; may be an estimate until the company confirms it). Raises when it has no such symbol."""
+    s = symbol.upper()
+    ids = [universe.tv_id(s, "IN").replace("-", "_")] if market == "IN" else [f"{x}:{s}" for x in ("NASDAQ", "NYSE", "AMEX")]
+
+    def fetch():
+        row = next(iter(tradingview.scan(ids, market).values()), None)
+        if row is None:
+            raise SourceError(f"tradingview: no row for {s}")
+        return {"date": _iso_date(row.get("earnings_release_next_date")), "prov": row["prov"]}
+    return _cached(f"earnings|{market}|{s}", 1800, fetch)
+
+
 def _closed(symbol: str, market: str, rng: str) -> List[Dict[str, float]]:
     b = yahoo.bars(symbol, market, "1d", rng)
     return b["bars"][:-1] if b.get("last_bar_forming") else b["bars"]
