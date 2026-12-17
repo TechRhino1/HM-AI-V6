@@ -60,12 +60,17 @@ _CACHE_TTL_SEC = 600
 # one extra round-trip only when the first attempt already failed.
 _FALLBACK_OFFSET_SYMBOLS = ("EURUSD", "GBPUSD", "USDJPY", "US500", "US30", "AUDUSD")
 
+# Trades through the daily close and the weekend, so it is asked every time: prices exactly 30 or 60
+# minutes old land on a boundary and read as a clock that far behind (live 2026-12-15 22:24 UTC).
+_ALWAYS_ON_SYMBOL = "BTCUSD"
+_RECHECK_SEC = 60
+
 _CACHE_LOCK = threading.Lock()
-_cache: dict = {"offset": None, "at": 0.0, "warned": False}
+_cache: dict = {"offset": None, "at": 0.0, "warned": False, "low_ticks": {}}
 
 
-def _derive_offset(mt5_module, symbols: Iterable[str], clock: float) -> Optional[int]:
-    """Return the broker offset in seconds, or None if no trustworthy reading.
+def _derive_offset(mt5_module, symbols: Iterable[str], clock: float) -> Optional[tuple]:
+    """Return (broker offset in seconds, the tick time it came from), or None if no trustworthy reading.
 
     Uses the FRESHEST tick across the given symbols: ticks are server-stamped, so
     the newest one is the closest thing to "now" on the broker's clock.
@@ -135,7 +140,7 @@ def _derive_offset(mt5_module, symbols: Iterable[str], clock: float) -> Optional
         return None
     if not (_MIN_OFFSET_SEC <= snapped <= _MAX_OFFSET_SEC):
         return None
-    return int(snapped)
+    return int(snapped), newest
 
 
 def pending_order_age(setup_time: float, now: float, server_now: float,
@@ -215,14 +220,14 @@ def broker_utc_offset(mt5_module=None, symbols: Iterable[str] = (), now: Optiona
             with _CACHE_LOCK:
                 return _cache["offset"] or 0
 
-    offset = _derive_offset(mt5_module, list(symbols), clock)
-    if offset is None:
+    reading = _derive_offset(mt5_module, dict.fromkeys([*symbols, _ALWAYS_ON_SYMBOL]), clock)
+    if reading is None:
         extra = [s for s in _FALLBACK_OFFSET_SYMBOLS if s not in set(symbols)]
         if extra:
-            offset = _derive_offset(mt5_module, extra, clock)
+            reading = _derive_offset(mt5_module, extra, clock)
 
     with _CACHE_LOCK:
-        if offset is None:
+        if reading is None:
             if not _cache["warned"]:
                 _cache["warned"] = True
                 logger.warning(
@@ -232,8 +237,17 @@ def broker_utc_offset(mt5_module=None, symbols: Iterable[str] = (), now: Optiona
                 )
             return _cache["offset"] or 0
 
-        _cache["offset"] = offset
-        _cache["at"] = clock
+        offset, tick = reading
+        known, low_ticks = _cache["offset"], _cache["low_ticks"]
+        key = frozenset(symbols)
+        if known is not None and offset < known and tick <= low_ticks.get(key, tick):
+            # An old price can only read LOW. Keep the known offset until a second look at the SAME symbols
+            # finds a newer price, which is what a real clock change (autumn DST) does.
+            low_ticks[key] = tick
+            _cache["at"] = clock - _CACHE_TTL_SEC + _RECHECK_SEC
+            return known
+
+        _cache.update(offset=offset, at=clock, low_ticks={})
         return offset
 
 
@@ -256,3 +270,4 @@ def reset_cache() -> None:
         _cache["offset"] = None
         _cache["at"] = 0.0
         _cache["warned"] = False
+        _cache["low_ticks"] = {}

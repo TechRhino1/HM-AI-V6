@@ -296,6 +296,7 @@ class JarvisOrchestrator:
         # One M1-to-D1 read per symbol, shared by every style for a minute (market/mtf_ladder.py).
         from jarvis.common.bounded_cache import BoundedTTLCache
         self._ladder_cache = BoundedTTLCache(max_entries=64, ttl_sec=60.0)
+        self._ladder_against: Dict[Any, float] = {}  # (symbol, side) -> last "against" read (mtf_ladder.hold_veto)
         # Symbols the broker does not offer are refused every cycle; log the
         # reason once per symbol/style rather than on every scan.
         self._unusable_warned: set = set()
@@ -1834,6 +1835,7 @@ class JarvisOrchestrator:
                 lad = {}
             self._ladder_cache[symbol] = lad
         v = _ml.verdict(lad, side) or {"side_score": None, "tier": "unavailable", "mult": 0.0, "veto": True}
+        v = _ml.hold_veto(self._ladder_against, symbol, str(side).upper(), v, time.monotonic())
         return {**v, "mode": mode, "score": lad.get("score"), "frames": lad.get("frames")}
 
     def _dispatch_vetoes(self, symbol, prof, profile_lookup_failed, is_session_blackout,
@@ -2720,10 +2722,14 @@ class JarvisOrchestrator:
         _lad_on = bool(_lad and _lad["mode"] == "enforce")
         decision.mtf_ladder = _lad
         decision.ladder_risk_mult = _lad["mult"] if (_lad_on and not _lad["veto"]) else 1.0
+        from jarvis.market import mtf_ladder as _ml
         _ladder_veto = ""
         if _lad_on and _lad["veto"]:
             _ladder_veto = ("MTF_LADDER_UNAVAILABLE: a timeframe from M1 to D1 has no bars"
                             if _lad["tier"] == "unavailable"
+                            else f"MTF_LADDER_HELD: M1-D1 was against {decision.bias} within the last "
+                                 f"{_ml.HOLD_SEC / 60:.0f} minutes (score now {_lad['side_score']:+.0f})"
+                            if _lad["tier"] == "against_held"
                             else f"MTF_LADDER_AGAINST: M1-D1 score {_lad['side_score']:+.0f} for {decision.bias}")
 
         positions = self.state_manager.positions
@@ -3826,6 +3832,10 @@ class JarvisOrchestrator:
                             if exec_res and exec_res.get("status") in ("FILLED", "PARTIAL", "UNKNOWN", "PLACED"):
                                 self._last_execution_time[canonical_sym] = time.time()
                                 logger.info(f"Execution lock released for {canonical_sym}. Cooldown {self._SAME_SYMBOL_COOLDOWN_SEC}s started.")
+                    if str((exec_res or {}).get("reason") or "").startswith("LATE_ENTRY"):
+                        # Nothing was sent, and a late setup can stay top-ranked for hours: try the next one.
+                        decision.decision = d_action
+                        continue
                     # Single trade executed this pass
                     break
                 else:

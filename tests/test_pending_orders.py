@@ -123,12 +123,44 @@ class TestPendingOrders(unittest.TestCase):
         try:
             self.state_manager.execution_mode = ExecutionMode.DEMO
             d = self._resting_buy_limit()
+            d.entry_price, d.stop_loss, d.take_profit = 1.0845, 1.0795, 1.0995     # 6 pips away: not late
             self.assertEqual(self.execution_engine.execute_decision(d, lots=0.01).get("status"), "FILLED")
             self.assertAlmostEqual(d.entry_price, 1.0851, places=5)              # the ask, not the limit
             self.assertAlmostEqual(d.entry_price - d.stop_loss, 0.0050, places=5)
             self.assertAlmostEqual(d.take_profit - d.entry_price, 0.0150, places=5)
             self.state_manager.execution_mode = ExecutionMode.PAPER
             self.assertEqual(self.execution_engine.execute_decision(self._resting_buy_limit(), lots=0.01).get("status"), "PLACED")
+        finally:
+            SETTINGS.trading.market_entry_on_demo, self.state_manager.execution_mode = was_flag, was_mode
+
+    def test_late_market_entry_on_demo_is_refused(self):
+        """2026-12-18: a limit sent at market is refused when the live price leaves under 1.4 reward-to-risk
+        to the PLANNED stop and target (gold 2026-12-15 was planned at 2.25, filled at 1.14, lost 1R)."""
+        from jarvis.config.settings import SETTINGS
+        from jarvis.data.schemas import ExecutionMode
+        was_flag, was_mode = SETTINGS.trading.market_entry_on_demo, self.state_manager.execution_mode
+        SETTINGS.trading.market_entry_on_demo = True
+        self.state_manager.execution_mode = ExecutionMode.DEMO
+        self.mt5_client.send_market_order = MagicMock()
+        try:
+            buy = self._resting_buy_limit()                                  # 99 pips left for 101 at risk
+            sell = self._resting_buy_limit()
+            sell.bias, sell.entry_price, sell.stop_loss, sell.take_profit = "SELL", 1.0900, 1.0950, 1.0750
+            past_stop = self._resting_buy_limit()
+            past_stop.entry_price, past_stop.stop_loss, past_stop.take_profit = 1.0900, 1.0860, 1.1000
+            breakout = self._resting_buy_limit()                             # the other limit-to-market route
+            breakout.regime.primary_regime = MarketRegime.BREAKOUT if hasattr(MarketRegime, "BREAKOUT") \
+                else next(m for m in MarketRegime if "BREAKOUT" in m.value.upper())
+            for d in (buy, sell, past_stop, breakout):
+                res = self.execution_engine.execute_decision(d, lots=0.01)
+                self.assertEqual(res.get("status"), "BLOCKED", res)
+                self.assertIn("LATE_ENTRY", res.get("reason", ""))
+            # the live quote decides, not the price the scan saw
+            near = self._resting_buy_limit()
+            near.entry_price, near.stop_loss, near.take_profit = 1.0845, 1.0795, 1.0995
+            self.mt5_client.get_tick = lambda s: {"bid": 1.0899, "ask": 1.0900, "age_s": 0.0, "time": 0.0}
+            self.assertIn("LATE_ENTRY", self.execution_engine.execute_decision(near, lots=0.01).get("reason", ""))
+            self.mt5_client.send_market_order.assert_not_called()
         finally:
             SETTINGS.trading.market_entry_on_demo, self.state_manager.execution_mode = was_flag, was_mode
 

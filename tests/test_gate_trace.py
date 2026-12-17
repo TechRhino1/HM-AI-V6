@@ -109,3 +109,40 @@ def test_arbiter_vetoed_candidate_keeps_the_legacy_row_fields():
     assert row["status"] == "VETOED" and row["vetoes"] == ["SESSION_BLACKOUT"]
     assert row["blocked_by"] == "DISPATCH_VETOES"
     assert [g["gate"] for g in row["gates"]] == ["EXEC_READY", "DISPATCH_VETOES"]
+
+
+@pytest.mark.parametrize("refusal,symbols_tried", [("LATE_ENTRY: price is past the plan", ["ETHUSD", "SOLUSD"]),
+                                                   ("other refusal", ["ETHUSD"])])
+def test_a_late_entry_does_not_use_up_the_pass(refusal, symbols_tried):
+    """A late setup can stay top-ranked for hours; the next candidate must still get its turn."""
+    dj._LAST.clear()
+    with patch("jarvis.application.orchestrator.MT5Client"), patch("jarvis.application.orchestrator.ExecutionEngine"), \
+         patch.object(SETTINGS.trading, "paper_only_strategies", []):
+        o = JarvisOrchestrator(symbols=["ETHUSD", "SOLUSD"], mode="paper", trade_style="SWING")
+    o.mt5_client.get_pending_orders.return_value = []
+    o.mt5_client.get_tick.return_value = None
+    o.mt5_client.get_symbol_trading_spec.return_value = {
+        "trade_contract_size": 1.0, "trade_tick_value": 0.01, "trade_tick_size": 0.01,
+        "volume_min": 0.01, "volume_max": 100.0, "volume_step": 0.01}
+    o.state_manager = MagicMock(positions=[], account=MagicMock(equity=10000.0, balance=10000.0, margin=0.0))
+    o.risk_engine = MagicMock()
+    o.risk_engine.authorize_execution.return_value = {"authorized": True, "lots": 0.1}
+    o._calibrated_entry_decision = MagicMock(return_value=None)
+    o._is_news_blackout = MagicMock(return_value=False)
+    o.execution_engine.execute_decision.return_value = {"status": "BLOCKED", "reason": refusal}
+
+    def cand(symbol):
+        d = SimpleNamespace(symbol=symbol, decision="EXECUTE", order_type="LIMIT", dispatch_vetoes=[], bias="SELL",
+                            entry_price=100.0, stop_loss=102.0, take_profit=94.0, risk_reward_ratio=3.0,
+                            strategy="TREND_FOLLOWING", trade_style="SWING", expected_value=1.0)
+        ctx = MagicMock(current_price=100.0)
+        ctx.volatility.atr, ctx.volatility.current_spread_pips = 1.0, 0.0
+        return SimpleNamespace(symbol=symbol, trade_style="SWING", bias="SELL", decision_obj=d, context=ctx,
+                               setup_grade="GRADE A", is_actionable=True, expected_value=1.0, utility_score=1.0,
+                               risk_reward_ratio=3.0, win_prob=60.0, confluence_score=80.0, to_radar_item=lambda: {})
+
+    with patch.object(JarvisOrchestrator, "scan_all_modes", return_value=(None, [cand("ETHUSD"), cand("SOLUSD")], [])), \
+         patch.object(orch_mod, "_is_exec_ready", return_value=True), patch.object(dj, "record_dispatch") as rec:
+        o._orchestration_loop_single_pass()
+    assert [c.args[0].symbol for c in o.execution_engine.execute_decision.call_args_list] == symbols_tried, \
+        [r.args[0].get("gates", [{}])[-1] for r in rec.call_args_list]

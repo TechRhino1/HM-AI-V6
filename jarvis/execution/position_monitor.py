@@ -1296,7 +1296,7 @@ class PositionMonitorEngine:
         _phase_ret = self._pos_refresh_state(pos)
         if not isinstance(_phase_ret, PhaseDone):
             return _phase_ret
-        (symbol, canon_sym, is_manual, regime, ctx, c_price, atr, spread, spec, typical_spread,
+        (symbol, canon_sym, is_manual, regime, ctx, c_price, atr, spread, live_spread, spec, typical_spread,
          pip_size, digits, new_sl, new_tp, actions) = _phase_ret
         (effective_manual_mode, new_sl, new_tp, spread_blowout, open_dur_sec,
          in_grace_period, brake_floor) = self._pos_protocols(
@@ -1317,7 +1317,7 @@ class PositionMonitorEngine:
                 return _phase_ret
             spec, new_sl, _lock = _phase_ret
             _phase_ret = self._pos_exit_policy(
-                pos, atr, pip_size, spec, regime, symbol, digits, canon_sym, c_price, ctx, new_sl,
+                pos, atr, pip_size, spec, regime, symbol, digits, canon_sym, c_price, ctx, spread, new_sl,
                 open_dur_sec, actions
             )
             if not isinstance(_phase_ret, PhaseDone):
@@ -1343,7 +1343,7 @@ class PositionMonitorEngine:
                 return _phase_ret
             new_sl = _phase_ret[0]
         _phase_ret = self._pos_broker_clamp(
-            pos, new_sl, symbol, pip_size, spread, c_price, digits, new_tp, spec, brake_floor
+            pos, new_sl, symbol, pip_size, spread, live_spread, c_price, digits, new_tp, spec, brake_floor
         )
         if not isinstance(_phase_ret, PhaseDone):
             return _phase_ret
@@ -1407,12 +1407,19 @@ class PositionMonitorEngine:
             pip_size = 0.0001
             digits = 5
 
+        # The context's spread is the last bar's: one wide rollover bar deferred every stop move on
+        # USDJPY for the next hour (2026-12-16). The live quote decides; the bar is the fallback.
+        _live = self.mt5_client.get_live_spread(symbol) if hasattr(self.mt5_client, "get_live_spread") else None
+        live_spread = isinstance(_live, (int, float)) and not isinstance(_live, bool)
+        if live_spread:
+            spread = float(_live) / pip_size
+
         new_sl  = pos.sl
         new_tp  = pos.tp
         actions = []
         return PhaseDone((
-            symbol, canon_sym, is_manual, regime, ctx, c_price, atr, spread, spec, typical_spread, pip_size,
-            digits, new_sl, new_tp, actions
+            symbol, canon_sym, is_manual, regime, ctx, c_price, atr, spread, live_spread, spec, typical_spread,
+            pip_size, digits, new_sl, new_tp, actions
         ))
 
     def _pos_protocols(
@@ -1622,7 +1629,7 @@ class PositionMonitorEngine:
         return PhaseDone((spec, new_sl, _lock))
 
     def _pos_exit_policy(
-        self, pos, atr, pip_size, spec, regime, symbol, digits, canon_sym, c_price, ctx, new_sl,
+        self, pos, atr, pip_size, spec, regime, symbol, digits, canon_sym, c_price, ctx, spread, new_sl,
         open_dur_sec, actions
     ):
         """Step 2: canonical R-multiple stop management through the exit policy."""
@@ -1675,9 +1682,8 @@ class PositionMonitorEngine:
                 _pol = replace(_pol, be_at_r=1.5, trail_r=1.0)
             self._exit_policy[pos.ticket] = _pol
         policy = self._exit_policy[pos.ticket]
-        _sp = getattr(getattr(ctx, "volatility", None), "current_spread_pips", 0.0)
-        if isinstance(_sp, (int, float)) and _sp > 0:
-            policy.spread_dist = float(_sp) * pip_size  # break-even buffers cover this symbol's current spread
+        if isinstance(spread, (int, float)) and spread > 0:
+            policy.spread_dist = float(spread) * pip_size  # break-even buffers cover this symbol's current spread
 
         if pos.ticket not in self._position_milestones:
             # 3-Tier AI Milestone initialization (TP1: Scale-Out / Fast Cash, TP2: Structure / Take Profit, TP3: Macro Runner)
@@ -2181,7 +2187,7 @@ class PositionMonitorEngine:
         return PhaseDone((new_sl,))
 
     def _pos_broker_clamp(
-        self, pos, new_sl, symbol, pip_size, spread, c_price, digits, new_tp, spec, brake_floor
+        self, pos, new_sl, symbol, pip_size, spread, live_spread, c_price, digits, new_tp, spec, brake_floor
     ):
         """Step 8: monotonic ratchet, broker stop / freeze levels, risk ceiling and brake floor."""
 
@@ -2216,7 +2222,9 @@ class PositionMonitorEngine:
         point = _val_float(spec_info.get("point"), pip_size * 0.1 if pip_size > 0 else 0.00001)
         stops_level = _val_int(spec_info.get("trade_stops_level"), 0)
         freeze_level = _val_int(spec_info.get("trade_freeze_level"), 0)
-        spread_pts = _val_int(spec_info.get("spread"), int(spread * 10) if spread > 0 else 0)
+        # the spec is cached for an hour, so its spread is only the fallback
+        spread_pts = (int(round(spread * pip_size / point)) if live_spread and point > 0
+                      else _val_int(spec_info.get("spread"), int(spread * 10) if spread > 0 else 0))
         min_stop_pts = max(stops_level, freeze_level, spread_pts * 2, 10)
         min_stop_dist = min_stop_pts * point
 

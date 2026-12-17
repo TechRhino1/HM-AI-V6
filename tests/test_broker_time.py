@@ -132,6 +132,42 @@ class TestBrokerOffsetDerivation(unittest.TestCase):
         self.assertEqual(
             broker_utc_offset(mt5_module=fake, symbols=["EURUSD", "EXOTIC"], now=now), XM_OFFSET)
 
+    def test_prices_30_or_60_minutes_old_keep_the_known_offset(self):
+        """At the daily close a 30-minute-old price lands exactly on a half-hour boundary, so it read as a
+        broker clock 30 minutes behind (live 2026-12-15 22:24 UTC)."""
+        for stale in (1800, 3600):
+            broker_time.reset_cache()
+            t0 = time.time()
+            last = int(t0) + 7200
+            self.assertEqual(broker_utc_offset(mt5_module=_FakeMT5({"EURUSD": last}), symbols=["EURUSD"], now=t0), 7200)
+            for later in (stale, stale + 70, stale + 140):      # the same frozen price, looked at again
+                self.assertEqual(broker_utc_offset(mt5_module=_FakeMT5({"EURUSD": last}), symbols=["EURUSD"],
+                                                   now=t0 + later), 7200, (stale, later))
+
+    def test_a_24_7_symbol_supplies_the_freshest_tick(self):
+        """No earlier reading to fall back on (engine just restarted): BTC still ticks."""
+        now = time.time()
+        fake = _FakeMT5({"EURUSD": int(now) + 7200 - 1800, "BTCUSD": int(now) + 7200})
+        self.assertEqual(broker_utc_offset(mt5_module=fake, symbols=["EURUSD"], now=now), 7200)
+
+    def test_a_real_clock_change_is_accepted_once_prices_move(self):
+        """Autumn DST: the server clock steps back one hour while prices keep ticking."""
+        t0 = time.time()
+        def at(t, off):
+            return broker_utc_offset(mt5_module=_FakeMT5({"EURUSD": int(t) + off}), symbols=["EURUSD"], now=t)
+        self.assertEqual(at(t0, 10800), 10800)
+        at(t0 + 700, 7200)
+        self.assertEqual(at(t0 + 770, 7200), 7200)
+        self.assertEqual(at(t0 + 1500, 10800), 10800)            # spring: a higher reading needs no second look
+
+    def test_another_symbols_newer_frozen_price_is_not_a_moving_clock(self):
+        """The reading is shared by every caller; GBPUSD frozen 70 s after EURUSD does not mean time moved."""
+        t0 = time.time()
+        fake = _FakeMT5({"EURUSD": int(t0) + 7200, "GBPUSD": int(t0) + 7270})
+        self.assertEqual(broker_utc_offset(mt5_module=fake, symbols=["EURUSD"], now=t0), 7200)
+        self.assertEqual(broker_utc_offset(mt5_module=fake, symbols=["EURUSD"], now=t0 + 1800), 7200)
+        self.assertEqual(broker_utc_offset(mt5_module=fake, symbols=["GBPUSD"], now=t0 + 1870), 7200)
+
     def test_cached_within_ttl(self):
         now = time.time()
         fake = _FakeMT5({"EURUSD": int(now) + XM_OFFSET})

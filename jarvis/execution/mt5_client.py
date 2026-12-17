@@ -1008,6 +1008,20 @@ class MT5Client:
             logger.debug("get_tick failed for %s: %s", symbol, e)
             return None
 
+    def get_live_spread(self, symbol: str) -> Optional[float]:
+        """Live ask minus bid in price units, or None (paper/offline/no quote). One terminal call, for the
+        position monitor's 2-second loop; get_tick also reads the broker clock (six more)."""
+        if self.is_paper_or_offline or not MT5_AVAILABLE or mt5 is None or not self.is_connected:
+            return None
+        try:
+            with self._lock:
+                tick = mt5.symbol_info_tick(self.resolve_symbol_name(symbol))
+            bid, ask = float(getattr(tick, "bid", 0) or 0), float(getattr(tick, "ask", 0) or 0)
+            return ask - bid if ask >= bid > 0 else None
+        except Exception as e:
+            logger.debug("get_live_spread failed for %s: %s", symbol, e)
+            return None
+
     def get_broker_time(self) -> float:
         """Returns the current broker server time in seconds, or time.time() as fallback."""
         if not self.is_paper_or_offline and MT5_AVAILABLE and self.is_connected and mt5 is not None:

@@ -19,6 +19,7 @@ FRAMES = (("D1", 25), ("H4", 25), ("H1", 20), ("M15", 15), ("M5", 10), ("M1", 5)
 BARS = 300
 MIN_BARS = 60
 AGAINST, MEDIUM, FULL = -20.0, 30.0, 60.0  # score in the trade's direction
+HOLD_SEC = 900.0  # an "against" read holds its veto this long (one M15 bar): the score flickers at the limit
 
 
 def refine_bias_with_ema(df: pd.DataFrame, bias: str) -> str:
@@ -91,6 +92,16 @@ def verdict(ladder: Optional[Dict[str, Any]], side: Any) -> Optional[Dict[str, A
     else:
         tier, mult = "full", 1.0
     return {"side_score": round(s, 1), "tier": tier, "mult": mult, "veto": tier == "against"}
+
+
+def hold_veto(seen: Dict[Any, float], symbol: str, side: str, v: Dict[str, Any], now: float) -> Dict[str, Any]:
+    """Keep vetoing a side until its reads have stayed clear for HOLD_SEC. `seen` holds the time of each
+    symbol and side's last "against" read."""
+    if v["tier"] == "against":
+        seen[(symbol, side)] = now
+    elif not v["veto"] and now - seen.get((symbol, side), float("-inf")) < HOLD_SEC:
+        return {**v, "tier": "against_held", "mult": 0.0, "veto": True}
+    return v
 
 
 def ladder_mode(run_mode: Any) -> str:

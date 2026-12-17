@@ -36,6 +36,8 @@ logger = logging.getLogger("JARVIS_ExecutionEngine")
 # No new non-crypto entry this close to the symbol's weekend close (sessions.week_window): anything opened now
 # would have to be flattened again before the weekend (position_monitor WEEKEND_FLATTEN).
 WEEKEND_ENTRY_CUTOFF_MIN = 240.0
+# The arbiter's own reward-to-risk floor, applied to what is left when a demo limit goes at market.
+LATE_ENTRY_MIN_RR = 1.4
 
 
 
@@ -249,6 +251,30 @@ class ExecutionEngine:
                 logger.warning("note_sent failed for %s (%s); duplicate-order guard will not see this order.",
                                decision.symbol, exc)
         return res
+
+    def _late_entry_reason(self, decision: DecisionObject, mode_val: Any) -> str:
+        """'' when a pullback limit may be sent at market on demo, else why it is too late.
+
+        Operator choice 2026-12-18: judged from the live price to the PLANNED stop and target, because
+        the market path moves both by the same distance and so always shows the planned ratio."""
+        from jarvis.config.settings import SETTINGS
+        if str(mode_val).lower() != "demo" or not SETTINGS.trading.market_entry_on_demo:
+            return ""
+        sl, tp = float(decision.stop_loss or 0.0), float(decision.take_profit or 0.0)
+        if decision.bias not in ("BUY", "SELL") or sl <= 0 or tp <= 0:
+            return ""
+        side = "ask" if decision.bias == "BUY" else "bid"
+        quote = self.mt5_client.get_tick(decision.symbol) if hasattr(self.mt5_client, "get_tick") else None
+        price = quote.get(side) if isinstance(quote, dict) else getattr(getattr(decision, "context", None), side, None)
+        if not isinstance(price, (int, float)) or price <= 0:
+            return ""  # no quote: the pre-send verifier refuses real orders without one
+        sign = 1.0 if decision.bias == "BUY" else -1.0
+        risk, reward = sign * (price - sl), sign * (tp - price)
+        rr = reward / risk if risk > 0 else 0.0
+        if rr >= LATE_ENTRY_MIN_RR:
+            return ""
+        return (f"LATE_ENTRY: price {price:g} is past the planned entry {decision.entry_price:g}; {rr:.2f} "
+                f"reward-to-risk left to the planned stop and target (minimum {LATE_ENTRY_MIN_RR})")
 
     def _pre_send_verify(self, decision: DecisionObject, lots: float,
                          sym_spec: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -742,6 +768,11 @@ class ExecutionEngine:
                 use_limit = False
 
 
+
+        if ("LIMIT" in order_kind or "PENDING" in order_kind) and not use_limit:
+            _late = self._late_entry_reason(decision, mode_val)
+            if _late:
+                return {"status": "BLOCKED", "reason": _late}
 
         _order_timer = ORDER_LATENCY.time(route="pending" if use_limit else "market")
 

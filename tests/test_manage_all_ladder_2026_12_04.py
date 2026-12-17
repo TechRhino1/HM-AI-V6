@@ -125,7 +125,7 @@ def test_ladder_enforces_on_demo_and_only_records_on_live(monkeypatch):
 
 def test_orchestrator_ladder_verdict_vetoes_when_there_is_no_read(monkeypatch):
     monkeypatch.setattr(SETTINGS.trading, "mtf_ladder", "auto")
-    me = SimpleNamespace(mode="demo", _ladder_cache=BoundedTTLCache(max_entries=8, ttl_sec=60.0),
+    me = SimpleNamespace(mode="demo", _ladder_against={}, _ladder_cache=BoundedTTLCache(max_entries=8, ttl_sec=60.0),
                          data_feed=SimpleNamespace(fetch_rates=lambda s, timeframe, num_bars: None))
     v = JarvisOrchestrator._ladder_verdict(me, "XAUUSD", "BUY")
     assert v["mode"] == "enforce" and v["veto"] and v["tier"] == "unavailable"
@@ -134,3 +134,26 @@ def test_orchestrator_ladder_verdict_vetoes_when_there_is_no_read(monkeypatch):
     me._ladder_cache = BoundedTTLCache(max_entries=8, ttl_sec=60.0)
     v = JarvisOrchestrator._ladder_verdict(me, "XAUUSD", "SELL")
     assert v["veto"] and v["tier"] == "against" and set(v["frames"]) == {tf for tf, _ in ml.FRAMES}
+
+
+def test_an_against_read_keeps_vetoing_until_it_stays_clear_for_15_minutes():
+    """ETHUSD 2026-12-17: 11 vetoes in 30 minutes, one read at the edge of the limit, and the order went in."""
+    seen = {}
+    against = {"side_score": -29.0, "tier": "against", "mult": 0.0, "veto": True}
+    clear = {"side_score": -24.0, "tier": "small", "mult": 0.5, "veto": False}
+    assert ml.hold_veto(seen, "ETHUSD", "SELL", clear, now=0.0) == clear          # nothing seen: passes
+    assert ml.hold_veto(seen, "ETHUSD", "SELL", against, now=100.0)["veto"]
+    held = ml.hold_veto(seen, "ETHUSD", "SELL", clear, now=400.0)
+    assert held["veto"] and held["tier"] == "against_held" and held["mult"] == 0.0
+    assert not ml.hold_veto(seen, "ETHUSD", "BUY", clear, now=400.0)["veto"]      # the other side is free
+    assert not ml.hold_veto(seen, "SOLUSD", "SELL", clear, now=400.0)["veto"]
+    assert not ml.hold_veto(seen, "ETHUSD", "SELL", clear, now=1000.0)["veto"]    # 15 minutes clear
+
+
+def test_orchestrator_holds_the_ladder_veto(monkeypatch):
+    monkeypatch.setattr(SETTINGS.trading, "mtf_ladder", "auto")
+    me = SimpleNamespace(mode="demo", _ladder_cache={"ETHUSD": {"score": 40.0, "frames": {}}}, _ladder_against={})
+    assert JarvisOrchestrator._ladder_verdict(me, "ETHUSD", "SELL")["tier"] == "against"
+    me._ladder_cache = {"ETHUSD": {"score": 0.0, "frames": {}}}
+    v = JarvisOrchestrator._ladder_verdict(me, "ETHUSD", "SELL")
+    assert v["veto"] and v["tier"] == "against_held"

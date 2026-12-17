@@ -44,7 +44,7 @@ def test_a_generated_frame_is_no_ladder_read(monkeypatch):
     monkeypatch.setattr(SETTINGS.trading, "mtf_ladder", "auto")
     fake = _trend(0.5)
     fake.attrs["data_source"] = "SYNTHETIC_FALLBACK"
-    me = SimpleNamespace(mode="demo", _ladder_cache=BoundedTTLCache(max_entries=8, ttl_sec=60.0),
+    me = SimpleNamespace(mode="demo", _ladder_against={}, _ladder_cache=BoundedTTLCache(max_entries=8, ttl_sec=60.0),
                          data_feed=SimpleNamespace(fetch_rates=lambda s, timeframe, num_bars: fake))
     v = JarvisOrchestrator._ladder_verdict(me, "XAUUSD", "SELL")
     assert v["veto"] and v["tier"] == "unavailable"

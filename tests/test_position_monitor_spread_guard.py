@@ -315,5 +315,41 @@ class TestThresholdsAreSymbolSpecific(unittest.TestCase):
                 )
 
 
+class TestGuardReadsTheLiveQuote(unittest.TestCase):
+    """USDJPY 2026-12-16: one wide hourly bar (5.8 pips) deferred every stop move for the next hour."""
+
+    def _run(self, bar_spread, live_spread_pips):
+        symbol = "USDJPY"
+        monitor, _engine, mt5 = _build_monitor()
+        _open, _sl, price, atr = _SCENARIOS[symbol]
+        monitor._ctx_cache[symbol] = (_make_context(symbol, bar_spread, price, atr), time.monotonic())
+        mt5.get_live_spread.return_value = (None if live_spread_pips is None
+                                            else live_spread_pips * resolve(symbol).pip_size)
+        # the broker spec is cached for an hour, so its spread can be the rollover one too
+        mt5.get_symbol_trading_spec.return_value = {"point": 0.001, "spread": 1000, "trade_stops_level": 0}
+        pos = _profitable_position(symbol)
+        with _captured_warnings() as captured:
+            monitor._manage_single_position(pos)
+        return monitor, mt5, pos, any("Spread blowout" in m for m in captured)
+
+    def test_a_wide_bar_does_not_block_the_stop_when_the_live_spread_is_normal(self):
+        monitor, mt5, pos, blown = self._run(bar_spread=5.8, live_spread_pips=1.0)
+        self.assertFalse(blown)
+        self.assertTrue(mt5.modify_position.called)
+        self.assertAlmostEqual(monitor._exit_policy[pos.ticket].spread_dist, 0.01, places=6)
+        # The policy's stop is 151.0; the hour-old 100-pip spec spread used to hold it back at 150.5.
+        sent = mt5.modify_position.call_args
+        self.assertIn(151.0, [round(a, 3) for a in [*sent.args, *sent.kwargs.values()] if isinstance(a, float)])
+
+    def test_a_wide_live_quote_still_defers(self):
+        _m, mt5, _p, blown = self._run(bar_spread=0.8, live_spread_pips=5.8)
+        self.assertTrue(blown)
+        self.assertFalse(mt5.modify_position.called)
+
+    def test_no_live_quote_falls_back_to_the_bar(self):
+        _m, _mt5, _p, blown = self._run(bar_spread=5.8, live_spread_pips=None)
+        self.assertTrue(blown)
+
+
 if __name__ == "__main__":
     unittest.main()
