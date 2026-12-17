@@ -104,3 +104,39 @@ def test_fill_quality_uses_the_quote_before_sending():
     assert q["spread_at_fill"] is not None and q["spread_at_fill"] > 0
     q = fill_quality("US500", "SELL", 7400.0, {"status": "BLOCKED"}, None, 5.0)   # no quote, no fill: no crash
     assert q["requested_price"] == 7400.0 and q["fill_price"] is None
+
+
+def test_market_closed_order_is_retried_until_filled_or_the_hour_is_over(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    sym, closed = "US500Cash#", {"status": "FAILED", "reason": "Market closed"}
+
+    def run(results):
+        tick = {"ask": 7401.0, "bid": 7400.0, "age_s": 2.0}
+        ft = ibs.IndexIBSForwardTest(SimpleNamespace(mt5_client=SimpleNamespace(get_tick=lambda s: tick)),
+                                     state_dir=str(tmp_path))
+        calls = []
+        monkeypatch.setattr(ft, "_alt_arm", lambda *a: None)
+        monkeypatch.setattr(ft, "_real_entry", lambda s, ask, stop: calls.append((ask, stop)) or results.pop(0))
+        ft.state["pending"][sym] = {"action": "BUY", "bar": "b", "at": datetime.now(timezone.utc).isoformat()}
+        ft._act(sym)
+        return ft, tick, calls
+
+    ft, tick, calls = run([closed, closed, {"status": "FILLED"}])
+    assert len(calls) == 1 and ft.state["open"][sym]["real_retry"] is True and not ft.state["pending"]
+    tick["age_s"] = 999.0
+    ft._act(sym)
+    assert len(calls) == 1                                                # stale quote: wait
+    tick.update(age_s=2.0, ask=7410.0)
+    for _ in range(4):
+        ft._act(sym)
+    assert len(calls) == 3 and calls[-1] == (7410.0, 7410.0 * 0.985)      # live price, then no order once filled
+    assert ft.state["open"][sym]["entry_ask"] == 7401.0                   # the paper entry is untouched
+
+    ft, _, calls = run([closed])
+    ft.state["open"][sym]["entry_utc"] = (datetime.now(timezone.utc) - timedelta(hours=1.1)).isoformat()
+    ft._act(sym)
+    assert len(calls) == 1 and ft.state["open"][sym]["real_retry"] is False
+
+    ft, _, calls = run([{"status": "BLOCKED", "reason": "daily loss"}])   # a risk refusal is final
+    ft._act(sym)
+    assert len(calls) == 1

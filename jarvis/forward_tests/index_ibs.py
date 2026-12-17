@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from jarvis.forward_tests.gold_asia import _market_closed
 from jarvis.forward_tests.index_dipbuy import rollovers, shadow_result, swap_frac
 
 logger = logging.getLogger("JARVIS_ForwardTest")
@@ -38,6 +39,7 @@ MAX_REAL_OPEN = 3
 CHECK_SEC = 300.0
 FRESH_TICK_S = 120.0
 PENDING_MAX_H = 36.0
+REAL_RETRY_MAX_H = 1.0      # a "Market closed" order is retried this long after the paper entry
 # Paper only, journalled beside the market fill (reports/LOWTF_RESEARCH_2026-12-02.md, next step 2):
 # a buy limit ALT_K x ATR14(M5) under the ask for ALT_BARS M5 bars, then a market entry.
 ALT_K, ALT_BARS = 0.5, 6
@@ -161,6 +163,7 @@ class IndexIBSForwardTest:
     def _act(self, sym: str) -> None:
         p = self.state["pending"].get(sym)
         if not p:
+            self._retry_entry(sym)
             return
         if datetime.now(timezone.utc) - datetime.fromisoformat(p["at"]) > timedelta(hours=PENDING_MAX_H):
             self.state["pending"].pop(sym, None)
@@ -178,7 +181,7 @@ class IndexIBSForwardTest:
                 "stop_pct": stop_pct, "stop_px": stop_px,
             }
             self._alt_arm(sym, ask, float(tick["bid"]))
-            self._real_entry(sym, ask, stop_px)
+            self.state["open"][sym]["real_retry"] = _market_closed(self._real_entry(sym, ask, stop_px))
         else:
             o = self.state["open"].get(sym)
             if o is not None:
@@ -186,6 +189,21 @@ class IndexIBSForwardTest:
             if not self._real_exit(sym, reason=f"{TAG}_IBS_EXIT"):
                 return                                   # stays pending: tried again until the broker confirms
         self.state["pending"].pop(sym, None)
+
+    def _retry_entry(self, sym: str) -> None:
+        """XM quotes the index at the reopen but rejected the 2026-12-10 and 12-15 orders as "Market closed"."""
+        o = self.state["open"].get(sym)
+        if not o or not o.get("real_retry"):
+            return
+        if datetime.now(timezone.utc) - datetime.fromisoformat(o["entry_utc"]) > timedelta(hours=REAL_RETRY_MAX_H):
+            o["real_retry"] = False
+            logger.info("%s %s real entry given up: market still closed (shadow continues)", TAG, sym)
+            return
+        tick = self.orch.mt5_client.get_tick(sym)
+        if not isinstance(tick, dict) or float(tick.get("age_s", 1e9)) > FRESH_TICK_S:
+            return
+        ask = float(tick["ask"])
+        o["real_retry"] = _market_closed(self._real_entry(sym, ask, ask * (1.0 - float(o["stop_pct"]))))
 
     def _m5(self, sym: str, n: int) -> Optional[pd.DataFrame]:
         df = self.orch.data_feed.fetch_rates(sym, timeframe="M5", num_bars=n, include_current_bar=False)
@@ -273,19 +291,20 @@ class IndexIBSForwardTest:
             return True
         return not self.orch.drawdown_guard.check_limits(acct.equity, acct.balance).get("passed", False)
 
-    def _real_entry(self, sym: str, ask: float, stop: float) -> None:
+    def _real_entry(self, sym: str, ask: float, stop: float) -> Optional[Dict[str, Any]]:
+        """Send the real order; returns the broker result (None when skipped before sending)."""
         from jarvis.config.settings import SETTINGS
         from jarvis.forward_tests.modes import real_allowed
         if sym in SHADOW_ONLY or not real_allowed("index_ibs")[0]:
-            return
+            return None
         client = self.orch.mt5_client
         mine = [p for p in (client.get_open_positions() or []) if str(getattr(p, "comment", "") or "").startswith(TAG)]
         if len(mine) >= MAX_REAL_OPEN or self._real_position(sym) is not None or self._halted():
-            return
+            return None
         spec = client.get_symbol_trading_spec(sym) or {}
         if int(spec.get("digits", 5)) >= 4:
             logger.info("%s %s real entry skipped: no live index spec", TAG, sym)
-            return
+            return None
         from jarvis.risk.position_sizing import PositionSizer
         acct = client.get_account_snapshot()
         lots = PositionSizer.calculate_lot_size(
@@ -295,7 +314,7 @@ class IndexIBSForwardTest:
         )
         if lots <= 0:
             logger.info("%s %s real entry skipped: min lot exceeds risk policy (shadow continues)", TAG, sym)
-            return
+            return None
         from jarvis.forward_tests.research_leads import gated_forward_entry
         res = gated_forward_entry(self.orch, sym, "BUY", lots, stop, 0.0, ask, comment=TAG, style=STYLE, strategy=STRATEGY)
         logger.info("%s %s BUY %.2f lots @~%.2f stop %.2f: %s", TAG, sym, lots, ask, stop, res)
@@ -309,6 +328,7 @@ class IndexIBSForwardTest:
                 account_login=getattr(acct, "login", None), server=getattr(acct, "server", None),
                 strategy=STRATEGY, trade_style=STYLE, planned_rr=None, **(res.get("fill_quality") or {}),
             )
+        return res
 
 
 def build(orchestrator) -> List[IndexIBSForwardTest]:
