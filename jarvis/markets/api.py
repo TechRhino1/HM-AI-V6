@@ -209,6 +209,18 @@ def _ledger(q):
     return out
 
 
+@route("/api/markets/condor-paper")
+def _condor_paper(q):
+    """Scoreboard of the pre-registered iron condor paper test (reports/CONDOR_PREREG_2026-12-17.md)."""
+    from . import condor_paper as cp
+    rows = cp.trades()
+    done = [r for r in rows if r["status"] == "CLOSED"]
+    return {**cp.verdict(rows), "open": len(rows) - len(done), "closed": len(done),
+            "total_net": sum(r["net"] for r in done), "total_r": sum(r["r"] for r in done),
+            "looks": cp.LOOKS, "t_pass": cp.T_PASS, "loss_limit_r": cp.LOSS_LIMIT_R, "trades": rows[::-1],
+            "prov": {"source": "markets.db condor_paper", "kind": "live", "note": "paper fills at the recorded bid/ask, after charges"}}
+
+
 def handle_request(path: str, query: Dict[str, List[str]], handler: Any) -> bool:
     fn = _HANDLERS.get(path)
     if fn is None:

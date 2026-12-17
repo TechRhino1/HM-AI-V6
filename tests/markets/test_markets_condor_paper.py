@@ -259,3 +259,23 @@ def test_the_recorder_feeds_it_every_index_chain(monkeypatch):
     monkeypatch.setattr(feeds, "fii_dii", lambda: rec.stop.set() or {})
     rec.run()
     assert sorted(r["symbol"] for r in rows()) == ["BANKNIFTY", "NIFTY", "SENSEX"]
+
+
+# ---------------------------------------------------------------- dashboard
+
+def test_the_dashboard_route_serves_the_scoreboard():
+    from jarvis.markets.api import _HANDLERS, require_provenance
+    get = _HANDLERS["/api/markets/condor-paper"]
+    empty = get({})
+    assert (empty["verdict"], empty["trades"], empty["total_r"], empty["open"]) == ("COLLECTING", [], 0, 0)
+    ct.on_chain(chain())
+    out = get({})
+    require_provenance(out)
+    (t,) = out["trades"]
+    assert (out["open"], out["closed"], t["symbol"], t["net"]) == (1, 0, "NIFTY", None)
+    ct._close(t["symbol"], t["expiry"], t["entry_ts"] + 3600, "stop", 2 * t["credit"], 100.0, 0.2)
+    out = get({})
+    (t,) = out["trades"]
+    assert (out["open"], out["closed"], out["weeks"]) == (0, 1, 1)
+    assert out["total_net"] == t["net"] < 0 and out["total_r"] == t["r"] < 0
+    assert (out["looks"], out["t_pass"], out["loss_limit_r"]) == (ct.LOOKS, ct.T_PASS, ct.LOSS_LIMIT_R)

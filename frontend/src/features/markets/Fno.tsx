@@ -16,7 +16,7 @@ import { inr, Payoff } from "./Payoff";
 import type { Advice, Analytics, Strategy } from "./types";
 import { CandleChart, Candle } from "../../components/Chart";
 import { DEFAULT_LAYERS, LayerBar, Layers, LevelList, useChartIntel } from "../../components/ChartIntel";
-import { Builder, Chain, ExpiryDesk, Flows, Scanner, Structure, TrackRecord, Volatility } from "./FnoPanels";
+import { Builder, Chain, CondorTest, ExpiryDesk, Flows, Scanner, Structure, TrackRecord, Volatility } from "./FnoPanels";
 
 const UNDERLYINGS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"];
 const TABS = [
@@ -120,7 +120,7 @@ export function Fno() {
       {tab === "flows" && <Flows />}
       {tab === "builder" && <Builder symbol={symbol} expiry={expiry || a?.expiry || ""} spot={a?.spot} legs={legs} setLegs={setLegs} />}
       {tab === "scanner" && <Scanner onOpen={(s) => { setSymbol(s); window.scrollTo({ top: 0, behavior: "smooth" }); }} />}
-      {tab === "record" && <TrackRecord />}
+      {tab === "record" && <><TrackRecord /><CondorTest /></>}
     </>
   );
 }

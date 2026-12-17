@@ -492,6 +492,61 @@ export function TrackRecord() {
   );
 }
 
+/* ---------------- Iron condor paper test (reports/CONDOR_PREREG_2026-12-17.md) ---------------- */
+interface CondorTrade {
+  symbol: string; expiry: string; entry_ts: number; lot: number; credit: number; max_loss: number; reason: string | null;
+  net: number | null; r: number | null; legs: { strike: number; type: string; side: string; price: number }[];
+}
+interface CondorScore {
+  verdict: string; why: string; weeks: number; mean_r: number | null; t: number | null; open: number; closed: number;
+  total_net: number; total_r: number; looks: number[]; t_pass: number; loss_limit_r: number; trades: CondorTrade[]; prov?: Prov;
+}
+const CONDOR_TONE: Record<string, "up" | "down"> = { PASS: "up", FAIL: "down", STOPPED: "down" };
+const signedR = (v: unknown) => (isNum(v) ? `${v > 0 ? "+" : ""}${fixed(v, 2)}R` : "—");
+export function CondorTest() {
+  const c = usePoll<CondorScore>("/api/markets/condor-paper", 300000);
+  const d = c.data;
+  return (
+    <Card title="Iron condor paper test" sub="One lot per expiry on NIFTY, SENSEX and BANKNIFTY at the real bid and ask, after all charges. Paper only: it never places orders" actions={<ProvBadge prov={d?.prov} />}>
+      <ErrorNote error={c.error} onRetry={c.reload} />
+      {c.loading && !d ? <Loading /> : d && (
+        <div className="stack">
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Badge tone={CONDOR_TONE[d.verdict]}>{d.verdict}</Badge>
+            <span className="faint" style={{ fontSize: 12 }}>{d.why}. Judged only after {d.looks.join(" and ")} complete weeks; until then these numbers prove nothing.</span>
+          </div>
+          <div className="grid mk-stats">
+            <MiniStat label="Complete weeks" value={`${d.weeks} / ${d.looks[d.looks.length - 1]}`} />
+            <MiniStat label="Open / closed" value={`${d.open} / ${d.closed}`} />
+            <MiniStat label="Net P&L, closed" value={inr(d.total_net)} valueClass={tone(d.total_net)} />
+            <MiniStat label={`Total R (stops at ${fixed(d.loss_limit_r, 0)}R)`} value={signedR(d.total_r)} valueClass={tone(d.total_r)} />
+            <MiniStat label="Mean weekly R" value={signedR(d.mean_r)} valueClass={tone(d.mean_r)} />
+            <MiniStat label={`t-score (needs ${fixed(d.t_pass, 2)})`} value={fixed(d.t, 2)} />
+          </div>
+          {d.trades.length ? (
+            <div className="table-wrap"><table className="table">
+              <thead><tr><th>Index</th><th>Expiry</th><th>Opened</th><th>Strikes (sold / bought)</th><th className="r">Credit / lot</th><th className="r">Max loss / lot</th><th>Exit</th><th className="r">Net P&L</th><th className="r">R</th></tr></thead>
+              <tbody>{d.trades.map((t) => (
+                <tr key={`${t.symbol} ${t.expiry}`}>
+                  <td><b>{t.symbol}</b></td>
+                  <td>{t.expiry}</td>
+                  <td>{dateTime(t.entry_ts)}</td>
+                  <td className="faint">{["PE", "CE"].map((k) => `${["SELL", "BUY"].map((s) => num(t.legs.find((l) => l.type === k && l.side === s)?.strike, 0)).join(" / ")} ${k}`).join(" · ")}</td>
+                  <td className="num">{inr(t.credit * t.lot)}</td>
+                  <td className="num">{inr(t.max_loss)}</td>
+                  <td><Badge tone={t.reason === "target" ? "up" : t.reason === "stop" ? "down" : undefined}>{t.reason || "open"}</Badge></td>
+                  <td className={`num ${tone(t.net)}`}>{inr(t.net)}</td>
+                  <td className={`num ${tone(t.r)}`}>{signedR(t.r)}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          ) : <Empty title="No paper trades yet">Entries open 3 to 7 days before an expiry, between 10:00 and 15:00 IST.</Empty>}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 /** Weekly AI review of the adviser ledger: loaded on demand. */
 function WeeklyReview() {
   const [r, setR] = useState<{ text?: string; provider?: string; prov?: Prov; stats?: { window_days?: number } } | null>(null);
