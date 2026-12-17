@@ -255,3 +255,37 @@ def test_the_watchdog_switch_writes_and_clears_its_flag_file(monkeypatch, tmp_pa
     assert flag.exists()
     assert _post("/api/action/engine_keepalive", {"enabled": True}, MagicMock())[1] == {"enabled": True}
     assert not flag.exists()
+
+
+# Operator choice 2026-12-18: gold keeps its full minimum-lot allowance through a drawdown (demo) --------
+
+@pytest.mark.parametrize("mode, override, drawdown, daily, opens", [
+    ("demo", ["XAUUSD"], 0.47, 1.0, True),     # the case that blocked gold: $12.70 risk, allowance cut to $6.86
+    ("live", ["XAUUSD"], 0.47, 1.0, False),    # real money keeps the cut
+    ("demo", [], 0.47, 1.0, False),            # a symbol the operator did not list keeps the cut
+    ("demo", ["XAUUSD"], 0.47, 0.5, False),    # a bad day still shrinks it
+    ("demo", ["XAUUSD"], 0.0, 1.0, False),     # drawdown at the limit still halts
+])
+def test_gold_minimum_lot_ignores_only_the_drawdown_cut(monkeypatch, mode, override, drawdown, daily, opens):
+    from jarvis.config.settings import SETTINGS
+    fx = _adaptive.TestAdaptiveSameSymbolRisk("test_01_first_trade_authorization")
+    fx.setUp()
+    eng, d, acct = fx.risk_engine, fx.decision, fx.account
+    monkeypatch.setattr(SETTINGS.risk, "min_lot_override_symbols", override)
+    monkeypatch.setattr(SETTINGS.risk, "min_lot_override_max_risk_pct", 3.5)
+    monkeypatch.setattr(SETTINGS.risk, "min_lot_max_risk_pct", 2.5)
+    monkeypatch.setattr(eng, "mode", mode)
+    monkeypatch.setattr(eng.drawdown_guard, "get_risk_multiplier", lambda e: drawdown)
+    monkeypatch.setattr(eng.drawdown_guard, "get_daily_risk_multiplier", lambda e: daily)
+    acct.balance = acct.equity = acct.free_margin = 417.3
+    acct.margin = 0.0
+    eng.drawdown_guard.daily_start_equity = eng.drawdown_guard.weekly_start_equity = eng.drawdown_guard.peak_equity = 417.3
+    d.stop_loss = d.entry_price - 12.70
+    d.take_profit = d.entry_price + 2.8 * 12.70
+    with patch("jarvis.backtesting.exit_geometry.deployment_refusal", lambda s, style=None: None):
+        res = eng.authorize_execution(d, acct, [], fx.sym_info, current_spread_pips=1.5, max_allowed_spread_pips=35.0,
+                                      context=fx.context)
+    assert res["authorized"] is opens, res
+    assert res["lots"] == (0.01 if opens else 0.0)
+    if not opens:
+        assert any("Risk Ceiling" in r for r in res["reasons"]), res["reasons"]

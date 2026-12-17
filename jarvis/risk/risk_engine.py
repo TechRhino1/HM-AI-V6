@@ -15,6 +15,7 @@ from jarvis.data.schemas import DecisionObject, AccountSnapshot, PositionSnapsho
 from jarvis.data.symbol_registry import resolve as resolve_symbol, get_dollar_risk_per_price_unit
 from jarvis.config.paths import mode_scoped_db_path
 from jarvis.config.settings import SETTINGS, practice_floor, consistent_floor
+from jarvis.risk.account_tier import min_lot_override_pct
 from jarvis.risk.position_sizing import PositionSizer
 from jarvis.risk.drawdown import DrawdownGuard
 from jarvis.risk.exposure import ExposureManager, HARD_MAX_TRADES_PER_SYMBOL, is_forward_test
@@ -742,6 +743,12 @@ class RiskEngine:
             # so the daily tier's 0.0 must not zero it; every other halt still applies.
             _daily_for_size = 1.0 if recovery_mode else daily_risk_mult
             combined_multiplier = heat_res.risk_multiplier * dd_risk_mult * _daily_for_size * streak_mult * corr_scaling_factor
+            # Operator choice 2026-12-18, demo only: the drawdown cut does not shrink the minimum-lot allowance of
+            # min_lot_override_symbols (gold). Their one lot cannot shrink, so the cut refused every trade.
+            # A zero multiplier still halts, and the daily, streak, heat and correlation cuts still apply.
+            _min_lot_mult = None
+            if dd_risk_mult > 0 and str(getattr(self, "mode", "")).lower() == "demo" and min_lot_override_pct(decision.symbol) > 0:
+                _min_lot_mult = combined_multiplier / dd_risk_mult
 
             # One target for every account size (risk policy 2026-11-16). The old
             # micro boost (0.5% x 3.5 under $250) is gone: a small account that
@@ -814,6 +821,7 @@ class RiskEngine:
                 target_rr=decision.risk_reward_ratio,
                 atr_ratio=atr_ratio,
                 trade_style=str(getattr(decision, "trade_style", "") or ""),
+                min_lot_multiplier=_min_lot_mult,
             )
 
             if recovery_mode:

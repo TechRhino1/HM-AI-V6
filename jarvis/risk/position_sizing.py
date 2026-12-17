@@ -1,7 +1,7 @@
 import logging
 import math
 import time
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 logger = logging.getLogger("JARVIS_PositionSizer")
 
@@ -44,6 +44,7 @@ class PositionSizer:
         is_second_trade: bool = False,
         target_rr: float = 2.0,
         trade_style: str = "",
+        min_lot_multiplier: Optional[float] = None,
     ) -> float:
         risk_distance = abs(entry_price - sl_price)
         if risk_distance <= 0 or account_balance <= 0 or not risk_pct or risk_pct <= 0:
@@ -196,7 +197,8 @@ class PositionSizer:
                 eff_max_dollars, eff_max_pct = max_dollars, max_pct
             # A reduction that cannot shrink the lot shrinks the allowance instead (drawdown, daily
             # loss, loss streak, correlation, heat): on a minimum-lot account none of them bound.
-            _cut = max(0.25, min(1.0, portfolio_heat_multiplier))
+            _cut = portfolio_heat_multiplier if min_lot_multiplier is None else min_lot_multiplier
+            _cut = max(0.25, min(1.0, _cut))
             eff_max_dollars, eff_max_pct = eff_max_dollars * _cut, eff_max_pct * _cut
 
             # The broker minimum may exceed the target; allow it only up to the
