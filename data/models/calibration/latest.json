@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-15",
+ "generated": "2026-12-16",
  "start": "2026-12-04",
  "styles": {
   "D1_SWING": {
@@ -11,12 +11,12 @@
    "avg_loss": 0.0
   },
   "DAY_TRADING": {
-   "n": 42,
-   "mean_r": -0.1677,
-   "t": -0.82,
-   "win_rate": 0.3571,
-   "avg_win": 1.4118,
-   "avg_loss": -1.0452
+   "n": 52,
+   "mean_r": -0.0792,
+   "t": -0.4,
+   "win_rate": 0.3654,
+   "avg_win": 1.5934,
+   "avg_loss": -1.0422
   },
   "H4_SWING": {
    "n": 8,
@@ -35,27 +35,27 @@
    "avg_loss": -0.9352
   },
   "SWING": {
-   "n": 20,
-   "mean_r": 0.403,
-   "t": 0.83,
-   "win_rate": 0.4,
-   "avg_win": 2.413,
-   "avg_loss": -0.937
+   "n": 21,
+   "mean_r": 0.8998,
+   "t": 1.67,
+   "win_rate": 0.4762,
+   "avg_win": 2.914,
+   "avg_loss": -0.9312
   }
  },
  "cells": {
   "BTCUSD|DAY_TRADING": {
-   "n": 7,
-   "mean_r": 0.6833,
-   "t": 1.0,
-   "win_rate": 0.5714,
-   "avg_win": 1.9556,
-   "avg_loss": -1.0132,
-   "edge": -0.0067,
-   "refuse": true,
-   "paper_n": 6,
-   "paper_mean_r": 0.9658,
-   "paper_t": 1.31,
+   "n": 9,
+   "mean_r": 0.4902,
+   "t": 0.88,
+   "win_rate": 0.5556,
+   "avg_win": 1.6937,
+   "avg_loss": -1.0142,
+   "edge": 0.0522,
+   "refuse": false,
+   "paper_n": 8,
+   "paper_mean_r": 0.678,
+   "paper_t": 1.14,
    "paper_since": "2026-12-04",
    "state": "paper"
   },
@@ -106,15 +106,15 @@
   },
   "BTCUSD|SWING": {
    "n": 1,
-   "mean_r": -1.0162,
+   "mean_r": 4.9646,
    "t": 0.0,
-   "win_rate": 0.0,
-   "avg_win": 0.0,
-   "avg_loss": -1.0162,
+   "win_rate": 1.0,
+   "avg_win": 4.9646,
+   "avg_loss": 0.0,
    "edge": null,
    "refuse": false,
    "paper_n": 1,
-   "paper_mean_r": -1.0162,
+   "paper_mean_r": 4.9646,
    "paper_t": 0.0,
    "paper_since": "2026-12-04",
    "state": "paper"
@@ -126,7 +126,7 @@
    "win_rate": 0.25,
    "avg_win": 0.85,
    "avg_loss": -1.042,
-   "edge": -0.2522,
+   "edge": -0.1823,
    "refuse": true,
    "paper_n": 3,
    "paper_mean_r": -0.3836,
@@ -181,16 +181,16 @@
   },
   "ETHUSD|SWING": {
    "n": 4,
-   "mean_r": -1.0449,
-   "t": -85.73,
-   "win_rate": 0.0,
-   "avg_win": 0.0,
-   "avg_loss": -1.0449,
+   "mean_r": 0.4375,
+   "t": 0.3,
+   "win_rate": 0.25,
+   "avg_win": 4.8709,
+   "avg_loss": -1.0403,
    "edge": null,
    "refuse": false,
    "paper_n": 3,
-   "paper_mean_r": -1.0568,
-   "paper_t": -256.18,
+   "paper_mean_r": 0.9198,
+   "paper_t": 0.47,
    "paper_since": "2026-12-04",
    "state": "paper"
   },
@@ -201,7 +201,7 @@
    "win_rate": 0.0,
    "avg_win": 0.0,
    "avg_loss": -0.8314,
-   "edge": -0.1891,
+   "edge": -0.1035,
    "refuse": true,
    "paper_n": 0,
    "paper_mean_r": 0.0,
@@ -276,7 +276,7 @@
    "win_rate": 0.0,
    "avg_win": 0.0,
    "avg_loss": -1.026,
-   "edge": -0.1954,
+   "edge": -0.1097,
    "refuse": true,
    "paper_n": 0,
    "paper_mean_r": 0.0,
@@ -330,17 +330,17 @@
    "state": "paper"
   },
   "GER40|DAY_TRADING": {
-   "n": 1,
-   "mean_r": -1.026,
-   "t": 0.0,
+   "n": 3,
+   "mean_r": -1.0215,
+   "t": -415.02,
    "win_rate": 0.0,
    "avg_win": 0.0,
-   "avg_loss": -1.026,
-   "edge": -0.1954,
+   "avg_loss": -1.0215,
+   "edge": -0.1649,
    "refuse": true,
-   "paper_n": 1,
-   "paper_mean_r": -1.026,
-   "paper_t": 0.0,
+   "paper_n": 3,
+   "paper_mean_r": -1.0215,
+   "paper_t": -415.02,
    "paper_since": "2026-12-04",
    "state": "paper"
   },
@@ -390,17 +390,17 @@
    "state": "paper"
   },
   "NZDUSD|DAY_TRADING": {
-   "n": 5,
-   "mean_r": -0.0475,
-   "t": -0.07,
-   "win_rate": 0.4,
+   "n": 6,
+   "mean_r": -0.2202,
+   "t": -0.38,
+   "win_rate": 0.3333,
    "avg_win": 1.3166,
-   "avg_loss": -0.9569,
-   "edge": -0.1505,
+   "avg_loss": -0.9887,
+   "edge": -0.1027,
    "refuse": true,
-   "paper_n": 4,
-   "paper_mean_r": 0.2295,
-   "paper_t": 0.29,
+   "paper_n": 5,
+   "paper_mean_r": -0.0332,
+   "paper_t": -0.05,
    "paper_since": "2026-12-04",
    "state": "paper"
   },
@@ -456,7 +456,7 @@
    "win_rate": 0.375,
    "avg_win": 1.026,
    "avg_loss": -1.1395,
-   "edge": -0.2013,
+   "edge": -0.1315,
    "refuse": true,
    "paper_n": 4,
    "paper_mean_r": -0.0357,
@@ -546,7 +546,7 @@
    "win_rate": 0.0,
    "avg_win": 0.0,
    "avg_loss": -1.0423,
-   "edge": -0.2224,
+   "edge": -0.1394,
    "refuse": true,
    "paper_n": 1,
    "paper_mean_r": -1.0431,
@@ -621,7 +621,7 @@
    "win_rate": 0.0,
    "avg_win": 0.0,
    "avg_loss": -1.1736,
-   "edge": -0.2001,
+   "edge": -0.1145,
    "refuse": true,
    "paper_n": 0,
    "paper_mean_r": 0.0,
@@ -681,7 +681,7 @@
    "win_rate": 0.5,
    "avg_win": 1.8075,
    "avg_loss": -1.1697,
-   "edge": -0.1373,
+   "edge": -0.0543,
    "refuse": true,
    "paper_n": 0,
    "paper_mean_r": 0.0,
@@ -741,7 +741,7 @@
    "win_rate": 1.0,
    "avg_win": 0.4381,
    "avg_loss": 0.0,
-   "edge": -0.1482,
+   "edge": -0.0625,
    "refuse": true,
    "paper_n": 1,
    "paper_mean_r": 0.4381,
@@ -765,32 +765,32 @@
    "state": "paper"
   },
   "XAGUSD|SWING": {
-   "n": 2,
-   "mean_r": 0.3686,
-   "t": 0.25,
-   "win_rate": 0.5,
+   "n": 3,
+   "mean_r": -0.1126,
+   "t": -0.12,
+   "win_rate": 0.3333,
    "avg_win": 1.8188,
-   "avg_loss": -1.0816,
+   "avg_loss": -1.0783,
    "edge": null,
    "refuse": false,
-   "paper_n": 1,
-   "paper_mean_r": -1.0816,
-   "paper_t": 0.0,
+   "paper_n": 2,
+   "paper_mean_r": -1.0783,
+   "paper_t": -325.55,
    "paper_since": "2026-12-04",
    "state": "paper"
   },
   "XAUUSD|DAY_TRADING": {
-   "n": 5,
-   "mean_r": 0.1295,
-   "t": 0.17,
-   "win_rate": 0.4,
-   "avg_win": 1.849,
-   "avg_loss": -1.0168,
-   "edge": -0.1252,
-   "refuse": true,
-   "paper_n": 5,
-   "paper_mean_r": 0.1295,
-   "paper_t": 0.17,
+   "n": 10,
+   "mean_r": 0.7067,
+   "t": 1.17,
+   "win_rate": 0.5,
+   "avg_win": 2.43,
+   "avg_loss": -1.0165,
+   "edge": 0.1173,
+   "refuse": false,
+   "paper_n": 10,
+   "paper_mean_r": 0.7067,
+   "paper_t": 1.17,
    "paper_since": "2026-12-04",
    "state": "paper"
   },
@@ -904,32 +904,32 @@
   {
    "style": "DAY_TRADING",
    "strategy": "RANGE_MEAN_REVERSION",
-   "n": 3,
-   "mean_r": -1.0796,
-   "t": -23.82,
+   "n": 5,
+   "mean_r": -1.0555,
+   "t": -36.52,
    "win_rate": 0.0,
    "avg_win": 0.0,
-   "avg_loss": -1.0796
+   "avg_loss": -1.0555
   },
   {
    "style": "DAY_TRADING",
    "strategy": "TREND_FOLLOWING",
-   "n": 22,
-   "mean_r": -0.1833,
-   "t": -0.68,
-   "win_rate": 0.3636,
-   "avg_win": 1.2536,
-   "avg_loss": -1.0044
+   "n": 27,
+   "mean_r": -0.056,
+   "t": -0.2,
+   "win_rate": 0.3704,
+   "avg_win": 1.5665,
+   "avg_loss": -1.0105
   },
   {
    "style": "DAY_TRADING",
    "strategy": "TREND_PULLBACK",
-   "n": 14,
-   "mean_r": 0.2527,
-   "t": 0.61,
-   "win_rate": 0.5,
-   "avg_win": 1.5926,
-   "avg_loss": -1.0873
+   "n": 17,
+   "mean_r": 0.3519,
+   "t": 0.93,
+   "win_rate": 0.5294,
+   "avg_win": 1.6234,
+   "avg_loss": -1.0785
   },
   {
    "style": "H4_SWING",
@@ -1033,23 +1033,33 @@
   },
   {
    "style": "SWING",
+   "strategy": "RANGE_MEAN_REVERSION",
+   "n": 1,
+   "mean_r": 4.8709,
+   "t": 0.0,
+   "win_rate": 1.0,
+   "avg_win": 4.8709,
+   "avg_loss": 0.0
+  },
+  {
+   "style": "SWING",
    "strategy": "TREND_FOLLOWING",
-   "n": 8,
-   "mean_r": 0.9606,
-   "t": 1.03,
-   "win_rate": 0.375,
+   "n": 9,
+   "mean_r": 0.7346,
+   "t": 0.86,
+   "win_rate": 0.3333,
    "avg_win": 3.8715,
-   "avg_loss": -0.786
+   "avg_loss": -0.8339
   },
   {
    "style": "SWING",
    "strategy": "TREND_PULLBACK",
-   "n": 8,
-   "mean_r": 0.2162,
-   "t": 0.28,
-   "win_rate": 0.375,
-   "avg_win": 2.3194,
-   "avg_loss": -1.0456
+   "n": 7,
+   "mean_r": 1.2526,
+   "t": 1.21,
+   "win_rate": 0.5714,
+   "avg_win": 2.9807,
+   "avg_loss": -1.0515
   }
  ],
  "scalp_conditions": {
@@ -1225,22 +1235,22 @@
   ]
  },
  "reliability": {
-  "n": 1614,
-  "base_rate": 0.3879,
+  "n": 1697,
+  "base_rate": 0.3877,
   "bins": [
    {
     "lo": 0.0,
     "hi": 0.4,
-    "n": 1074,
-    "predicted": 0.2969,
-    "actual": 0.3622
+    "n": 1157,
+    "predicted": 0.2968,
+    "actual": 0.3639
    },
    {
     "lo": 0.4,
     "hi": 0.5,
-    "n": 97,
-    "predicted": 0.4376,
-    "actual": 0.4227
+    "n": 96,
+    "predicted": 0.4373,
+    "actual": 0.4271
    },
    {
     "lo": 0.5,
@@ -1262,16 +1272,23 @@
     "n": 12,
     "predicted": 0.6235,
     "actual": 0.5833
+   },
+   {
+    "lo": 0.65,
+    "hi": 0.7,
+    "n": 1,
+    "predicted": 0.65,
+    "actual": 0.0
    }
   ],
-  "brier": 0.2427,
+  "brier": 0.2425,
   "brier_base": 0.2374
  },
  "switch": {
   "enforce": false,
-  "refused_n": 46,
-  "refused_mean_r": -0.0081,
-  "refused_t": -0.04,
+  "refused_n": 56,
+  "refused_mean_r": 0.0456,
+  "refused_t": 0.24,
   "need_n": 100,
   "need_t": -2.0
  },
@@ -1286,13 +1303,13 @@
   "stop_r": -0.1
  },
  "scored": {
-  "setups": 24212,
-  "done": 22650,
-  "ready": 404,
+  "setups": 25180,
+  "done": 23489,
+  "ready": 450,
   "status": {
-   "done": 23931,
-   "no_bars_after": 281
+   "done": 24901,
+   "no_bars_after": 279
   },
-  "run_at": "2026-12-15T22:53:55Z"
+  "run_at": "2026-12-16T22:30:48Z"
  }
 }

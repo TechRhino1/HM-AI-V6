@@ -48,7 +48,8 @@
       "CHOCH_STRUCTURAL_REVERSAL",
       "BEAR_MARKET_SHORT",
       "BREAKOUT_EXPANSION"
-    ]
+    ],
+    "stand_down_when_no_candidate": true
   },
   "risk": {
     "max_risk_per_trade_pct": 1.0,
@@ -306,7 +307,8 @@
     ],
     "practice_mode": true,
     "consistent_probability_gates": true,
-    "practice_margin": 0.0
+    "practice_margin": 0.0,
+    "rr_floor_mode": "enforce"
   },
   "forward_tests": {
     "index_dipbuy": true,
@@ -324,5 +326,8 @@
       "index_ibs": "real",
       "gold_asia": "real"
     }
+  },
+  "verifier": {
+    "mode": "enforce"
   }
 }

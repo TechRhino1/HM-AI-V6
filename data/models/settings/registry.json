@@ -1,5 +1,5 @@
 {
-  "active": "v33",
+  "active": "v38",
   "versions": {
     "v1": {
       "file": "v1.json",
@@ -327,6 +327,56 @@
       "parent": "v32",
       "created": "2026-12-13T12:26:39Z",
       "reason": "persist trading.engine_dispatch_styles, trading.engine_dispatch",
+      "author": "admin",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v34": {
+      "file": "v34.json",
+      "sha256": "e6192aa5c0927fd0",
+      "parent": "v33",
+      "created": "2026-12-17T03:20:40Z",
+      "reason": "persist trading.engine_dispatch_styles, trading.engine_dispatch",
+      "author": "admin",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v35": {
+      "file": "v35.json",
+      "sha256": "1a61db15382f1c78",
+      "parent": "v34",
+      "created": "2026-12-17T03:55:03Z",
+      "reason": "persist verifier.mode",
+      "author": "admin",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v36": {
+      "file": "v36.json",
+      "sha256": "e229740daee6de5f",
+      "parent": "v35",
+      "created": "2026-12-17T03:55:18Z",
+      "reason": "persist trading.calibrated_policy_trader",
+      "author": "admin",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v37": {
+      "file": "v37.json",
+      "sha256": "f5ecc15ae4b53091",
+      "parent": "v36",
+      "created": "2026-12-17T03:55:21Z",
+      "reason": "persist gates.rr_floor_mode",
+      "author": "admin",
+      "validation": {},
+      "status": "ACTIVE"
+    },
+    "v38": {
+      "file": "v38.json",
+      "sha256": "053eb1e67305599d",
+      "parent": "v37",
+      "created": "2026-12-17T03:55:24Z",
+      "reason": "persist trading.stand_down_when_no_candidate",
       "author": "admin",
       "validation": {},
       "status": "ACTIVE"
