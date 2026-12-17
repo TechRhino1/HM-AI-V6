@@ -362,6 +362,7 @@ class AutonomousLLMSystemController:
         now_dt = datetime.now(timezone.utc)
         current_hour_utc = now_dt.hour
         is_weekend = now_dt.weekday() >= 5
+        from jarvis.market.sessions import SessionEngine
 
         symbol_contexts = {}
         for sym in active_symbols:
@@ -392,6 +393,8 @@ class AutonomousLLMSystemController:
                 "regime": regime_str,
                 "spread_pips": round(spread_pips, 2),
                 "spread_ratio": round(spread_ratio, 2),
+                # Broker hours, not the UTC weekday: the market reopens on Sunday evening (None = 24/7 crypto).
+                "week_closed": SessionEngine.minutes_to_week_close(sym, now_dt) == 0.0,
                 "has_open_position": any(getattr(p, "symbol", "") == sym for p in open_positions),
             }
 
@@ -468,7 +471,7 @@ class AutonomousLLMSystemController:
 Current Live System State:
 - Equity: ${ctx['equity']}, Balance: ${ctx['balance']}, Drawdown: {ctx['drawdown_pct']}%
 - Open Positions: {ctx['open_position_count']} (Floating PnL: ${ctx['floating_pnl']})
-- Time UTC: {ctx['current_hour_utc']}:00 (Weekend: {ctx['is_weekend']})
+- Time UTC: {ctx['current_hour_utc']}:00 (UTC weekend: {ctx['is_weekend']}; per symbol, week_closed says whether its market is closed)
 - Active Symbols & Market Context:
 {json.dumps(ctx['symbols'], indent=2)}
 
@@ -591,7 +594,7 @@ BREAKOUT_EXPANSION. max_concurrent_trades is 1 or 2; confidence is 0.60 to 0.95.
                 continue
 
             # Weekend governance
-            if is_weekend:
+            if is_weekend if is_crypto else s_data.get("week_closed", is_weekend):
                 if is_crypto:
                     sym_directives[sym] = SymbolDirective(
                         symbol=sym,

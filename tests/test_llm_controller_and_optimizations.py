@@ -268,3 +268,32 @@ def test_ai_is_asked_at_most_once_per_interval(monkeypatch):
         d = c.get_latest_directives(True)
     assert provider.calls == 1
     assert d.source == "LLM" and d.risk_multiplier <= 0.6
+
+
+def test_governor_weekend_pause_follows_broker_hours_not_the_utc_weekday(monkeypatch):
+    """13 Dec 2026 23:06 UTC was a Sunday with FX open: entries were paused as "closed on weekend" until Monday UTC."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from jarvis.intelligence import llm_controller as lc
+
+    from jarvis.market.sessions import SessionEngine
+
+    def week_close(sym, dt=None):  # conftest pins the market open; this test needs the real broker week
+        win = SessionEngine.week_window(sym, dt)
+        return None if win is None else 0.0 if win[0] <= dt < win[1] else 60.0
+
+    monkeypatch.setattr(SessionEngine, "minutes_to_week_close", staticmethod(week_close))
+    gov = lc.AutonomousLLMSystemController.__new__(lc.AutonomousLLMSystemController)
+    gov.state_manager = SimpleNamespace(active_symbols=["NZDUSD", "XAUUSD", "BTCUSD"], market_contexts={}, latest_decisions={})
+
+    def at(*ymdhm):
+        now = datetime(*ymdhm, tzinfo=timezone.utc)
+        monkeypatch.setattr(lc, "datetime", SimpleNamespace(now=lambda tz=None: now))
+        d = gov._heuristic_governor(gov._gather_system_context()).symbol_directives
+        return {s: "closed on weekend" in d[s].reason for s in ("NZDUSD", "XAUUSD")}, d["BTCUSD"].status
+
+    closed, btc = at(2026, 12, 13, 20, 0)
+    assert closed == {"NZDUSD": True, "XAUUSD": True} and btc == "THROTTLED"
+    closed, btc = at(2026, 12, 13, 23, 30)
+    assert closed == {"NZDUSD": False, "XAUUSD": False} and btc == "THROTTLED"
+    assert at(2026, 12, 15, 12, 0)[0] == {"NZDUSD": False, "XAUUSD": False}
