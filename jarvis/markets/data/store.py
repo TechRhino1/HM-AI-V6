@@ -144,7 +144,10 @@ class Recorder(threading.Thread):
         self._daily("brief_post", (15, 45), lambda: briefs.generate("post"), until=(18, 0))
 
     def run(self) -> None:
+        from datetime import datetime
         from . import feeds
+        from .nse import IST
+        from .. import condor_paper
         while not self.stop.is_set():
             try:
                 self._jobs()
@@ -155,10 +158,16 @@ class Recorder(threading.Thread):
                     self.last["chains"] = time.time()
                     for sym in RECORD_SYMBOLS:
                         try:
-                            record_chain(feeds.chain(sym))
+                            chain = feeds.chain(sym)
+                            record_chain(chain)
                             self.last[sym] = time.time()
+                            condor_paper.on_chain(chain)
                         except Exception as exc:
                             logger.info("recorder %s: %s", sym, exc)
+                    try:
+                        condor_paper.settle_due(datetime.now(IST).date())
+                    except Exception as exc:
+                        logger.info("condor paper settle: %s", exc)
                     try:
                         from .. import ledger
                         ledger.score_open()

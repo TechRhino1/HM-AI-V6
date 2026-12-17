@@ -135,19 +135,25 @@ def score_open() -> int:
     return closed
 
 
-def _settle(rid, sym, legs, entry, lot, is_credit, exp) -> int:
-    """Settle on the underlying's close on the expiry date (the session before it, if that was a holiday)."""
+def expiry_close(sym: str, exp: str) -> Optional[float]:
+    """The underlying's close on the expiry date (the session before it, if that was a holiday). None until published."""
     from .data import yahoo
     try:
         b = yahoo.bars(sym, "IN", "1d", "3mo")["bars"]
     except Exception:
-        return 0
+        return None
     day = datetime.strptime(exp, "%d-%b-%Y").date()
     dates = [datetime.fromtimestamp(x["time"], IST).date() for x in b]
     upto = [i for i, d in enumerate(dates) if d <= day]
     if not upto or (dates[upto[-1]] < day and upto[-1] == len(b) - 1):
-        return 0  # the expiry day's close is not published yet
-    s = b[upto[-1]]["close"]
+        return None  # the expiry day's close is not published yet
+    return b[upto[-1]]["close"]
+
+
+def _settle(rid, sym, legs, entry, lot, is_credit, exp) -> int:
+    s = expiry_close(sym, exp)
+    if s is None:
+        return 0
     value = sum((1 if l["side"] == "BUY" else -1) * (max(0.0, s - l["strike"]) if l["type"] == "CE" else max(0.0, l["strike"] - s)) * l["lots"] for l in legs)
     pnl_unit = value + (entry if is_credit else -entry)
     with _lock, _db() as con:
